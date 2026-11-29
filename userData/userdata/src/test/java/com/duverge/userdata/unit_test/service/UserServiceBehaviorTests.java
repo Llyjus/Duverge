@@ -1,0 +1,333 @@
+package com.duverge.userdata.unit_test.service;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.lang.reflect.Proxy;
+import java.time.Duration;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+
+import org.hibernate.exception.ConstraintViolationException;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.TransactionStatus;
+import org.springframework.transaction.support.SimpleTransactionStatus;
+
+import com.duverge.userdata.entity.Message;
+import com.duverge.userdata.entity.User;
+import com.duverge.userdata.error.DuplicateMessageIdException;
+import com.duverge.userdata.internal.infra.LimitedDatabaseExecutor;
+import com.duverge.userdata.internal.infra.redis.RedisService;
+import com.duverge.userdata.repository.MessageRepository;
+import com.duverge.userdata.repository.UserRepository;
+import com.duverge.userdata.service.IdempotencyService;
+import com.duverge.userdata.service.MessageService;
+import com.duverge.userdata.service.UserService;
+
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+
+class UserServiceBehaviorTests {
+    private SimpleMeterRegistry meterRegistry;
+    private FakeUserRepository users;
+    private FakeMessageRepository messages;
+    private FakeRedisService redis;
+    private StubPasswordEncoder passwordEncoder;
+    private UserService service;
+
+    @BeforeEach
+    void setUp() {
+        meterRegistry = new SimpleMeterRegistry();
+        users = new FakeUserRepository();
+        messages = new FakeMessageRepository();
+        redis = new FakeRedisService();
+        passwordEncoder = new StubPasswordEncoder();
+        var executor = new LimitedDatabaseExecutor(meterRegistry, 4, Duration.ofSeconds(1), 4);
+        var messageService = new MessageService(messages.proxy(), meterRegistry, executor);
+        service = new UserService(
+                users.proxy(),
+                meterRegistry,
+                passwordEncoder,
+                executor,
+                messageService,
+                new IdempotencyService(redis),
+                new TestTransactionManager());
+    }
+
+    @Test
+    void createsUserAndMarksMessageCompleted() {
+        assertTrue(service.setNewUser("register-1", "alice", "secret"));
+
+        User user = users.byAccount.get("alice");
+        assertEquals("encoded:secret", user.getPassword());
+        assertTrue(messages.byId.containsKey("register-1"));
+        assertEquals(RedisService.MESSAGE_ID_COMPLETED, redis.status.get("register-1"));
+        assertEquals(1, passwordEncoder.encodeCalls);
+    }
+
+    @Test
+    void existingAccountReturnsFalseAndStillPersistsMessage() {
+        User existing = user("alice", "encoded:old");
+        users.byAccount.put("alice", existing);
+
+        assertFalse(service.setNewUser("register-duplicate", "alice", "secret"));
+
+        assertSame(existing, users.byAccount.get("alice"));
+        assertTrue(messages.byId.containsKey("register-duplicate"));
+        assertEquals(RedisService.MESSAGE_ID_COMPLETED, redis.status.get("register-duplicate"));
+        assertEquals(0, passwordEncoder.encodeCalls);
+    }
+
+    @Test
+    void accountCreatedBetweenInitialAndTransactionalChecksIsNotRecreated() {
+        User concurrentUser = user("alice", "encoded:other");
+        AtomicInteger lookups = new AtomicInteger();
+        users.findByAccount = accountId -> lookups.incrementAndGet() == 1 ? null : concurrentUser;
+
+        assertFalse(service.setNewUser("register-race", "alice", "secret"));
+
+        assertEquals(2, lookups.get());
+        assertTrue(users.byAccount.isEmpty());
+        assertTrue(messages.byId.containsKey("register-race"));
+        assertEquals(RedisService.MESSAGE_ID_COMPLETED, redis.status.get("register-race"));
+    }
+
+    @Test
+    void accountUniqueConstraintRaceReturnsFalseWhenConcurrentUserExists() {
+        User concurrentUser = user("alice", "encoded:other");
+        users.save = user -> {
+            users.byAccount.put(user.getAccountId(), concurrentUser);
+            throw integrityViolation("uk_users_account_id");
+        };
+
+        assertFalse(service.setNewUser("register-constraint-race", "alice", "secret"));
+
+        assertSame(concurrentUser, users.byAccount.get("alice"));
+        assertTrue(messages.byId.containsKey("register-constraint-race"));
+        assertEquals(RedisService.MESSAGE_ID_COMPLETED, redis.status.get("register-constraint-race"));
+    }
+
+    @Test
+    void accountConstraintFailureWithoutConcurrentUserIsRethrown() {
+        DataIntegrityViolationException failure = integrityViolation("uk_users_account_id");
+        users.save = user -> {
+            throw failure;
+        };
+
+        assertSame(failure, assertThrows(
+                DataIntegrityViolationException.class,
+                () -> service.setNewUser("register-unconfirmed-race", "alice", "secret")));
+
+        assertFalse(messages.byId.containsKey("register-unconfirmed-race"));
+        assertFalse(redis.status.containsKey("register-unconfirmed-race"));
+    }
+
+    @Test
+    void unrelatedDatabaseConstraintFailureIsNotTreatedAsDuplicateAccount() {
+        DataIntegrityViolationException failure = integrityViolation("uk_messages_id");
+        users.save = user -> {
+            throw failure;
+        };
+
+        assertSame(failure, assertThrows(
+                DataIntegrityViolationException.class,
+                () -> service.setNewUser("register-failure", "alice", "secret")));
+
+        assertTrue(users.byAccount.isEmpty());
+        assertFalse(redis.status.containsKey("register-failure"));
+    }
+
+    @Test
+    void completedMessageIdIsRejectedBeforeDatabaseWork() {
+        redis.status.put("already-processed", RedisService.MESSAGE_ID_COMPLETED);
+
+        assertThrows(DuplicateMessageIdException.class,
+                () -> service.setNewUser("already-processed", "alice", "secret"));
+        assertEquals(0, users.findCalls);
+        assertEquals(0, passwordEncoder.encodeCalls);
+    }
+
+    @Test
+    void checksExistingMissingAndIncorrectUsersAndRecordsEveryRequest() {
+        users.byAccount.put("alice", user("alice", "encoded:secret"));
+
+        assertTrue(service.checkUser("login-success", "alice", "secret"));
+        assertFalse(service.checkUser("login-wrong-password", "alice", "wrong"));
+        assertFalse(service.checkUser("login-missing-user", "nobody", "secret"));
+
+        assertEquals(2, passwordEncoder.matchesCalls);
+        for (String messageId : new String[] {"login-success", "login-wrong-password", "login-missing-user"}) {
+            assertTrue(messages.byId.containsKey(messageId));
+            assertEquals(RedisService.MESSAGE_ID_COMPLETED, redis.status.get(messageId));
+        }
+    }
+
+    @Test
+    void duplicateLoginMessageIdIsRejectedBeforeReadingUser() {
+        redis.status.put("duplicate-login", RedisService.MESSAGE_ID_COMPLETED);
+
+        assertThrows(DuplicateMessageIdException.class,
+                () -> service.checkUser("duplicate-login", "alice", "secret"));
+        assertEquals(0, users.findCalls);
+        assertFalse(messages.byId.containsKey("duplicate-login"));
+    }
+
+    @Test
+    void setUserAndReadMethodsHandleFoundAndMissingRecords() {
+        User existing = user("alice", "encoded:secret");
+        users.byAccount.put("alice", existing);
+        users.byIdResult.set(Optional.of(existing));
+
+        assertTrue(service.setUser("alice"));
+        assertFalse(service.setUser("missing"));
+        assertSame(existing, service.getUser("alice"));
+        assertNull(service.getUser("missing"));
+        assertSame(existing, service.getUserById(7L));
+
+        users.byIdResult.set(Optional.empty());
+        assertNull(service.getUserById(999L));
+    }
+
+    @Test
+    void failedMessagePersistenceDoesNotMarkRequestCompleted() {
+        messages.save = message -> {
+            throw new IllegalStateException("database unavailable");
+        };
+
+        assertThrows(IllegalStateException.class,
+                () -> service.setNewUser("register-message-failure", "alice", "secret"));
+
+        assertFalse(redis.status.containsKey("register-message-failure"));
+    }
+
+    private static User user(String accountId, String password) {
+        User user = new User();
+        user.setAccountId(accountId);
+        user.setPassword(password);
+        return user;
+    }
+
+    private static DataIntegrityViolationException integrityViolation(String constraint) {
+        return new DataIntegrityViolationException(
+                "constraint violation",
+                new ConstraintViolationException("duplicate", null, constraint));
+    }
+
+    private static final class FakeUserRepository {
+        private final Map<String, User> byAccount = new HashMap<>();
+        private final AtomicReference<Optional<User>> byIdResult = new AtomicReference<>(Optional.empty());
+        private int findCalls;
+        private java.util.function.Function<String, User> findByAccount;
+        private java.util.function.Function<User, User> save;
+
+        private FakeUserRepository() {
+            findByAccount = byAccount::get;
+            save = user -> {
+                byAccount.put(user.getAccountId(), user);
+                return user;
+            };
+        }
+
+        private UserRepository proxy() {
+            return (UserRepository) Proxy.newProxyInstance(
+                    UserRepository.class.getClassLoader(),
+                    new Class<?>[] { UserRepository.class },
+                    (proxy, method, args) -> switch (method.getName()) {
+                        case "findByAccountId" -> {
+                            findCalls++;
+                            yield findByAccount.apply((String) args[0]);
+                        }
+                        case "findById" -> byIdResult.get();
+                        case "save" -> save.apply((User) args[0]);
+                        case "toString" -> "UserRepositoryStub";
+                        case "hashCode" -> System.identityHashCode(proxy);
+                        case "equals" -> proxy == args[0];
+                        default -> throw new UnsupportedOperationException("Unexpected repository call: " + method.getName());
+                    });
+        }
+    }
+
+    private static final class FakeMessageRepository {
+        private final Map<String, Message> byId = new HashMap<>();
+        private java.util.function.Function<Message, Message> save = message -> {
+            byId.put(message.getMessageId(), message);
+            return message;
+        };
+
+        private MessageRepository proxy() {
+            return (MessageRepository) Proxy.newProxyInstance(
+                    MessageRepository.class.getClassLoader(),
+                    new Class<?>[] { MessageRepository.class },
+                    (proxy, method, args) -> switch (method.getName()) {
+                        case "findByMessageId" -> Optional.ofNullable(byId.get((String) args[0]));
+                        case "saveAndFlush" -> save.apply((Message) args[0]);
+                        case "deleteCreatedBefore" -> 0;
+                        case "toString" -> "MessageRepositoryStub";
+                        case "hashCode" -> System.identityHashCode(proxy);
+                        case "equals" -> proxy == args[0];
+                        default -> throw new UnsupportedOperationException("Unexpected repository call: " + method.getName());
+                    });
+        }
+    }
+
+    private static final class FakeRedisService extends RedisService {
+        private final Map<String, String> status = new HashMap<>();
+
+        private FakeRedisService() {
+            super(null);
+        }
+
+        @Override
+        public String getMessageStatus(String messageId) {
+            return status.getOrDefault(messageId, MESSAGE_ID_UNCOMPLETED);
+        }
+
+        @Override
+        public void markMessageCompleted(String messageId) {
+            status.put(messageId, MESSAGE_ID_COMPLETED);
+        }
+    }
+
+    private static final class StubPasswordEncoder implements PasswordEncoder {
+        private int encodeCalls;
+        private int matchesCalls;
+
+        @Override
+        public String encode(CharSequence rawPassword) {
+            encodeCalls++;
+            return "encoded:" + rawPassword;
+        }
+
+        @Override
+        public boolean matches(CharSequence rawPassword, String encodedPassword) {
+            matchesCalls++;
+            return ("encoded:" + rawPassword).equals(encodedPassword);
+        }
+    }
+
+    private static final class TestTransactionManager implements PlatformTransactionManager {
+        @Override
+        public TransactionStatus getTransaction(TransactionDefinition definition) {
+            return new SimpleTransactionStatus();
+        }
+
+        @Override
+        public void commit(TransactionStatus status) {
+        }
+
+        @Override
+        public void rollback(TransactionStatus status) {
+        }
+    }
+}
