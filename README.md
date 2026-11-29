@@ -507,11 +507,12 @@ go test -count=1 \
 go tool cover -func=/tmp/gateway-integration.cover
 ```
 
-This is scoped coverage for the listed packages, not total Gateway coverage. Room disconnect and other Redis integration tests live under `room/test` and require an isolated Redis instance plus `RESILIENCE_REDIS_ADDR`. For example:
+This is scoped coverage for the listed packages, not total Gateway coverage. Room unit tests live under `room/test/unit_test`; Redis integration tests live under `room/test/integration_test` and require an isolated Redis instance plus `RESILIENCE_REDIS_ADDR`. For example:
 
 ```bash
 cd room
-RESILIENCE_REDIS_ADDR=127.0.0.1:6379 go test ./test -run 'TestHandleDisconnect|TestEndRoomGame' -v
+go test ./test/unit_test
+RESILIENCE_REDIS_ADDR=127.0.0.1:6379 go test ./test/integration_test -run 'TestHandleDisconnect|TestEndRoomGame' -v
 ```
 
 The tests use unique keys and clean them up. Do not point them at production or a shared development Redis. The `gateway/test/k6/benchmark.js` script requires a k6 build that includes the `k6/x/tcp` extension. It creates persistent test accounts; use a fresh `RUN_ID` for each run and clean only the generated test data afterward.

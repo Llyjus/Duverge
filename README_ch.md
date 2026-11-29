@@ -1066,11 +1066,12 @@ go test -count=1 \
 go tool cover -func=/tmp/gateway-integration.cover
 ```
 
-该命令统计的是指定包的覆盖率，不代表整个 Gateway 的总覆盖率。Room 的断线处理和其他 Redis 集成测试位于 `room/test`，需要显式设置 `RESILIENCE_REDIS_ADDR` 并连接隔离的 Redis。例如：
+该命令统计的是指定包的覆盖率，不代表整个 Gateway 的总覆盖率。Room 单元测试位于 `room/test/unit_test`；Redis 集成测试位于 `room/test/integration_test`，需要显式设置 `RESILIENCE_REDIS_ADDR` 并连接隔离的 Redis。例如：
 
 ```bash
 cd room
-RESILIENCE_REDIS_ADDR=127.0.0.1:6379 go test ./test -run 'TestHandleDisconnect|TestEndRoomGame' -v
+go test ./test/unit_test
+RESILIENCE_REDIS_ADDR=127.0.0.1:6379 go test ./test/integration_test -run 'TestHandleDisconnect|TestEndRoomGame' -v
 ```
 
 测试使用唯一 key 并在结束时清理。不要将测试指向生产或共享开发 Redis。
