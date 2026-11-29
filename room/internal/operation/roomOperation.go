@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 
 	"room/internal/entity"
+	"room/internal/message"
 
 	redis "github.com/redis/go-redis/v9"
 )
@@ -72,27 +73,37 @@ func DeleteRoom(
 func EndGame(
 	client *redis.Client,
 	roomID string,
+	messageIDs ...string,
 ) error {
 	ctx := context.Background()
+	messageKey := messageKeyFromIDs(messageIDs)
 	roomSnapshot, err := GetRoom(client, roomID)
 	if err != nil {
 		return err
 	}
 
-	if roomSnapshot == nil {
-		return nil
-	}
-
 	roomKey := "room:" + roomID
 	watchKeys := []string{roomKey}
-	for _, userID := range append(append([]string{}, roomSnapshot.UserIDs...), roomSnapshot.DisconnectedUserIDs...) {
-		watchKeys = append(watchKeys, "user_status:"+userID)
+	if roomSnapshot != nil {
+		for _, userID := range append(append([]string{}, roomSnapshot.UserIDs...), roomSnapshot.DisconnectedUserIDs...) {
+			watchKeys = append(watchKeys, "user_status:"+userID)
+		}
+	}
+	if messageKey != "" {
+		watchKeys = append(watchKeys, messageKey)
 	}
 
 	return client.Watch(ctx, func(tx *redis.Tx) error {
+		if err := message.EnsureProcessing(ctx, tx, messageKey); err != nil {
+			return err
+		}
 		roomJSON, err := tx.Get(ctx, roomKey).Result()
 		if err == redis.Nil {
-			return nil
+			_, err := tx.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
+				message.QueueCompletion(ctx, pipe, messageKey)
+				return nil
+			})
+			return err
 		}
 		if err != nil {
 			return err
@@ -101,11 +112,15 @@ func EndGame(
 		if err := json.Unmarshal([]byte(roomJSON), &room); err != nil {
 			return err
 		}
-		if !sameIDs(roomSnapshot.UserIDs, room.UserIDs) || !sameIDs(roomSnapshot.DisconnectedUserIDs, room.DisconnectedUserIDs) {
+		if roomSnapshot == nil || !sameIDs(roomSnapshot.UserIDs, room.UserIDs) || !sameIDs(roomSnapshot.DisconnectedUserIDs, room.DisconnectedUserIDs) {
 			return redis.TxFailedErr
 		}
 		if room.Status != entity.RoomStatusInGame && room.Status != entity.RoomStatusFinished {
-			return nil
+			_, err := tx.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
+				message.QueueCompletion(ctx, pipe, messageKey)
+				return nil
+			})
+			return err
 		}
 
 		remainingUsers := make([]string, 0, len(room.UserIDs))
@@ -167,6 +182,7 @@ func EndGame(
 			for userID := range disconnectedUsers {
 				pipe.Del(ctx, "user_status:"+userID)
 			}
+			message.QueueCompletion(ctx, pipe, messageKey)
 			return nil
 		})
 		return err

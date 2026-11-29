@@ -19,9 +19,9 @@ func (s *RoomServer) CreateRoom(
 	}()
 
 	var roomID string
-	err := s.idempotencyService.Run(ctx, req.GetMessageId(), func() error {
+	err := s.idempotencyService.Run(ctx, req.GetMessageId(), func(messageID string) error {
 		var operationErr error
-		roomID, operationErr = service.CreateRoom(s.client, req.GetUserId())
+		roomID, operationErr = service.CreateRoom(s.client, req.GetUserId(), messageID)
 		return operationErr
 	})
 	if err != nil {
@@ -38,8 +38,8 @@ func (s *RoomServer) JoinRoom(
 	req *pb.JoinRoomRequest,
 ) (*pb.JoinRoomResponse, error) {
 
-	err := s.idempotencyService.Run(ctx, req.GetMessageId(), func() error {
-		return service.AddUserToRoom(s.client, req.GetRoomId(), req.GetUserId())
+	err := s.idempotencyService.Run(ctx, req.GetMessageId(), func(messageID string) error {
+		return service.AddUserToRoom(s.client, req.GetRoomId(), req.GetUserId(), messageID)
 	})
 	if err != nil {
 		return nil, err
@@ -55,8 +55,8 @@ func (s *RoomServer) LeaveRoom(
 	req *pb.LeaveRoomRequest,
 ) (*pb.LeaveRoomResponse, error) {
 
-	err := s.idempotencyService.Run(ctx, req.GetMessageId(), func() error {
-		return service.DeleteUserFromRoom(s.client, req.GetRoomId(), req.GetUserId())
+	err := s.idempotencyService.Run(ctx, req.GetMessageId(), func(messageID string) error {
+		return service.DeleteUserFromRoom(s.client, req.GetRoomId(), req.GetUserId(), messageID)
 	})
 	if err != nil {
 		return nil, err
@@ -91,8 +91,8 @@ func (s *RoomServer) SetPreparation(
 	req *pb.SetPreparationRequest,
 ) (*pb.SetPreparationResponse, error) {
 
-	err := s.idempotencyService.Run(ctx, req.GetMessageId(), func() error {
-		return service.SetUserPreparation(s.client, req.GetRoomId(), req.GetUserId(), req.GetTargetStatus())
+	err := s.idempotencyService.Run(ctx, req.GetMessageId(), func(messageID string) error {
+		return service.SetUserPreparation(s.client, req.GetRoomId(), req.GetUserId(), req.GetTargetStatus(), messageID)
 	})
 	if err != nil {
 		return nil, err
@@ -107,8 +107,8 @@ func (s *RoomServer) UserDisconnected(
 	ctx context.Context,
 	req *pb.UserDisconnectedRequest,
 ) (*pb.UserDisconnectedResponse, error) {
-	err := s.idempotencyService.Run(ctx, req.GetMessageId(), func() error {
-		return service.HandleDisconnect(ctx, s.client, req.GetUserId(), req.GetSessionId())
+	err := s.idempotencyService.Run(ctx, req.GetMessageId(), func(messageID string) error {
+		return service.HandleDisconnect(ctx, s.client, req.GetUserId(), req.GetSessionId(), messageID)
 	})
 	if err != nil {
 		return nil, err

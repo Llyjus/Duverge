@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"room/internal/entity"
+	"room/internal/message"
 
 	redis "github.com/redis/go-redis/v9"
 )
@@ -14,11 +15,20 @@ func StartGame(
 	client *redis.Client,
 	roomID string,
 	userId string,
+	messageIDs ...string,
 ) error {
 	ctx := context.Background()
 	roomKey := "room:" + roomID
+	messageKey := messageKeyFromIDs(messageIDs)
+	watchKeys := []string{roomKey}
+	if messageKey != "" {
+		watchKeys = append(watchKeys, messageKey)
+	}
 
 	return client.Watch(ctx, func(tx *redis.Tx) error {
+		if err := message.EnsureProcessing(ctx, tx, messageKey); err != nil {
+			return err
+		}
 
 		// Read current room
 		roomJSON, err := tx.Get(ctx, roomKey).Result()
@@ -96,10 +106,11 @@ func StartGame(
 					0,
 				)
 			}
+			message.QueueCompletion(ctx, pipe, messageKey)
 
 			return nil
 		})
 
 		return err
-	}, roomKey)
+	}, watchKeys...)
 }

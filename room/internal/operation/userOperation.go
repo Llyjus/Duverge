@@ -6,6 +6,7 @@ import (
 
 	"room/internal/entity"
 	"room/internal/function"
+	"room/internal/message"
 
 	redis "github.com/redis/go-redis/v9"
 )
@@ -60,19 +61,35 @@ func IsCurrentSession(ctx context.Context, client *redis.Client, userID, session
 	return currentSession == "session:"+sessionID, nil
 }
 
-func DeleteUserStatusIfCurrentSession(ctx context.Context, client *redis.Client, userID, sessionID string) error {
+func DeleteUserStatusIfCurrentSession(ctx context.Context, client *redis.Client, userID, sessionID string, messageIDs ...string) error {
 	userStatusKey := "user_status:" + userID
 	sessionKey := "session_account:" + userID
+	messageKey := messageKeyFromIDs(messageIDs)
+	watchKeys := []string{userStatusKey, sessionKey}
+	if messageKey != "" {
+		watchKeys = append(watchKeys, messageKey)
+	}
 	return client.Watch(ctx, func(tx *redis.Tx) error {
+		if err := message.EnsureProcessing(ctx, tx, messageKey); err != nil {
+			return err
+		}
 		if err := ensureCurrentSession(ctx, tx, userID, sessionID); err != nil {
 			return err
 		}
 		_, err := tx.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
 			pipe.Del(ctx, userStatusKey)
+			message.QueueCompletion(ctx, pipe, messageKey)
 			return nil
 		})
 		return err
-	}, userStatusKey, sessionKey)
+	}, watchKeys...)
+}
+
+func messageKeyFromIDs(messageIDs []string) string {
+	if len(messageIDs) == 0 || messageIDs[0] == "" {
+		return ""
+	}
+	return message.Key(messageIDs[0])
 }
 
 func UpdateUserStatus(

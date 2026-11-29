@@ -3,33 +3,75 @@ package service
 import (
 	"context"
 	"errors"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	idempotency "room/internal/service"
 
-	"github.com/redis/go-redis/v9"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
 
 type fakeMessageStateStore struct {
-	state  string
-	getErr error
-	setErr error
-	setTTL time.Duration
+	mu         sync.Mutex
+	state      string
+	claimErr   error
+	releaseErr error
+	getErr     error
+	setTTL     time.Duration
+}
+
+func (s *fakeMessageStateStore) Claim(_ context.Context, _ string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.claimErr != nil {
+		return "", s.claimErr
+	}
+	if s.state == "uncompleted" {
+		s.state = "processing"
+		return "claimed", nil
+	}
+	return s.state, nil
 }
 
 func (s *fakeMessageStateStore) Get(context.Context, string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return s.state, s.getErr
 }
 
-func (s *fakeMessageStateStore) Set(_ context.Context, _ string, value string, expiration time.Duration) error {
-	if s.setErr == nil {
-		s.state = value
-		s.setTTL = expiration
+func (s *fakeMessageStateStore) commit(expiration time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.state = "completed"
+	s.setTTL = expiration
+}
+
+func (s *fakeMessageStateStore) Release(_ context.Context, _ string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.releaseErr != nil {
+		return false, s.releaseErr
 	}
-	return s.setErr
+	if s.state != "processing" {
+		return false, nil
+	}
+	s.state = "uncompleted"
+	return true, nil
+}
+
+func (s *fakeMessageStateStore) currentState() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.state
+}
+
+func (s *fakeMessageStateStore) currentTTL() time.Duration {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.setTTL
 }
 
 func TestIdempotencyServiceRunMarksSuccessfulOperationCompleted(t *testing.T) {
@@ -37,29 +79,101 @@ func TestIdempotencyServiceRunMarksSuccessfulOperationCompleted(t *testing.T) {
 	service := idempotency.NewIdempotencyServiceWithStore(store)
 	called := false
 
-	err := service.Run(context.Background(), "id-1", func() error {
+	err := service.Run(context.Background(), "id-1", func(_ string) error {
 		called = true
+		if got := store.currentState(); got != "processing" {
+			t.Fatalf("state during operation = %q, want processing", got)
+		}
+		store.commit(time.Hour)
 		return nil
 	})
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
-	if !called || store.state != "completed" || store.setTTL != time.Hour {
-		t.Fatalf("operation called=%v, Redis status=%q, TTL=%s; want called, completed and 1h TTL", called, store.state, store.setTTL)
+	if !called || store.currentState() != "completed" || store.currentTTL() != time.Hour {
+		t.Fatalf("operation called=%v, Redis status=%q, TTL=%s; want called, completed and 1h TTL", called, store.currentState(), store.currentTTL())
 	}
 }
 
-func TestIdempotencyServiceRunLeavesMessageUncompletedOnOperationError(t *testing.T) {
+func TestIdempotencyServiceRunReleasesClaimOnOperationError(t *testing.T) {
 	store := &fakeMessageStateStore{state: "uncompleted"}
 	service := idempotency.NewIdempotencyServiceWithStore(store)
 	wantErr := errors.New("operation failed")
 
-	err := service.Run(context.Background(), "id-1", func() error { return wantErr })
+	err := service.Run(context.Background(), "id-1", func(string) error { return wantErr })
 	if !errors.Is(err, wantErr) {
 		t.Fatalf("Run() error = %v, want %v", err, wantErr)
 	}
-	if store.state != "uncompleted" {
-		t.Fatalf("Redis status = %q, want uncompleted", store.state)
+	if got := store.currentState(); got != "uncompleted" {
+		t.Fatalf("Redis status = %q, want uncompleted", got)
+	}
+}
+
+func TestIdempotencyServiceReleasesRedisClaimOnOperationError(t *testing.T) {
+	client := newTestRedis(t)
+	ctx := context.Background()
+	key := "message_id:release-claim"
+	if err := client.Set(ctx, key, "uncompleted", time.Hour).Err(); err != nil {
+		t.Fatal(err)
+	}
+
+	wantErr := errors.New("operation failed")
+	err := idempotency.NewIdempotencyService(client).Run(ctx, "release-claim", func(string) error {
+		return wantErr
+	})
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("Run() error = %v, want %v", err, wantErr)
+	}
+	if state := client.Get(ctx, key).Val(); state != "uncompleted" {
+		t.Fatalf("Redis status = %q, want uncompleted", state)
+	}
+	if ttl := client.TTL(ctx, key).Val(); ttl != time.Hour {
+		t.Fatalf("Redis TTL = %s, want original 1h TTL", ttl)
+	}
+}
+
+func TestIdempotencyServiceRunRejectsConcurrentDuplicate(t *testing.T) {
+	client := newTestRedis(t)
+	ctx := context.Background()
+	if err := client.Set(ctx, "message_id:same-id", "uncompleted", time.Hour).Err(); err != nil {
+		t.Fatal(err)
+	}
+	service := idempotency.NewIdempotencyService(client)
+	operationStarted := make(chan struct{})
+	finishOperation := make(chan struct{})
+	firstDone := make(chan error, 1)
+	var operationCalls atomic.Int32
+
+	go func() {
+		firstDone <- service.Run(ctx, "same-id", func(messageID string) error {
+			operationCalls.Add(1)
+			close(operationStarted)
+			<-finishOperation
+			if err := client.Set(ctx, "message_id:"+messageID, "completed", time.Hour).Err(); err != nil {
+				return err
+			}
+			return nil
+		})
+	}()
+
+	<-operationStarted
+	err := service.Run(ctx, "same-id", func(string) error {
+		operationCalls.Add(1)
+		return nil
+	})
+	if status.Code(err) != codes.Aborted {
+		t.Fatalf("second Run() code = %s, want %s (err=%v)", status.Code(err), codes.Aborted, err)
+	}
+	if got := operationCalls.Load(); got != 1 {
+		t.Fatalf("operation calls = %d, want 1", got)
+	}
+	if state := client.Get(ctx, "message_id:same-id").Val(); state != "processing" {
+		t.Fatalf("Redis state during first operation = %q, want processing", state)
+	}
+
+	close(finishOperation)
+	if err := <-firstDone; err != nil {
+		t.Fatalf("first Run() error = %v", err)
 	}
 }
 
@@ -68,19 +182,21 @@ func TestIdempotencyServiceRunRejectsInvalidMessageStates(t *testing.T) {
 		name     string
 		id       string
 		state    string
-		getErr   error
+		claimErr error
 		wantCode codes.Code
 	}{
 		{name: "empty ID", id: "", state: "uncompleted", wantCode: codes.FailedPrecondition},
-		{name: "missing ID", id: "id-1", getErr: redis.Nil, wantCode: codes.FailedPrecondition},
+		{name: "missing ID", id: "id-1", wantCode: codes.FailedPrecondition},
 		{name: "unknown state", id: "id-1", state: "pending", wantCode: codes.FailedPrecondition},
+		{name: "already processing", id: "id-1", state: "processing", wantCode: codes.Aborted},
 		{name: "already completed", id: "id-1", state: "completed", wantCode: codes.AlreadyExists},
+		{name: "Redis unavailable", id: "id-1", claimErr: errors.New("Redis unavailable"), wantCode: codes.Unavailable},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			store := &fakeMessageStateStore{state: tt.state, getErr: tt.getErr}
+			store := &fakeMessageStateStore{state: tt.state, claimErr: tt.claimErr}
 			called := false
-			err := idempotency.NewIdempotencyServiceWithStore(store).Run(context.Background(), tt.id, func() error {
+			err := idempotency.NewIdempotencyServiceWithStore(store).Run(context.Background(), tt.id, func(string) error {
 				called = true
 				return nil
 			})
@@ -96,13 +212,29 @@ func TestIdempotencyServiceRunRejectsInvalidMessageStates(t *testing.T) {
 
 func TestIdempotencyServiceRunReturnsRedisCompletionError(t *testing.T) {
 	storeErr := errors.New("Redis unavailable")
-	store := &fakeMessageStateStore{state: "uncompleted", setErr: storeErr}
-	err := idempotency.NewIdempotencyServiceWithStore(store).Run(context.Background(), "id-1", func() error { return nil })
+	store := &fakeMessageStateStore{state: "uncompleted", getErr: storeErr}
+	err := idempotency.NewIdempotencyServiceWithStore(store).Run(context.Background(), "id-1", func(string) error {
+		store.commit(time.Hour)
+		return nil
+	})
 	if status.Code(err) != codes.Unavailable {
 		t.Fatalf("Run() code = %s, want %s (err=%v)", status.Code(err), codes.Unavailable, err)
 	}
-	if store.state != "uncompleted" {
-		t.Fatalf("Redis status = %q, want uncompleted after failed write", store.state)
+	if got := store.currentState(); got != "completed" {
+		t.Fatalf("Redis status = %q, want completed despite verification read failure", got)
+	}
+}
+
+func TestIdempotencyServiceRunRequiresOperationToCommitCompletion(t *testing.T) {
+	store := &fakeMessageStateStore{state: "uncompleted"}
+	err := idempotency.NewIdempotencyServiceWithStore(store).Run(context.Background(), "id-1", func(string) error {
+		return nil
+	})
+	if status.Code(err) != codes.Unavailable {
+		t.Fatalf("Run() code = %s, want %s (err=%v)", status.Code(err), codes.Unavailable, err)
+	}
+	if got := store.currentState(); got != "processing" {
+		t.Fatalf("Redis status = %q, want processing when operation failed to commit completion", got)
 	}
 }
 
@@ -114,8 +246,15 @@ func TestIdempotencyServiceUsesRedisMessageKeyAndCompletionTTL(t *testing.T) {
 	}
 
 	called := false
-	err := idempotency.NewIdempotencyService(client).Run(ctx, "real-redis", func() error {
+	err := idempotency.NewIdempotencyService(client).Run(ctx, "real-redis", func(messageID string) error {
 		called = true
+		state, err := client.Get(ctx, "message_id:real-redis").Result()
+		if err != nil || state != "processing" {
+			t.Fatalf("Redis state during operation = %q, %v; want processing", state, err)
+		}
+		if err := client.Set(ctx, "message_id:"+messageID, "completed", time.Hour).Err(); err != nil {
+			return err
+		}
 		return nil
 	})
 	if err != nil {

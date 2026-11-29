@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"room/internal/entity"
+	"room/internal/message"
 
 	"github.com/redis/go-redis/v9"
 )
@@ -69,12 +70,20 @@ func FindRoomIDByUser(ctx context.Context, client *redis.Client, userID string) 
 // RemoveDisconnectedUser removes a disconnected non-game player and their
 // user_status key in the same watched Redis transaction. ErrUserIsInGame tells
 // the service that the room transitioned to a game and must retain the user.
-func RemoveDisconnectedUser(ctx context.Context, client *redis.Client, roomID, userID, sessionID string) error {
+func RemoveDisconnectedUser(ctx context.Context, client *redis.Client, roomID, userID, sessionID string, messageIDs ...string) error {
 	userStatusKey := "user_status:" + userID
 	roomKey := "room:" + roomID
 	sessionKey := "session_account:" + userID
+	messageKey := messageKeyFromIDs(messageIDs)
+	watchKeys := []string{userStatusKey, roomKey, sessionKey}
+	if messageKey != "" {
+		watchKeys = append(watchKeys, messageKey)
+	}
 
 	return client.Watch(ctx, func(tx *redis.Tx) error {
+		if err := message.EnsureProcessing(ctx, tx, messageKey); err != nil {
+			return err
+		}
 		if err := ensureCurrentSession(ctx, tx, userID, sessionID); err != nil {
 			return err
 		}
@@ -82,6 +91,7 @@ func RemoveDisconnectedUser(ctx context.Context, client *redis.Client, roomID, u
 		if err == redis.Nil {
 			_, err := tx.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
 				pipe.Del(ctx, userStatusKey)
+				message.QueueCompletion(ctx, pipe, messageKey)
 				return nil
 			})
 			return err
@@ -98,6 +108,13 @@ func RemoveDisconnectedUser(ctx context.Context, client *redis.Client, roomID, u
 			return statusErr
 		}
 		if !containsID(room.UserIDs, userID) && !containsID(room.DisconnectedUserIDs, userID) && statusErr == redis.Nil {
+			if messageKey != "" {
+				_, err := tx.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
+					message.QueueCompletion(ctx, pipe, messageKey)
+					return nil
+				})
+				return err
+			}
 			return nil
 		}
 		if room.Status == entity.RoomStatusInGame {
@@ -119,20 +136,29 @@ func RemoveDisconnectedUser(ctx context.Context, client *redis.Client, roomID, u
 			} else {
 				pipe.Set(ctx, roomKey, newRoomJSON, 0)
 			}
+			message.QueueCompletion(ctx, pipe, messageKey)
 			return nil
 		})
 		return err
-	}, userStatusKey, roomKey, sessionKey)
+	}, watchKeys...)
 }
 
 // MarkUserDisconnected keeps an in-game player's status persistent and marks
 // the connection as disconnected without changing room membership.
-func MarkUserDisconnected(ctx context.Context, client *redis.Client, roomID, userID, sessionID string) error {
+func MarkUserDisconnected(ctx context.Context, client *redis.Client, roomID, userID, sessionID string, messageIDs ...string) error {
 	userStatusKey := "user_status:" + userID
 	roomKey := "room:" + roomID
 	sessionKey := "session_account:" + userID
+	messageKey := messageKeyFromIDs(messageIDs)
+	watchKeys := []string{userStatusKey, roomKey, sessionKey}
+	if messageKey != "" {
+		watchKeys = append(watchKeys, messageKey)
+	}
 
 	return client.Watch(ctx, func(tx *redis.Tx) error {
+		if err := message.EnsureProcessing(ctx, tx, messageKey); err != nil {
+			return err
+		}
 		if err := ensureCurrentSession(ctx, tx, userID, sessionID); err != nil {
 			return err
 		}
@@ -172,6 +198,13 @@ func MarkUserDisconnected(ctx context.Context, client *redis.Client, roomID, use
 		}
 		if userStatus.ConnectionStatus == entity.UserConnectionStatusDisconnected &&
 			(!roomIsInGame || containsID(room.DisconnectedUserIDs, userID)) {
+			if messageKey != "" {
+				_, err := tx.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
+					message.QueueCompletion(ctx, pipe, messageKey)
+					return nil
+				})
+				return err
+			}
 			return nil
 		}
 		userStatus.UserID = userID
@@ -192,10 +225,25 @@ func MarkUserDisconnected(ctx context.Context, client *redis.Client, roomID, use
 				}
 				pipe.Set(ctx, roomKey, updatedRoom, 0)
 			}
+			message.QueueCompletion(ctx, pipe, messageKey)
 			return nil
 		})
 		return err
-	}, userStatusKey, roomKey, sessionKey)
+	}, watchKeys...)
+}
+
+func CompleteMessageNoop(ctx context.Context, client *redis.Client, messageID string) error {
+	key := message.Key(messageID)
+	return client.Watch(ctx, func(tx *redis.Tx) error {
+		if err := message.EnsureProcessing(ctx, tx, key); err != nil {
+			return err
+		}
+		_, err := tx.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
+			message.QueueCompletion(ctx, pipe, key)
+			return nil
+		})
+		return err
+	}, key)
 }
 
 func containsID(ids []string, id string) bool {

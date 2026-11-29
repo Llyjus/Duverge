@@ -375,7 +375,7 @@ Room mutation RPCs (`CreateRoom`, `JoinRoom`, `LeaveRoom`, `SetPreparation`, `St
 | `session_account:<accountId>` | `session:<sessionId>` | 7 days |
 | `user_status:<userId>` | User ID and status JSON | Initially 30 seconds; heartbeat renews it |
 | `room:<roomId>` | Room JSON | No expiration; deleted when the room becomes empty |
-| `message_id:<uuid>` | `uncompleted` or `completed` | 1 hour; reset to 1 hour when marked completed |
+| `message_id:<uuid>` | `uncompleted` / `completed`; Room temporarily claims as `processing` | 1 hour; Room preserves the TTL while processing and resets to 1 hour when completed |
 
 User statuses include `in_lobby`, `in_room` and `in_game`. Room statuses include `waiting`, `in_game` and `finished`.
 
@@ -407,24 +407,25 @@ The `messages.message_id` column has the unique constraint `uk_messages_id`. Red
 
 The MySQL commit and Redis status update are separate operations, not one distributed transaction. If MySQL commits and the subsequent Redis update fails, the database operation is already recorded while Redis may still say `uncompleted`. Also, `completed` requests are rejected rather than receiving the original response: the current Message table stores only the ID and creation time, not a response or login session. Therefore this is duplicate execution protection, not response replay. Gateway retries UserData login on `UNAVAILABLE` using the same request ID; if the first attempt committed but its response was lost, the retry can receive `ALREADY_EXISTS` instead of the original login response. The current HTTP handler maps this and `FAILED_PRECONDITION` to its generic error response.
 
-Gateway initially reserves each Message ID for 1 hour. UserData and Room reset the key's TTL to 1 hour when they mark it `completed`. Uncompleted IDs expire one hour after Gateway creates them; completed IDs expire one hour after completion. The one-day MySQL Message cleanup method is not scheduled and does not control Redis key expiry.
+Gateway initially reserves each Message ID for 1 hour. UserData and Room reset the key's TTL to 1 hour when they mark it `completed`. Room preserves the existing TTL while the ID is `processing`; if a process crashes in that state, the key expires according to the original reservation TTL. Uncompleted IDs expire one hour after Gateway creates them; completed IDs expire one hour after completion. The one-day MySQL Message cleanup method is not scheduled and does not control Redis key expiry.
 
 ### Room Message ID workflow
 
 Before sending a Room mutation RPC, Gateway generates a UUID and reserves `message_id:<uuid>` in the shared Redis with `SET NX`, value `uncompleted` and a 1-hour TTL. It sends the same ID in the Room gRPC request. Direct Room gRPC callers must reserve the key this way before calling a mutation; a missing key is rejected.
 
-The Room service's `IdempotencyService` checks Redis before running the operation:
+The Room service's `IdempotencyService` atomically claims the Redis key before running the operation:
 
 | Redis state | Room behavior | gRPC result |
 |---|---|---|
-| `uncompleted` | Run the mutation; set the value to `completed` with a fresh 1-hour TTL after it succeeds | Normal RPC response |
+| `uncompleted` | Atomically change the value to `processing`, then run the mutation; set `completed` with a fresh 1-hour TTL after success | Normal RPC response |
+| `processing` | Reject a concurrent request with the same ID; it does not run the mutation | `ABORTED` |
 | `completed` | Reject the repeated ID | `ALREADY_EXISTS` |
 | Key missing, blank ID, or any other value | Do not run the mutation | `FAILED_PRECONDITION` |
-| Redis unavailable | Do not run the mutation, or report completion-write failure | `UNAVAILABLE` |
+| Redis unavailable | Do not run the mutation, or report claim/completion failure | `UNAVAILABLE` |
 
-This applies to create, join, leave, preparation, start-game and end-game operations. Room info lookup is read-only and does not use Message IDs. If the Room operation returns an error, the ID remains `uncompleted`.
+This applies to create, join, leave, preparation, start-game and end-game operations. Room info lookup is read-only and does not use Message IDs. If the Room operation returns an error, Room atomically releases the claim back to `uncompleted`.
 
-The state read, Room operation and `completed` write are separate steps, not an atomic claim. Two concurrent requests carrying the same `uncompleted` ID can both pass the check and execute. If the Room mutation succeeds but writing `completed` fails, Redis can remain `uncompleted`, so a retry may execute again. Completed requests are rejected; Room does not store or replay the first response. Gateway generates a fresh ID for each new HTTP request, so retrying the HTTP request is not deduplicated by this mechanism. Gateway does not automatically retry Room mutations.
+The claim is atomic, so only one concurrent request with a given ID runs the mutation. For Room mutations, the Redis room/user-state changes and `processing` → `completed` transition are queued in the same `WATCH`/`MULTI` transaction; if that transaction aborts, neither change is committed. A process crash after claiming but before that transaction leaves the key `processing` until its original TTL expires. Completed requests are rejected; Room does not store or replay the first response. Gateway generates a fresh ID for each new HTTP request, so retrying the HTTP request is not deduplicated by this mechanism. Gateway does not automatically retry Room mutations.
 
 ### MySQL
 

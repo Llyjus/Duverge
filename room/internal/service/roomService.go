@@ -3,13 +3,17 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 
 	"room/internal/entity"
 	"room/internal/function"
+	"room/internal/message"
 	"room/internal/operation"
 
 	redis "github.com/redis/go-redis/v9"
 )
+
+var errRoomCodeExists = errors.New("room code already exists")
 
 func GetRoomUsers(
 	client *redis.Client,
@@ -30,39 +34,43 @@ func GetRoomUsers(
 func CreateRoom(
 	client *redis.Client,
 	HosterID string,
+	messageIDs ...string,
 ) (roomId string,
 	err error) {
-
-	var roomCode string
-	// Create a new room entity
-	room := &entity.Room{
-		RoomID:      roomCode,
-		MaximumSize: 4,
-		UserIDs:     []string{HosterID},
-		HosterID:    HosterID,
-		Status:      entity.RoomStatusWaiting,
-	}
+	ctx := context.Background()
+	messageKey := messageKeyFromIDs(messageIDs)
+	userStatusKey := "user_status:" + HosterID
 
 	for {
-		// Generate a room code
-		roomCode = function.GenerateRoomCode()
+		roomCode := function.GenerateRoomCode()
 		roomKey := "room:" + roomCode
-		room.RoomID = roomCode
-
-		// Store the room in Redis;
-		// Use SetNX to ensure that the room is only created if it doesn't already exist
-		roomJSON, err := json.Marshal(room)
-		if err != nil {
-			return "", err
+		watchKeys := []string{roomKey, userStatusKey}
+		if messageKey != "" {
+			watchKeys = append(watchKeys, messageKey)
 		}
-		res, err := client.SetNX(context.Background(), roomKey, roomJSON, 0).Result()
-		if err != nil {
-			return "", err
-		}
-		if res {
+		err := client.Watch(ctx, func(tx *redis.Tx) error {
+			if err := message.EnsureProcessing(ctx, tx, messageKey); err != nil {
+				return err
+			}
+			_, err := tx.Get(ctx, roomKey).Result()
+			if err == nil {
+				return errRoomCodeExists
+			}
+			if err != redis.Nil {
+				return err
+			}
 
-			// change user status to in room
-			userStatusKey := "user_status:" + HosterID
+			room := &entity.Room{
+				RoomID:      roomCode,
+				MaximumSize: 4,
+				UserIDs:     []string{HosterID},
+				HosterID:    HosterID,
+				Status:      entity.RoomStatusWaiting,
+			}
+			roomJSON, err := json.Marshal(room)
+			if err != nil {
+				return err
+			}
 			userStatus := &entity.UserStatus{
 				UserID: HosterID,
 				Status: entity.UserStatusInRoom,
@@ -70,28 +78,43 @@ func CreateRoom(
 			}
 			userStatusJSON, err := json.Marshal(userStatus)
 			if err != nil {
-				return "", err
+				return err
 			}
-			_, err = client.Set(context.Background(), userStatusKey, userStatusJSON, 0).Result()
-			if err != nil {
-				return "", err
-			}
-
-			return roomCode, nil
+			_, err = tx.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
+				pipe.Set(ctx, roomKey, roomJSON, 0)
+				pipe.Set(ctx, userStatusKey, userStatusJSON, 0)
+				message.QueueCompletion(ctx, pipe, messageKey)
+				return nil
+			})
+			return err
+		}, watchKeys...)
+		if errors.Is(err, errRoomCodeExists) {
+			continue
 		}
+		if err != nil {
+			return "", err
+		}
+		return roomCode, nil
 	}
+}
 
+func messageKeyFromIDs(messageIDs []string) string {
+	if len(messageIDs) == 0 || messageIDs[0] == "" {
+		return ""
+	}
+	return message.Key(messageIDs[0])
 }
 
 func StartRoomGame(
 	client *redis.Client,
 	roomID string,
 	userId string,
+	messageIDs ...string,
 ) error {
 	var err error
 
 	for i := 0; i < 3; i++ {
-		err = operation.StartGame(client, roomID, userId)
+		err = operation.StartGame(client, roomID, userId, messageIDs...)
 
 		if err == nil {
 			return nil
@@ -108,11 +131,12 @@ func StartRoomGame(
 func EndRoomGame(
 	client *redis.Client,
 	roomID string,
+	messageIDs ...string,
 ) error {
 	var err error
 
 	for i := 0; i < 3; i++ {
-		err = operation.EndGame(client, roomID)
+		err = operation.EndGame(client, roomID, messageIDs...)
 
 		if err == nil {
 			return nil

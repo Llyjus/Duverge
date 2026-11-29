@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"room/internal/entity"
+	"room/internal/message"
 
 	redis "github.com/redis/go-redis/v9"
 )
@@ -14,13 +15,22 @@ func ExitRoom(
 	client *redis.Client,
 	roomID string,
 	userId string,
+	messageIDs ...string,
 ) error {
 	ctx := context.Background()
 
 	userStatusKey := "user_status:" + userId
 	roomKey := "room:" + roomID
+	messageKey := messageKeyFromIDs(messageIDs)
+	watchKeys := []string{userStatusKey, roomKey}
+	if messageKey != "" {
+		watchKeys = append(watchKeys, messageKey)
+	}
 
 	return client.Watch(ctx, func(tx *redis.Tx) error {
+		if err := message.EnsureProcessing(ctx, tx, messageKey); err != nil {
+			return err
+		}
 
 		// Read current user status
 		userStatusJSON, err := tx.Get(ctx, userStatusKey).Result()
@@ -85,25 +95,35 @@ func ExitRoom(
 			} else {
 				pipe.Set(ctx, roomKey, newRoomJSON, 0)
 			}
+			message.QueueCompletion(ctx, pipe, messageKey)
 
 			return nil
 		})
 
 		return err
 
-	}, userStatusKey, roomKey)
+	}, watchKeys...)
 }
 
 func JoinRoom(
 	client *redis.Client,
 	roomID string,
 	userId string,
+	messageIDs ...string,
 ) error {
 	ctx := context.Background()
 	userStatusKey := "user_status:" + userId
 	roomKey := "room:" + roomID
+	messageKey := messageKeyFromIDs(messageIDs)
+	watchKeys := []string{userStatusKey, roomKey}
+	if messageKey != "" {
+		watchKeys = append(watchKeys, messageKey)
+	}
 
 	return client.Watch(ctx, func(tx *redis.Tx) error {
+		if err := message.EnsureProcessing(ctx, tx, messageKey); err != nil {
+			return err
+		}
 
 		// Read current user status
 		userStatusJSON, err := tx.Get(ctx, userStatusKey).Result()
@@ -182,13 +202,14 @@ func JoinRoom(
 				newRoomJSON,
 				0,
 			)
+			message.QueueCompletion(ctx, pipe, messageKey)
 
 			return nil
 		})
 
 		return err
 
-	}, userStatusKey, roomKey)
+	}, watchKeys...)
 }
 
 func SetPreparation(
@@ -196,13 +217,22 @@ func SetPreparation(
 	roomID string,
 	userId string,
 	targetIfPrepared bool,
+	messageIDs ...string,
 ) error {
 	ctx := context.Background()
 
 	userStatusKey := "user_status:" + userId
 	roomKey := "room:" + roomID
+	messageKey := messageKeyFromIDs(messageIDs)
+	watchKeys := []string{userStatusKey, roomKey}
+	if messageKey != "" {
+		watchKeys = append(watchKeys, messageKey)
+	}
 
 	return client.Watch(ctx, func(tx *redis.Tx) error {
+		if err := message.EnsureProcessing(ctx, tx, messageKey); err != nil {
+			return err
+		}
 
 		// Read user status
 		userStatusJSON, err := tx.Get(ctx, userStatusKey).Result()
@@ -237,15 +267,20 @@ func SetPreparation(
 		}
 
 		// Set preparation status
+		changed := false
 		if targetIfPrepared {
 			// Already prepared
+			alreadyPrepared := false
 			for _, id := range room.Prepared {
 				if id == userId {
-					return nil
+					alreadyPrepared = true
+					break
 				}
 			}
-
-			room.Prepared = append(room.Prepared, userId)
+			if !alreadyPrepared {
+				room.Prepared = append(room.Prepared, userId)
+				changed = true
+			}
 
 		} else {
 			// Cancel preparation
@@ -255,24 +290,30 @@ func SetPreparation(
 						room.Prepared[:i],
 						room.Prepared[i+1:]...,
 					)
+					changed = true
 					break
 				}
 			}
 		}
 
-		// Marshal updated room
-		newRoomJSON, err := json.Marshal(room)
-		if err != nil {
-			return err
+		var newRoomJSON []byte
+		if changed {
+			newRoomJSON, err = json.Marshal(room)
+			if err != nil {
+				return err
+			}
 		}
 
 		// Commit
 		_, err = tx.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
-			pipe.Set(ctx, roomKey, newRoomJSON, 0)
+			if changed {
+				pipe.Set(ctx, roomKey, newRoomJSON, 0)
+			}
+			message.QueueCompletion(ctx, pipe, messageKey)
 			return nil
 		})
 
 		return err
 
-	}, userStatusKey, roomKey)
+	}, watchKeys...)
 }

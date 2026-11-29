@@ -4,7 +4,8 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"time"
+
+	"room/internal/message"
 
 	"github.com/redis/go-redis/v9"
 	"google.golang.org/grpc/codes"
@@ -12,37 +13,66 @@ import (
 )
 
 const (
-	messageIDKeyPrefix       = "message_id:"
-	messageStatusUncompleted = "uncompleted"
-	messageStatusCompleted   = "completed"
-	messageIDTTL             = time.Hour
+	messageClaimed = "claimed"
 )
 
 var (
-	ErrMessageIDAlreadyCompleted = errors.New("message ID is already completed")
-	ErrMessageIDNotUncompleted   = errors.New("message ID is missing or is not uncompleted")
+	ErrMessageIDAlreadyCompleted  = errors.New("message ID is already completed")
+	ErrMessageIDAlreadyProcessing = errors.New("message ID is already processing")
+	ErrMessageIDNotUncompleted    = errors.New("message ID is missing or is not uncompleted")
+	ErrMessageIDNotCompleted      = errors.New("message ID operation did not commit completion")
 )
 
-// IdempotencyService validates the shared Gateway/Room message state in Redis
-// and marks a message completed only after its Room operation succeeds.
+// IdempotencyService atomically claims shared Gateway/Room message state before
+// running an operation, which must commit its Redis changes and completed state together.
 type IdempotencyService struct {
 	store MessageStateStore
 }
 
 // MessageStateStore is the Redis-backed state contract used by the service.
 type MessageStateStore interface {
+	Claim(ctx context.Context, key string) (string, error)
+	Release(ctx context.Context, key string) (bool, error)
 	Get(ctx context.Context, key string) (string, error)
-	Set(ctx context.Context, key string, value string, expiration time.Duration) error
 }
 
 type redisMessageStateStore struct{ client *redis.Client }
+
+var claimMessageScript = redis.NewScript(`
+local state = redis.call('GET', KEYS[1])
+if state == ARGV[1] then
+    redis.call('SET', KEYS[1], ARGV[2], 'KEEPTTL')
+    return 'claimed'
+end
+return state or ''
+`)
+
+var releaseMessageScript = redis.NewScript(`
+if redis.call('GET', KEYS[1]) ~= ARGV[1] then
+    return 0
+end
+redis.call('SET', KEYS[1], ARGV[2], 'KEEPTTL')
+return 1
+`)
+
+func (s redisMessageStateStore) Claim(ctx context.Context, key string) (string, error) {
+	result, err := claimMessageScript.Run(ctx, s.client, []string{key}, message.Uncompleted, message.Processing).Text()
+	return result, err
+}
 
 func (s redisMessageStateStore) Get(ctx context.Context, key string) (string, error) {
 	return s.client.Get(ctx, key).Result()
 }
 
-func (s redisMessageStateStore) Set(ctx context.Context, key string, value string, expiration time.Duration) error {
-	return s.client.Set(ctx, key, value, expiration).Err()
+func (s redisMessageStateStore) Release(ctx context.Context, key string) (bool, error) {
+	result, err := releaseMessageScript.Run(
+		ctx,
+		s.client,
+		[]string{key},
+		message.Processing,
+		message.Uncompleted,
+	).Int()
+	return result == 1, err
 }
 
 func NewIdempotencyService(client *redis.Client) *IdempotencyService {
@@ -53,30 +83,43 @@ func NewIdempotencyServiceWithStore(store MessageStateStore) *IdempotencyService
 	return &IdempotencyService{store: store}
 }
 
-func (s *IdempotencyService) Run(ctx context.Context, messageID string, operation func() error) error {
+func (s *IdempotencyService) Run(ctx context.Context, messageID string, operation func(string) error) error {
 	if strings.TrimSpace(messageID) == "" {
 		return status.Error(codes.FailedPrecondition, "message_id is required")
 	}
 
-	state, err := s.store.Get(ctx, messageIDKeyPrefix+messageID)
-	if err == redis.Nil {
-		return status.Error(codes.FailedPrecondition, ErrMessageIDNotUncompleted.Error())
-	}
+	key := message.Key(messageID)
+	state, err := s.store.Claim(ctx, key)
 	if err != nil {
-		return status.Errorf(codes.Unavailable, "read message ID state from Redis: %v", err)
+		return status.Errorf(codes.Unavailable, "claim message ID in Redis: %v", err)
 	}
-	if state == messageStatusCompleted {
+	switch state {
+	case messageClaimed:
+	case message.Completed:
 		return status.Error(codes.AlreadyExists, ErrMessageIDAlreadyCompleted.Error())
-	}
-	if state != messageStatusUncompleted {
+	case message.Processing:
+		return status.Error(codes.Aborted, ErrMessageIDAlreadyProcessing.Error())
+	case "":
+		return status.Error(codes.FailedPrecondition, ErrMessageIDNotUncompleted.Error())
+	default:
 		return status.Error(codes.FailedPrecondition, ErrMessageIDNotUncompleted.Error())
 	}
-
-	if err := operation(); err != nil {
+	if err := operation(messageID); err != nil {
+		released, releaseErr := s.store.Release(ctx, key)
+		if releaseErr != nil {
+			return status.Errorf(codes.Unavailable, "operation failed: %v; release message ID claim: %v", err, releaseErr)
+		}
+		if !released {
+			return status.Errorf(codes.Unavailable, "operation failed: %v; message ID claim was not released", err)
+		}
 		return err
 	}
-	if err := s.store.Set(ctx, messageIDKeyPrefix+messageID, messageStatusCompleted, messageIDTTL); err != nil {
-		return status.Errorf(codes.Unavailable, "mark message ID completed in Redis: %v", err)
+	state, err = s.store.Get(ctx, key)
+	if err != nil {
+		return status.Errorf(codes.Unavailable, "verify message ID completion in Redis: %v", err)
+	}
+	if state != message.Completed {
+		return status.Error(codes.Unavailable, ErrMessageIDNotCompleted.Error())
 	}
 	return nil
 }

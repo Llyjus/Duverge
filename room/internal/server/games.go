@@ -12,8 +12,8 @@ func (s *RoomServer) StartGame(
 	req *pb.StartGameRequest,
 ) (*pb.StartGameResponse, error) {
 
-	err := s.idempotencyService.Run(ctx, req.GetMessageId(), func() error {
-		return service.StartRoomGame(s.client, req.GetRoomId(), req.GetUserId())
+	err := s.idempotencyService.Run(ctx, req.GetMessageId(), func(messageID string) error {
+		return service.StartRoomGame(s.client, req.GetRoomId(), req.GetUserId(), messageID)
 	})
 	if err != nil {
 		return nil, err
@@ -29,8 +29,8 @@ func (s *RoomServer) EndGame(
 	req *pb.EndGameRequest,
 ) (*pb.EndGameResponse, error) {
 
-	err := s.idempotencyService.Run(ctx, req.GetMessageId(), func() error {
-		return service.EndRoomGame(s.client, req.GetRoomId())
+	err := s.idempotencyService.Run(ctx, req.GetMessageId(), func(messageID string) error {
+		return service.EndRoomGame(s.client, req.GetRoomId(), messageID)
 	})
 	if err != nil {
 		return nil, err
