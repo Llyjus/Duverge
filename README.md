@@ -512,10 +512,14 @@ This is scoped coverage for the listed packages, not total Gateway coverage. Roo
 ```bash
 cd room
 go test ./test/unit_test
+go test ./test/unit_test \
+  -coverpkg=./internal/service,./internal/operation,./internal/function \
+  -coverprofile=/tmp/room-unit.cover
+go tool cover -func=/tmp/room-unit.cover
 RESILIENCE_REDIS_ADDR=127.0.0.1:6379 go test ./test/integration_test -run 'TestHandleDisconnect|TestEndRoomGame' -v
 ```
 
-The tests use unique keys and clean them up. Do not point them at production or a shared development Redis. The `gateway/test/k6/benchmark.js` script requires a k6 build that includes the `k6/x/tcp` extension. It creates persistent test accounts; use a fresh `RUN_ID` for each run and clean only the generated test data afterward.
+Room unit tests use an in-process Redis emulator and need no Redis daemon. The coverage command is scoped to the Room service, operation, and function packages, not the whole Room module. Integration tests use unique keys and clean them up. Do not point them at production or a shared development Redis. The `gateway/test/k6/benchmark.js` script requires a k6 build that includes the `k6/x/tcp` extension. It creates persistent test accounts; use a fresh `RUN_ID` for each run and clean only the generated test data afterward.
 
 The heartbeat black-box script is:
 

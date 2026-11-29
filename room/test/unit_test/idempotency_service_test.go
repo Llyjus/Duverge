@@ -105,3 +105,30 @@ func TestIdempotencyServiceRunReturnsRedisCompletionError(t *testing.T) {
 		t.Fatalf("Redis status = %q, want uncompleted after failed write", store.state)
 	}
 }
+
+func TestIdempotencyServiceUsesRedisMessageKeyAndCompletionTTL(t *testing.T) {
+	client := newTestRedis(t)
+	ctx := context.Background()
+	if err := client.Set(ctx, "message_id:real-redis", "uncompleted", 0).Err(); err != nil {
+		t.Fatal(err)
+	}
+
+	called := false
+	err := idempotency.NewIdempotencyService(client).Run(ctx, "real-redis", func() error {
+		called = true
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if !called {
+		t.Fatal("operation was not called")
+	}
+	state, err := client.Get(ctx, "message_id:real-redis").Result()
+	if err != nil || state != "completed" {
+		t.Fatalf("Redis state = %q, %v; want completed", state, err)
+	}
+	if ttl := client.TTL(ctx, "message_id:real-redis").Val(); ttl != time.Hour {
+		t.Fatalf("Redis TTL = %s, want 1h", ttl)
+	}
+}

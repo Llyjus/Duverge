@@ -1071,10 +1071,14 @@ go tool cover -func=/tmp/gateway-integration.cover
 ```bash
 cd room
 go test ./test/unit_test
+go test ./test/unit_test \
+  -coverpkg=./internal/service,./internal/operation,./internal/function \
+  -coverprofile=/tmp/room-unit.cover
+go tool cover -func=/tmp/room-unit.cover
 RESILIENCE_REDIS_ADDR=127.0.0.1:6379 go test ./test/integration_test -run 'TestHandleDisconnect|TestEndRoomGame' -v
 ```
 
-测试使用唯一 key 并在结束时清理。不要将测试指向生产或共享开发 Redis。
+Room 单元测试使用进程内 Redis 模拟器，不需要启动 Redis。覆盖率命令只统计 Room 的 service、operation 和 function 包，不代表整个 Room 模块。集成测试使用唯一 key 并在结束时清理。不要将集成测试指向生产或共享开发 Redis。
 
 仓库里的 K6 生命周期脚本位于 `gateway/test/k6/benchmark.js`，需要包含 `k6/x/tcp` 扩展的 k6 构建。脚本会创建并持久化测试账号，每轮使用新的 `RUN_ID`，不要直接在生产数据上运行。默认场景按 10、25、50 VU 分阶段启动；压测记录和结果解释见 [`gateway/test/k6/baseline.md`](gateway/test/k6/baseline.md)。
 
