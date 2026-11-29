@@ -295,6 +295,7 @@ func TestHandleDisconnectPreservesInGameMemberAndDisconnectedState(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
+	updatedStatus = entity.UserStatus{}
 	if err := json.Unmarshal([]byte(storedStatus), &updatedStatus); err != nil {
 		t.Fatal(err)
 	}
@@ -305,6 +306,7 @@ func TestHandleDisconnectPreservesInGameMemberAndDisconnectedState(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
+	updatedRoom = entity.Room{}
 	if err := json.Unmarshal([]byte(storedRoom), &updatedRoom); err != nil {
 		t.Fatal(err)
 	}

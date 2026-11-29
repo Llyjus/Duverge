@@ -12,6 +12,7 @@ import (
 	"room/internal/entity"
 	"room/internal/service"
 
+	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -19,7 +20,9 @@ func resilienceRedis(t *testing.T) *redis.Client {
 	t.Helper()
 	addr := os.Getenv("RESILIENCE_REDIS_ADDR")
 	if addr == "" {
-		t.Skip("set RESILIENCE_REDIS_ADDR to run this Redis integration test")
+		server := miniredis.RunT(t)
+		addr = server.Addr()
+		t.Log("using in-process Redis protocol emulator; set RESILIENCE_REDIS_ADDR to test against a Redis server")
 	}
 	client := redis.NewClient(&redis.Options{Addr: addr})
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)

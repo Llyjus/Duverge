@@ -1066,7 +1066,7 @@ go test -count=1 \
 go tool cover -func=/tmp/gateway-integration.cover
 ```
 
-该命令统计的是指定包的覆盖率，不代表整个 Gateway 的总覆盖率。Room 单元测试位于 `room/test/unit_test`；Redis 集成测试位于 `room/test/integration_test`，需要显式设置 `RESILIENCE_REDIS_ADDR` 并连接隔离的 Redis。例如：
+该命令统计的是指定包的覆盖率，不代表整个 Gateway 的总覆盖率。Room 单元测试位于 `room/test/unit_test`；集成测试位于 `room/test/integration_test`，通过 Redis 客户端验证多步骤房间流程。默认使用进程内 Redis 协议模拟器，因此不会因未配置 Redis 而跳过；设置 `RESILIENCE_REDIS_ADDR` 后可改为连接隔离的 Redis 服务。
 
 ```bash
 cd room
@@ -1075,10 +1075,14 @@ go test ./test/unit_test \
   -coverpkg=./internal/service,./internal/operation,./internal/function \
   -coverprofile=/tmp/room-unit.cover
 go tool cover -func=/tmp/room-unit.cover
-RESILIENCE_REDIS_ADDR=127.0.0.1:6379 go test ./test/integration_test -run 'TestHandleDisconnect|TestEndRoomGame' -v
+go test ./test/integration_test -count=1 -v
+go test ./test/integration_test -count=1 \
+  -coverpkg=./internal/service,./internal/operation,./internal/function \
+  -coverprofile=/tmp/room-integration.cover
+go tool cover -func=/tmp/room-integration.cover
 ```
 
-Room 单元测试使用进程内 Redis 模拟器，不需要启动 Redis。覆盖率命令只统计 Room 的 service、operation 和 function 包，不代表整个 Room 模块。集成测试使用唯一 key 并在结束时清理。不要将集成测试指向生产或共享开发 Redis。
+Room 单元和集成测试默认使用进程内 Redis 模拟器，不需要启动 Redis。Room 集成测试还通过内存传输调用 gRPC handler，覆盖完整房间流程、主动离房清理、消息重放拒绝、失败操作保留重试状态，以及断线时查找房间等场景。模拟器不能替代真实 Redis 服务验证；要测试真实 Redis，请将 `RESILIENCE_REDIS_ADDR` 设置为隔离的测试 Redis 地址。测试使用唯一 key 并在结束时清理。覆盖率命令只统计 Room 的 service、operation 和 function 包，不代表整个 Room 模块。不要将测试指向生产或共享开发 Redis。
 
 仓库里的 K6 生命周期脚本位于 `gateway/test/k6/benchmark.js`，需要包含 `k6/x/tcp` 扩展的 k6 构建。脚本会创建并持久化测试账号，每轮使用新的 `RUN_ID`，不要直接在生产数据上运行。默认场景按 10、25、50 VU 分阶段启动；压测记录和结果解释见 [`gateway/test/k6/baseline.md`](gateway/test/k6/baseline.md)。
 

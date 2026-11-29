@@ -507,7 +507,7 @@ go test -count=1 \
 go tool cover -func=/tmp/gateway-integration.cover
 ```
 
-This is scoped coverage for the listed packages, not total Gateway coverage. Room unit tests live under `room/test/unit_test`; Redis integration tests live under `room/test/integration_test` and require an isolated Redis instance plus `RESILIENCE_REDIS_ADDR`. For example:
+This is scoped coverage for the listed packages, not total Gateway coverage. Room unit tests live under `room/test/unit_test`; integration tests live under `room/test/integration_test` and exercise multi-step room flows through the Redis client. They use an in-process Redis protocol emulator by default so they run without skipping; set `RESILIENCE_REDIS_ADDR` to run them against an isolated Redis server.
 
 ```bash
 cd room
@@ -516,10 +516,14 @@ go test ./test/unit_test \
   -coverpkg=./internal/service,./internal/operation,./internal/function \
   -coverprofile=/tmp/room-unit.cover
 go tool cover -func=/tmp/room-unit.cover
-RESILIENCE_REDIS_ADDR=127.0.0.1:6379 go test ./test/integration_test -run 'TestHandleDisconnect|TestEndRoomGame' -v
+go test ./test/integration_test -count=1 -v
+go test ./test/integration_test -count=1 \
+  -coverpkg=./internal/service,./internal/operation,./internal/function \
+  -coverprofile=/tmp/room-integration.cover
+go tool cover -func=/tmp/room-integration.cover
 ```
 
-Room unit tests use an in-process Redis emulator and need no Redis daemon. The coverage command is scoped to the Room service, operation, and function packages, not the whole Room module. Integration tests use unique keys and clean them up. Do not point them at production or a shared development Redis. The `gateway/test/k6/benchmark.js` script requires a k6 build that includes the `k6/x/tcp` extension. It creates persistent test accounts; use a fresh `RUN_ID` for each run and clean only the generated test data afterward.
+Room unit and integration tests use an in-process Redis emulator by default and need no Redis daemon. Room integration tests also exercise the gRPC handlers through an in-memory transport, including lifecycle calls, leave-room cleanup, message replay rejection, failed-operation retry state, and disconnect room lookup. The emulator does not replace validation against a real Redis server. To do that, set `RESILIENCE_REDIS_ADDR` to an isolated test Redis; tests use unique keys and clean them up. The coverage commands are scoped to the Room service, operation, and function packages, not the whole Room module. Do not point tests at production or a shared development Redis. The `gateway/test/k6/benchmark.js` script requires a k6 build that includes the `k6/x/tcp` extension. It creates persistent test accounts; use a fresh `RUN_ID` for each run and clean only the generated test data afterward.
 
 The heartbeat black-box script is:
 
