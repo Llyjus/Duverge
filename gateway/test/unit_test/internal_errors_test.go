@@ -11,6 +11,32 @@ import (
 	"google.golang.org/grpc/status"
 )
 
+func TestMapDependencyError(t *testing.T) {
+	t.Run("maps unavailable dependency", func(t *testing.T) {
+		cause := status.Error(codes.Unavailable, "upstream unavailable")
+		got := internalerrors.MapDependencyError(cause)
+		if !errors.Is(got, internalerrors.ErrUserDataUnavailable) {
+			t.Fatalf("MapDependencyError() = %v, want ErrUserDataUnavailable", got)
+		}
+		if status.Code(got) != codes.Unavailable {
+			t.Fatalf("status.Code(MapDependencyError()) = %v, want Unavailable", status.Code(got))
+		}
+	})
+
+	t.Run("preserves other errors", func(t *testing.T) {
+		cause := errors.New("validation failed")
+		if got := internalerrors.MapDependencyError(cause); got != cause {
+			t.Fatalf("MapDependencyError() = %v, want original error %v", got, cause)
+		}
+	})
+
+	t.Run("preserves nil", func(t *testing.T) {
+		if got := internalerrors.MapDependencyError(nil); got != nil {
+			t.Fatalf("MapDependencyError(nil) = %v, want nil", got)
+		}
+	})
+}
+
 func TestIsRequestTimeout(t *testing.T) {
 	tests := []struct {
 		name string
