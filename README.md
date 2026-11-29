@@ -232,7 +232,7 @@ Successful login returns an opaque session ID:
 {"success":true,"sessionId":"<opaque-session-id>"}
 ```
 
-For `POST /login`, malformed input returns `400`, duplicate registration or invalid login credentials return `401`, and a request timeout returns `503 Request timed out`. If the UserData gRPC service is unavailable, both registration and login return `503 UserData service unavailable`. Other unexpected UserData or Redis failures return `500`.
+For `POST /login`, malformed input returns `400`, duplicate registration or invalid login credentials return `401`, and a recognized downstream deadline error returns `503 Request timed out`. If the UserData gRPC service is unavailable, both registration and login return `503 UserData service unavailable`. Other unexpected UserData or Redis failures return `500`. The route timeout middleware only cancels the request context; it does not automatically write a `503` response.
 
 ### Validate session
 
@@ -323,7 +323,7 @@ Room uses its existing Message ID idempotency service for the disconnect RPC. Re
 
 ## Timeouts
 
-HTTP routes share `GATEWAY_REQUEST_TIMEOUT` (default `10s`) through `http.TimeoutHandler`. Its request context is passed to downstream gRPC and Redis calls. Expired HTTP requests return `503 Request timed out`.
+Gateway registers every HTTP route through one route-registration function, which applies each route's policy centrally. `GET /health` has no additional timeout. Other HTTP routes use `GATEWAY_REQUEST_TIMEOUT` (default `10s`), and the derived request context is passed to downstream gRPC and Redis calls. The timeout middleware cancels that context when its deadline expires; cancellation is cooperative and does not forcibly stop a handler or automatically produce an HTTP `503`. For example, `/login` maps a downstream deadline error it receives to `503 Request timed out`; other handlers may return their existing error response. The HTTP response therefore depends on whether the handler and downstream operation observe and report cancellation.
 
 TCP has separate authentication, idle-read, operation and write deadlines. Override values in the root `.env`; values must be positive Go durations such as `5s` or `1m`.
 
@@ -489,7 +489,7 @@ Go services are separate modules:
 (cd room && go test ./...)
 ```
 
-Gateway tests are split by type: unit tests for retry policies, error classification, TCP framing, and connection lifecycle live under `gateway/test/unit_test`; integration tests for HTTP handlers, UserData/Room gRPC behavior, and Redis-backed session flows live under `gateway/test/integration_test`. The Gateway integration tests use local test servers and a lightweight Redis-protocol stub; they do not require a separately running Redis service. Both suites are included in `go test ./...`.
+Gateway unit tests live under `gateway/test/unit_test` and cover retry policies, error classification, TCP framing, connection lifecycle, and HTTP route registration/timeout context behavior. Integration tests for HTTP handlers, UserData/Room gRPC behavior, and Redis-backed session flows live under `gateway/test/integration_test`. The Gateway integration tests use local test servers and a lightweight Redis-protocol stub; they do not require a separately running Redis service. Both suites are included in `go test ./...`.
 
 Run only one Gateway test tier from the repository root with:
 

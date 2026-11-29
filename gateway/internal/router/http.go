@@ -3,6 +3,7 @@ package router
 import (
 	"gateway/internal/client/room"
 	"gateway/internal/client/userdata"
+	"gateway/internal/middleware"
 	"gateway/internal/service/html/health"
 	"gateway/internal/service/html/login"
 	"gateway/internal/service/html/room/endGame"
@@ -23,21 +24,34 @@ func NewHTTPRouter(userDataClient *userdata.Client,
 ) http.Handler {
 	mux := http.NewServeMux()
 
-	mux.HandleFunc("/login", login.HandleLogin(userDataClient, redisClient))
-	mux.HandleFunc("/health", health.HandleHealth)
+	// Request timeout is configured centrally; health checks stay lightweight and
+	// do not need an additional request deadline.
+	policy := RoutePolicy{Timeout: requestTimeout}
+	RegisterRoute(mux, "/login", login.HandleLogin(userDataClient, redisClient), policy)
+	RegisterRoute(mux, "/health", http.HandlerFunc(health.HandleHealth), RoutePolicy{})
 
-	mux.HandleFunc("/login_session", sessionLogin.HandleLoginSession(redisClient))
+	RegisterRoute(mux, "/login_session", sessionLogin.HandleLoginSession(redisClient), policy)
 
 	// createRoom
-	mux.HandleFunc("/room/user", user.HandleRoom(roomClient, redisClient))
+	RegisterRoute(mux, "/room/user", user.HandleRoom(roomClient, redisClient), policy)
 
 	// setPreparation
-	mux.HandleFunc("/room/userPreparation", prep.HandleRoom(roomClient, redisClient))
+	RegisterRoute(mux, "/room/userPreparation", prep.HandleRoom(roomClient, redisClient), policy)
 
 	// endGame
-	mux.HandleFunc("/room/endGame", endGame.HandleRoom(roomClient, redisClient))
+	RegisterRoute(mux, "/room/endGame", endGame.HandleRoom(roomClient, redisClient), policy)
 
 	// getRoomInfo, joinRoom, leaveRoom, startGame
-	mux.HandleFunc("/room/room", rm.HandleRoom(roomClient, redisClient))
-	return http.TimeoutHandler(mux, requestTimeout, "Request timed out\n")
+	RegisterRoute(mux, "/room/room", rm.HandleRoom(roomClient, redisClient), policy)
+	return mux
+}
+
+// RoutePolicy describes middleware policies applied when registering one route.
+type RoutePolicy struct {
+	Timeout time.Duration
+}
+
+// RegisterRoute applies the route's middleware and registers it on mux.
+func RegisterRoute(mux *http.ServeMux, pattern string, handler http.Handler, policy RoutePolicy) {
+	mux.Handle(pattern, middleware.Timeout(policy.Timeout, handler))
 }

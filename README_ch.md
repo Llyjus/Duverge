@@ -74,6 +74,7 @@ Duverge/
 ├── gateway/                     # 对外 Gateway，Go
 │   ├── cmd/server/main.go
 │   ├── internal/router/         # HTTP 路由
+│   ├── internal/middleware/     # HTTP 请求中间件
 │   ├── internal/server/         # HTTP/TCP 服务
 │   ├── internal/service/html/   # HTTP handlers
 │   ├── internal/service/tcp/    # TCP 协议、认证、heartbeat、聊天
@@ -278,7 +279,7 @@ ok
 |---|---|
 | `400` | JSON 非法或 `type` 不支持 |
 | `401` | `accountId` 已存在 |
-| `503` | 请求超时（`Request timed out`）或 UserData gRPC 服务不可用（`UserData service unavailable`） |
+| `503` | 收到可识别的 deadline 错误（`Request timed out`）或 UserData gRPC 服务不可用（`UserData service unavailable`）；超时中间件本身不会自动返回此状态 |
 | `500` | 其他 UserData、Redis 或数据库错误 |
 
 密码由 UserData 使用 BCrypt 保存，Gateway 不直接访问 `users` 表。
@@ -310,7 +311,7 @@ ok
 |---|---|
 | `400` | JSON 非法或 `type` 不支持 |
 | `401` | 用户名或密码错误 |
-| `503` | 请求超时（`Request timed out`）或 UserData gRPC 服务不可用（`UserData service unavailable`） |
+| `503` | 收到可识别的 deadline 错误（`Request timed out`）或 UserData gRPC 服务不可用（`UserData service unavailable`）；超时中间件本身不会自动返回此状态 |
 | `500` | 其他 UserData、Redis 或 session 创建错误 |
 
 登录成功后，Gateway 会在 Redis 创建两个 7 天 TTL 的 session key，并创建一个 30 秒 TTL 的用户状态 key（详见 [Redis 数据字典](#redis-数据字典)）。
@@ -689,7 +690,7 @@ Room 会将请求中的 Session 与 Redis 当前的 `session_account:<user_id>` 
 
 ## Gateway 超时设置
 
-Gateway 的 HTTP 路由通过 `http.TimeoutHandler` 使用统一请求超时。该 deadline 会随请求 context 传入 UserData/Room gRPC 调用和 Redis 操作；请求超过预算时返回 HTTP `503`、`Request timed out`。Redis/session 存储自身不可用时，`POST /login_session` 返回 HTTP `503`、`Session service unavailable`；无效或过期 session 仍返回 HTTP `401`。
+Gateway 的所有 HTTP 路由都通过统一注册函数应用集中定义的路由策略。`GET /health` 不额外设置超时；其他 HTTP 路由使用 `GATEWAY_REQUEST_TIMEOUT`（默认 `10s`），派生后的请求 context 会传给下游 gRPC 和 Redis 调用。超时中间件在 deadline 到期时取消 context；取消是协作式的，不会强制终止 handler，也不会自动生成 HTTP `503`。例如，`/login` 收到下游 deadline 错误时会映射为 `503 Request timed out`；其他 handler 仍按其现有错误映射响应。因此实际 HTTP 响应取决于 handler 和下游操作是否观察并报告取消。Redis/session 存储自身不可用时，`POST /login_session` 返回 HTTP `503`、`Session service unavailable`；无效或过期 session 仍返回 HTTP `401`。
 
 TCP 连接分别设置认证前等待、空闲读取、单次操作和写入超时。超时配置必须是正数 Go duration（例如 `3s`、`1m`）；无效配置会阻止 Gateway 启动。
 
@@ -1048,7 +1049,7 @@ cd gateway && go test ./...
 cd ../room && go test ./...
 ```
 
-Gateway 测试按类型拆分：重试策略、错误分类、TCP 帧读写和连接生命周期等单元测试位于 `gateway/test/unit_test`；HTTP handler、UserData/Room gRPC 行为和 Redis 会话流程等集成测试位于 `gateway/test/integration_test`。Gateway 集成测试使用本地测试服务和轻量级 Redis 协议 stub，不需要单独启动 Redis。两类测试都会由 `go test ./...` 一并运行。
+Gateway 单元测试位于 `gateway/test/unit_test`，覆盖重试策略、错误分类、TCP 帧读写、连接生命周期，以及 HTTP 路由注册和超时 context 行为；HTTP handler、UserData/Room gRPC 行为和 Redis 会话流程等集成测试位于 `gateway/test/integration_test`。Gateway 集成测试使用本地测试服务和轻量级 Redis 协议 stub，不需要单独启动 Redis。两类测试都会由 `go test ./...` 一并运行。
 
 在仓库根目录仅运行某一类 Gateway 测试：
 
