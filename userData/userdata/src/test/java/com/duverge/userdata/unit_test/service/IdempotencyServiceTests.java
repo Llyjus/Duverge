@@ -1,4 +1,4 @@
-package com.duverge.userdata.service;
+package com.duverge.userdata.unit_test.service;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 import com.duverge.userdata.error.DuplicateMessageIdException;
 import com.duverge.userdata.error.MessageIdStateException;
 import com.duverge.userdata.internal.infra.redis.RedisService;
+import com.duverge.userdata.service.IdempotencyService;
 
 class IdempotencyServiceTests {
 

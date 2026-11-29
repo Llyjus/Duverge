@@ -1,4 +1,4 @@
-package com.duverge.userdata.internal.infra;
+package com.duverge.userdata.unit_test.internal.infra;
 
 import java.time.Duration;
 import java.util.concurrent.CountDownLatch;
@@ -14,6 +14,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.Test;
 
 import com.duverge.userdata.error.DatabaseCapacityUnavailableException;
+import com.duverge.userdata.internal.infra.LimitedDatabaseExecutor;
 
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 

@@ -1,10 +1,11 @@
-package com.duverge.userdata.grpc;
+package com.duverge.userdata.unit_test.grpc;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.duverge.userdata.error.DuplicateMessageIdException;
+import com.duverge.userdata.grpc.UserServer;
 import com.duverge.userdata.service.UserService;
 import com.example.userdata.grpc.UserLoginRequest;
 import com.example.userdata.grpc.UserLoginResponse;

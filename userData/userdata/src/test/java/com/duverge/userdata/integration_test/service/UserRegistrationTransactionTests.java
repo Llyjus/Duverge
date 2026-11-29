@@ -1,4 +1,4 @@
-package com.duverge.userdata.service;
+package com.duverge.userdata.integration_test.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -34,6 +34,9 @@ import com.duverge.userdata.internal.infra.LimitedDatabaseExecutor;
 import com.duverge.userdata.internal.infra.redis.RedisService;
 import com.duverge.userdata.repository.MessageRepository;
 import com.duverge.userdata.repository.UserRepository;
+import com.duverge.userdata.service.IdempotencyService;
+import com.duverge.userdata.service.MessageService;
+import com.duverge.userdata.service.UserService;
 
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;

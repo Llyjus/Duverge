@@ -1,4 +1,4 @@
-package com.duverge.userdata.service;
+package com.duverge.userdata.unit_test.service;
 
 import java.lang.reflect.Proxy;
 import java.time.Duration;
@@ -23,6 +23,9 @@ import com.duverge.userdata.internal.infra.LimitedPasswordEncoder;
 import com.duverge.userdata.internal.infra.redis.RedisService;
 import com.duverge.userdata.repository.UserRepository;
 import com.duverge.userdata.repository.MessageRepository;
+import com.duverge.userdata.service.IdempotencyService;
+import com.duverge.userdata.service.MessageService;
+import com.duverge.userdata.service.UserService;
 
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 

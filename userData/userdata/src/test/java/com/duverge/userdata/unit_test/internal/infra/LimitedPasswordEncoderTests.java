@@ -15,6 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.Test;
 
 import com.duverge.userdata.error.PasswordHashUnavailableException;
+import com.duverge.userdata.internal.infra.LimitedPasswordEncoder;
 
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 

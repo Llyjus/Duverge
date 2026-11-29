@@ -1,4 +1,4 @@
-package com.duverge.userdata.service;
+package com.duverge.userdata.unit_test.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
