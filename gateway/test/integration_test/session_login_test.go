@@ -1,4 +1,4 @@
-package resiliencetest
+package integrationtest
 
 import (
 	"net/http/httptest"

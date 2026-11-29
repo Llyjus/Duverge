@@ -1,4 +1,4 @@
-package resiliencetest
+package unittest
 
 import (
 	"context"

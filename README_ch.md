@@ -1047,7 +1047,7 @@ cd gateway && go test ./...
 cd ../room && go test ./...
 ```
 
-Gateway 的 deadline、下游不可用、调用重试次数和 Redis 断连语义测试在 `gateway/test/resiliencetest`，会由 `go test ./...` 一并运行。Room 的断线处理和其他 Redis 集成测试位于 `room/test`，需要显式设置 `RESILIENCE_REDIS_ADDR` 并连接隔离的 Redis。例如：
+Gateway 测试按类型拆分：策略和错误判断等单元测试位于 `gateway/test/unit_test`；deadline、下游不可用、gRPC 重试和 Redis 故障语义等集成测试位于 `gateway/test/integration_test`。两者都会由 `go test ./...` 一并运行。Room 的断线处理和其他 Redis 集成测试位于 `room/test`，需要显式设置 `RESILIENCE_REDIS_ADDR` 并连接隔离的 Redis。例如：
 
 ```bash
 cd room

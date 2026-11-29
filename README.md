@@ -488,7 +488,7 @@ Go services are separate modules:
 (cd room && go test ./...)
 ```
 
-Gateway resilience tests live under `gateway/test/resiliencetest`. Room disconnect and other Redis integration tests live under `room/test` and require an isolated Redis instance plus `RESILIENCE_REDIS_ADDR`. For example:
+Gateway tests are split by type: unit tests for policies and error classification live under `gateway/test/unit_test`; integration tests for deadlines, unavailable downstreams, gRPC retries, and Redis failure semantics live under `gateway/test/integration_test`. Both are included in `go test ./...`. Room disconnect and other Redis integration tests live under `room/test` and require an isolated Redis instance plus `RESILIENCE_REDIS_ADDR`. For example:
 
 ```bash
 cd room
