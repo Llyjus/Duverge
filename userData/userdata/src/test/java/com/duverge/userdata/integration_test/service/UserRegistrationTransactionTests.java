@@ -8,7 +8,9 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.sql.Timestamp;
 import java.time.Duration;
+import java.time.LocalDateTime;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -23,6 +25,7 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -55,7 +58,11 @@ class UserRegistrationTransactionTests {
     @Autowired
     private MessageRepository messageRepository;
     @Autowired
+    private JdbcTemplate jdbcTemplate;
+    @Autowired
     private UserService userService;
+    @Autowired
+    private MessageService messageService;
     @Autowired
     private TestPasswordEncoder testPasswordEncoder;
     @Autowired
@@ -108,6 +115,28 @@ class UserRegistrationTransactionTests {
         assertTrue(messageRepository.findByMessageId("encode-failed").isEmpty());
         assertEquals(RedisService.MESSAGE_ID_UNCOMPLETED,
                 redisService.getMessageStatus("encode-failed"));
+    }
+
+    @Test
+    void nullPasswordIsRejectedByDatabaseWithoutPersistingRequest() {
+        assertThrows(DataIntegrityViolationException.class,
+                () -> userService.setNewUser("null-password", "alice", null));
+
+        assertNull(userRepository.findByAccountId("alice"));
+        assertTrue(messageRepository.findByMessageId("null-password").isEmpty());
+        assertEquals(RedisService.MESSAGE_ID_UNCOMPLETED,
+                redisService.getMessageStatus("null-password"));
+    }
+
+    @Test
+    void nullAccountIdIsRejectedByDatabaseAndDoesNotPersistRequest() {
+        assertThrows(DataIntegrityViolationException.class,
+                () -> userService.setNewUser("null-account", null, "secret"));
+
+        assertEquals(0, userRepository.count());
+        assertTrue(messageRepository.findByMessageId("null-account").isEmpty());
+        assertEquals(RedisService.MESSAGE_ID_UNCOMPLETED,
+                redisService.getMessageStatus("null-account"));
     }
 
     @Test
@@ -174,6 +203,26 @@ class UserRegistrationTransactionTests {
 
         assertEquals(1, userRepository.count());
         assertEquals(1, messageRepository.count());
+    }
+
+    @Test
+    void messageCleanupDeletesExpiredRowsAndKeepsRecentRows() {
+        LocalDateTime now = LocalDateTime.now();
+        messageRepository.saveAndFlush(new Message("expired-message"));
+        messageRepository.saveAndFlush(new Message("recent-message"));
+        jdbcTemplate.update(
+                "UPDATE messages SET created_at = ? WHERE message_id = ?",
+                Timestamp.valueOf(now.minusDays(1).minusSeconds(5)),
+                "expired-message");
+        jdbcTemplate.update(
+                "UPDATE messages SET created_at = ? WHERE message_id = ?",
+                Timestamp.valueOf(now.minusHours(23)),
+                "recent-message");
+
+        assertEquals(1, messageService.deleteMessagesOlderThanOneDay());
+
+        assertTrue(messageRepository.findByMessageId("expired-message").isEmpty());
+        assertTrue(messageRepository.findByMessageId("recent-message").isPresent());
     }
 
     @TestConfiguration(proxyBeanMethods = false)
