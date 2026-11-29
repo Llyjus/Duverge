@@ -143,11 +143,11 @@ func TestGatewayGRPCCallsHonorRequestDeadline(t *testing.T) {
 		call func(context.Context) error
 	}{
 		{"registration", func(ctx context.Context) error {
-			_, err := userData.UserRegistration(ctx, &userdatapb.UserRegistrationRequest{})
+			_, err := userData.UserRegistration(ctx, &userdatapb.UserRegistrationRequest{MessageId: "registration-timeout"})
 			return err
 		}},
 		{"login", func(ctx context.Context) error {
-			_, err := userData.UserLogin(ctx, &userdatapb.UserLoginRequest{})
+			_, err := userData.UserLogin(ctx, &userdatapb.UserLoginRequest{MessageId: "login-timeout"})
 			return err
 		}},
 		{"room creation", func(ctx context.Context) error {
@@ -216,7 +216,7 @@ func TestGatewayGRPCCallToUnavailableServiceReturns(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	started := time.Now()
-	_, err = client.UserRegistration(ctx, &userdatapb.UserRegistrationRequest{})
+	_, err = client.UserRegistration(ctx, &userdatapb.UserRegistrationRequest{MessageId: "registration-unavailable"})
 	if err == nil {
 		t.Fatal("expected an error from the unavailable service")
 	}
@@ -248,7 +248,7 @@ func TestGatewayDoesNotRetryNonIdempotentRPCs(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	_, _ = userData.UserRegistration(ctx, &userdatapb.UserRegistrationRequest{})
+	_, _ = userData.UserRegistration(ctx, &userdatapb.UserRegistrationRequest{MessageId: "registration-no-retry"})
 	_, _ = rooms.GetClient().CreateRoom(ctx, &roompb.CreateRoomRequest{})
 	if got := userDataService.attempts.Load(); got != 1 {
 		t.Errorf("UserData registration attempts = %d, want 1", got)
@@ -285,7 +285,7 @@ func TestGatewayRetriesSafeRPCsOnUnavailable(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	loginResponse, err := userData.UserLogin(ctx, &userdatapb.UserLoginRequest{})
+	loginResponse, err := userData.UserLogin(ctx, &userdatapb.UserLoginRequest{MessageId: "login-retry"})
 	if err != nil || !loginResponse.GetResult() {
 		t.Fatalf("UserData login after retry: response=%v err=%v", loginResponse, err)
 	}
