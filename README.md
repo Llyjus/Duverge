@@ -9,6 +9,9 @@ Duverge is an experimental multiplayer game backend. It contains a Go Gateway, a
 ## Contents
 
 - [Architecture](#architecture)
+- [Project layout](#project-layout)
+- [End-to-end request workflows](#end-to-end-request-workflows)
+- [Request dispatch and error propagation](#request-dispatch-and-error-propagation)
 - [Quick start](#quick-start)
 - [Monitoring](#monitoring)
 - [HTTP API](#http-api)
@@ -16,21 +19,27 @@ Duverge is an experimental multiplayer game backend. It contains a Go Gateway, a
 - [TCP disconnect handling](#tcp-disconnect-handling)
 - [Timeouts](#timeouts)
 - [gRPC services](#grpc-services)
+- [State machine and business constraints](#state-machine-and-business-constraints)
 - [Storage](#storage)
 - [MySQL pool and query timeouts](#mysql-pool-and-query-timeouts)
 - [Database admission control](#database-admission-control)
 - [Password hashing limits](#password-hashing-limits)
 - [Development and tests](#development-and-tests)
 - [Security and current limitations](#security-and-current-limitations)
+- [License](#license)
 
 ## Architecture
 
 ```text
-HTTP :26526 ─┐
-TCP  :26527 ─┴─> Gateway (Go) ──gRPC──> UserData (Java) ──> MySQL
-                       │
-                       ├────gRPC────> Room (Go)
-                       └────────────> Redis <──────────────┘
+Client
+  ├── HTTP :26526 ─┐
+  └── TCP  :26527 ─┴──> Gateway (Go)
+                           ├──gRPC :26529──> UserData (Java) ──> MySQL :3306
+                           │                       └────────────┐
+                           ├──gRPC :26528──> Room (Go) ─────────┤
+                           └────────────────────────────────────┴──> Redis :6379
+                                  sessions / message IDs /
+                                    user and room state
 
 Prometheus ──scrapes──> Gateway :9091, Room :9091, UserData :9091
 Grafana ──────────────> Prometheus
@@ -38,17 +47,189 @@ Grafana ──────────────> Prometheus
 
 | Compose service | Technology | Ports | Responsibility |
 |---|---|---|---|
-| `gateway` | Go | HTTP `26526`, TCP `26527`, metrics `9091` (internal) | External API, sessions, TCP auth/chat/heartbeat, room HTTP routes |
-| `room` | Go | gRPC `26528`, metrics `9091` (internal) | Room membership, ready state and game state |
-| `userdata` | Java 25 / Spring Boot | gRPC `26529`, metrics `9091` (host-bound to `127.0.0.1`) | Registration, BCrypt password verification and database access |
-| `redis` | Redis | `6379` | Sessions, online user status and room state |
+| `gateway` | Go | HTTP `26526`, TCP `26527`, metrics `9091` (internal) | Client entry point; registration/login, sessions, TCP auth/chat/heartbeat, room HTTP routes and downstream gRPC calls |
+| `room` | Go | gRPC `26528`, metrics `9091` (internal) | Room membership, ready state and game state; stores room state in Redis |
+| `userdata` | Java 25 / Spring Boot `4.2.0-M1` | gRPC `26529`, metrics `9091` (host-bound to `127.0.0.1`) | Registration, BCrypt password verification, request idempotency state and MySQL access |
+| `redis` | Redis | `6379` | Shared session indexes, message ID states, online user status and room state |
 | `mysql` | MySQL 8.4 | `3306` | User records |
 | `prometheus` | Prometheus | host `127.0.0.1:9090` | Scrapes and stores service metrics |
 | `grafana` | Grafana | host `127.0.0.1:3000` | Dashboards backed by Prometheus |
 | `adminer` | Adminer | `8080` | Development database UI |
 | `redisinsight` | RedisInsight | `5540` | Development Redis UI |
+| `game` | Not enabled | — | Only a Dockerfile is present; TCP `game` messages are not implemented |
 
-Services use Compose DNS names internally: `gateway`, `room`, `userdata`, `redis`, and `mysql`. The optional `game` service is not enabled; TCP `game` messages remain a placeholder.
+Inside Compose, services use DNS names and container ports: Gateway calls `userdata:26529`, `room:26528` and `redis:6379`; UserData calls `mysql:3306` and `redis:6379`; Room calls `redis:6379`. Clients use Gateway for the normal application flows, and Gateway does not access MySQL directly. Redis is shared: Gateway reserves message IDs and creates session keys, then UserData or Room updates a message ID status after its work succeeds. The optional `game` service is not enabled; TCP `game` messages remain a placeholder.
+
+Compose publishes Gateway HTTP/TCP, Room gRPC, UserData gRPC, MySQL, Redis, Adminer and RedisInsight ports without a loopback host binding, so they may be reachable from other machines on the host network. Prometheus, Grafana and UserData metrics are explicitly bound to `127.0.0.1`; Gateway and Room metrics are Compose-network-only. Treat all other published ports as development-only and firewall them as appropriate.
+
+## Project layout
+
+```text
+Duverge/
+├── docker-compose.yml
+├── gateway/
+│   ├── cmd/server/                 # HTTP, TCP and metrics server entry point
+│   ├── internal/client/{redis_client,retry,room,userdata}/
+│   ├── internal/{errors,function,metrics,router,server}/
+│   ├── internal/service/html/{health,login,room,serverResponse,sessionLogin}/
+│   ├── internal/service/tcp/{auth,chat,connection,game,handler,heartbeat,protocol}/
+│   ├── proto/{room,userdata}/gen/  # Gateway-generated Go gRPC clients
+│   └── test/{unit_test,integration_test,k6}/
+├── room/
+│   ├── cmd/server/                 # Room gRPC server entry point
+│   ├── internal/{client,entity,function,metrics,operation,router,server,service}/
+│   ├── proto/gen/                  # Room-generated Go gRPC code
+│   └── test/{unit_test,integration_test}/
+├── userData/userdata/
+│   ├── src/main/java/              # Spring Boot gRPC service
+│   ├── src/main/protobuf/          # UserData protobuf source
+│   ├── src/main/resources/         # Spring configuration
+│   └── src/test/                   # Unit and integration tests
+├── proto/                          # Shared source .proto files
+├── monitoring/                     # Prometheus, Grafana provisioning and dashboards
+├── scripts/                        # API, heartbeat and resilience checks
+├── test/                           # Legacy Python test Dockerfile only; not a Compose service
+├── game/                           # Dockerfile only; source entry point/module are absent
+└── runtime-validation-report.md    # Historical runtime validation snapshot
+```
+
+`gateway/internal/service/tcp/router/` does not exist; TCP dispatch is implemented in `gateway/internal/service/tcp/handler/handler.go`. The similarly named Room `internal/router` package is currently an empty stub. `proto/room/room_4_gateway.proto` and `room/room_4_room.proto` define the Gateway and Room Go service contracts; UserData keeps its proto under `userData/userdata/src/main/protobuf/`. `test/` contains only a Dockerfile that references absent `requirements.txt` and test sources, and is not wired into Compose. `game/` likewise contains only a Dockerfile whose referenced Go module/entry point are absent. `runtime-validation-report.md` is a historical snapshot, not a current source of truth; verify its findings against the current code before relying on them.
+
+`mysql/data/` is the local MySQL data directory mounted by Compose and may be created at runtime; it is persisted development data, not application source. The root `.env` is local configuration and must not contain committed production credentials.
+
+## End-to-end request workflows
+
+The sequence diagrams below describe the current implementation. gRPC and Redis calls are internal to the Compose network; clients use the Gateway HTTP or TCP endpoints.
+
+### Register and log in: Gateway → UserData → MySQL/Redis
+
+```text
+Client             Gateway                 Redis               UserData              MySQL
+  │ POST /login       │                       │                     │                    │
+  │ type=register     │                       │                     │                    │
+  ├──────────────────>│                       │                     │                    │
+  │                   │ SETNX message_id:<id> │                     │                    │
+  │                   ├──────────────────────>│ uncompleted, 1 h    │                    │
+  │                   │ UserRegistration(id, account, password)    │                    │
+  │                   ├───────────────────────────────────────────>│                    │
+  │                   │                       │  check ID status    │                    │
+  │                   │                       │<────────────────────┤                    │
+  │                   │                       │                     │ BCrypt + transaction
+  │                   │                       │                     ├───────────────────>│
+  │                   │                       │                     │ users + messages   │
+  │                   │                       │                     │<───────────────────┤
+  │                   │                       │ SET status=completed│                    │
+  │                   │                       │<────────────────────┤                    │
+  │                   │<───────────────────────────────────────────┤                    │
+  │<──────────────────┤ result                 │                     │                    │
+```
+
+1. The client sends `POST /login` with `type: "register"` or `type: "login"`.
+2. Gateway generates a UUID and reserves `message_id:<uuid>` using Redis `SET NX`, with value `uncompleted` and a one-hour TTL. The same ID is sent in the UserData gRPC request.
+3. UserData requires the Redis status to be `uncompleted`. A missing or invalid ID state fails before business work; a `completed` ID is rejected as a duplicate.
+4. For registration, UserData BCrypt-hashes the password before opening a database transaction, then writes the user and request message in one MySQL transaction. Existing accounts are recorded as processed requests and return `result=false`.
+5. For login, UserData reads the user and checks the BCrypt hash. If the flow completes normally, successful, wrong-password and missing-account checks are all recorded in MySQL.
+6. Only after the MySQL transaction commits does UserData set the Redis message status to `completed` and reset its TTL to one hour. The response carries the same message ID.
+7. For successful login only, UserData returns a session ID. Gateway stores `session:<id>` and `session_account:<account>` (both with a seven-day TTL) and returns the session ID. HTTP login does **not** create `user_status`; that key is created when the client later authenticates its TCP connection.
+
+MySQL commit and the Redis status update are not one distributed transaction. If MySQL commits but the Redis update fails, a retry may be rejected or blocked by the persisted message ID. The service does not store and replay the original response: this is duplicate-execution protection, not response-replay idempotency.
+
+### Create or mutate a room: Gateway → Room → Redis
+
+```text
+Client             Gateway                 Redis                 Room
+  │ POST /room/...    │                       │                     │
+  │ sessionId         │                       │                     │
+  ├──────────────────>│ GET session:<id>      │                     │
+  │                   ├──────────────────────>│ account ID           │
+  │                   │ SETNX message_id:<id> │                     │
+  │                   ├──────────────────────>│ uncompleted, 1 h    │
+  │                   │ mutation RPC + same message ID              │
+  │                   ├────────────────────────────────────────────>│
+  │                   │                       │ check uncompleted    │
+  │                   │                       │<─────────────────────┤
+  │                   │                       │ WATCH / update room │
+  │                   │                       │ and user status      │
+  │                   │                       │<─────────────────────┤
+  │                   │                       │ set completed, 1 h   │
+  │                   │                       │<─────────────────────┤
+  │                   │<────────────────────────────────────────────┤
+  │<──────────────────┤ HTTP result            │                     │
+```
+
+- Gateway resolves the supplied session ID through Redis; it does not trust a caller-supplied user ID.
+- For `CreateRoom`, `JoinRoom`, `LeaveRoom`, `SetPreparation`, `StartGame` and `EndGame`, Gateway reserves a new Message ID and forwards it to Room over gRPC.
+- Room checks the shared Redis status, performs the room/user-state operation, and sets the ID to `completed` with a one-hour TTL only after the operation succeeds.
+- Redis transactions / `WATCH` protect room and user-status updates from concurrent membership, readiness, game and disconnect changes. A room has four seats; only the host can start from `waiting`, with at least two members and every member prepared.
+- `GetRoomInfo` is read-only and has no Message ID. A new HTTP mutation request gets a new ID, so client retries are not deduplicated as the same HTTP operation.
+- Room and user state live in Redis, not MySQL. An empty room is deleted; otherwise room keys have no TTL.
+
+### TCP session, heartbeat and chat
+
+```text
+Client                 Gateway                Redis
+  │ TCP connect           │                      │
+  │ auth(session token)   │                      │
+  ├──────────────────────>│ GET session:<token>  │
+  │                       ├─────────────────────>│ account ID
+  │                       │ SET user_status      │
+  │                       │ register local socket
+  │<──────────────────────┤ auth success
+  │ heartbeat             │ EXPIRE status: 30 s
+  │ room/private chat     │ deliver to online TCP sockets
+```
+
+The first business message on a TCP connection must be `auth` with the login session token. After Redis validates it, Gateway creates or overwrites `user_status:<userId>` as `in_lobby` with a 30-second TTL and registers the socket in that Gateway process's in-memory connection manager. Heartbeat refreshes the TTL but does not change room/game status; send it before expiration (every 10 seconds is the current recommendation). Room chat is delivered to connected room members; private chat targets one connected user. Chat is not persisted.
+
+### TCP disconnect and game end
+
+After a TCP connection closes or times out, Gateway removes the socket locally. The Room protobuf and server implement a `UserDisconnected` RPC, but Gateway startup currently passes a `nil` disconnect notifier to the TCP server, so Gateway does **not** call that RPC at runtime. Consequently, TCP disconnect currently only removes the local connection; Room/Redis membership cleanup is not wired to this event. If the RPC is invoked directly, Room checks the supplied session against the current `session_account:<userId>` mapping before changing state.
+
+- If called directly while a user is in a waiting room, Room removes the member and user-status key; an empty room is deleted.
+- If called directly during a game, Room keeps membership/game state and records `connection_status: "disconnected"`. At game end, disconnected members and their status keys are removed, remaining members return to `in_room`, readiness is cleared and the room returns to `waiting` (or is deleted if empty).
+- The Room RPC uses the `uncompleted` → `completed` Message ID state contract. The Gateway's current TCP disconnect handler does not generate an ID or invoke the RPC.
+
+`/room/endGame` currently exposes the game-end operation through Gateway without internal service authentication. Do not expose it to untrusted networks.
+
+## Request dispatch and error propagation
+
+This section follows the current implementation from the network boundary back to the client. It records actual mappings, including cases where an internal/dependency error becomes a generic response rather than being passed through.
+
+### HTTP: request → Gateway handler → dependency → HTTP response
+
+1. The HTTP server accepts requests on `:26526` and passes them through `http.TimeoutHandler` before route dispatch. The timeout wrapper returns HTTP `503` with `Request timed out\n` if the request exceeds the configured request timeout. Routes are registered by path; handlers do not explicitly restrict HTTP methods.
+2. The selected handler decodes the JSON body and validates its operation `type`. Malformed JSON and unsupported operation types return HTTP `400`. Successful responses are JSON; handler errors are returned with `http.Error` as plain text.
+3. The handler makes the required Redis and/or gRPC call. Gateway does not generally forward downstream status codes or error details: mappings below describe what the client receives.
+
+| Route / layer | Successful dispatch and response | Error returned to the HTTP client |
+| --- | --- | --- |
+| `/login` → UserData → MySQL, then Gateway → Redis | Gateway reserves `message_id:<id>` as `uncompleted`; UserData validates it, performs the account operation in MySQL, and marks it `completed` after commit. Gateway creates a login session in Redis and returns the login result. | Invalid JSON or unknown `type`: `400`; duplicate registration or invalid credentials: `401`; Redis reservation failure, UserData `UNAVAILABLE`, or request deadline: `503`; other UserData or session-creation errors: `500`. In particular, session-creation Redis errors are not classified as `503` by the login handler. |
+| `/login_session` → Redis | Gateway checks `session:<token>` and returns the associated user ID when valid. | Invalid/expired session: `401`; Redis unavailable: `503`; malformed JSON: `400`; other errors: `500`. |
+| `/room/user`, `/room/room`, `/room/userPreparation` → Redis session lookup → Room gRPC | Gateway resolves the user from the session, calls the relevant Room RPC, and returns the operation result or room data. Mutations use a message ID; Room marks it completed after its operation succeeds. | Malformed JSON/unsupported type: `400`; session lookup error: `500` (including a missing/expired key, because these handlers do not translate it to `401`); Room RPC error: `500`; an operation result of `false` or missing room result: `401`. |
+| `/room/endGame` → Room gRPC | Gateway calls the Room end-game operation and returns `{"status": <bool>}`. | Malformed JSON/unsupported type: `400`; Room or message-ID/Redis error: `500`. This route does not validate a user session. |
+
+For room operations, Room and Redis errors are not translated into client-specific statuses by these handlers; they are returned as generic HTTP `500` text. The timeout wrapper can independently return `503`. These handlers resolve a session before switching on the operation type, so an invalid/missing session can return `500` before an unsupported type is classified as `400`. UserData capacity errors use gRPC `RESOURCE_EXHAUSTED`; the login handler currently maps those (and other non-timeout, non-`UNAVAILABLE` UserData errors) to generic HTTP `500`. The HTTP request context is used by the Gateway call, but Room Redis work that has already started with `context.Background()` is not guaranteed to stop when the HTTP request times out. `/login_session` currently continues writing JSON after `http.Error` for an invalid session, so its `401` body contains the error text followed by `{"success":false}`.
+
+### TCP: frame → decode/authenticate → dispatch → response frame
+
+1. Gateway reads a 4-byte big-endian body length and then the JSON body (maximum 64 KiB). A zero/oversized length, incomplete frame, or socket read error takes the connection-error path. EOF and read timeout produce a `SERVER_CLOSED_ERROR` frame; other read/framing errors produce `INTERNAL_ERROR`; the connection then closes.
+2. Gateway decodes the JSON message and checks protocol version `1.0`. Invalid JSON returns `INVALID_MESSAGE` and continues reading. An unsupported version returns `VERSION_MISMATCH` and closes the connection.
+3. Before authentication, only `auth` is accepted. A different message type returns `UNAUTHENTICATED` and the connection remains open. For `auth`, Gateway validates the session in Redis, writes `user_status:<userId>`, registers the socket in its in-memory connection manager, and then sends a success response. Malformed auth data returns `INVALID_MESSAGE`; a rejected session returns `AUTHENTICATION_FAILED` (session-validation errors, including Redis lookup errors, are currently wrapped this way); a user-status write failure returns `INTERNAL_ERROR`. All auth failures close the connection.
+4. On an authenticated connection, `chat` dispatches to room or private chat, and `heartbeat` refreshes the user's status TTL in Redis. `game` currently only logs the message; it does not dispatch work or send a response. Repeating `auth` returns `FORBIDDEN` but keeps the connection open. An unsupported top-level type returns `INVALID_MESSAGE` and keeps it open.
+5. TCP responses are JSON packets with protocol version, `type: "response"`, and `success`; errors put `error_code` and `detail` in `data`. Chat/heartbeat success is acknowledged only after the operation returns successfully. Chat errors map invalid input → `INVALID_MESSAGE`, missing/offline recipient or room → `NOT_FOUND`, forbidden action → `FORBIDDEN`, server-closed → `SERVER_CLOSED_ERROR`, and other errors → `INTERNAL_ERROR`. Heartbeat failures always map to `INTERNAL_ERROR`. These operation errors keep the connection open unless writing the response fails.
+
+| TCP failure point | Error frame / behavior |
+| --- | --- |
+| Invalid JSON body | `INVALID_MESSAGE`; continue reading |
+| Unsupported protocol version | `VERSION_MISMATCH`; close connection |
+| Non-auth message before auth | `UNAUTHENTICATED`; continue reading |
+| Auth data malformed / rejected / status write fails | `INVALID_MESSAGE` / `AUTHENTICATION_FAILED` / `INTERNAL_ERROR`; close connection |
+| Malformed chat / unsupported chat subtype | `INVALID_MESSAGE`; continue reading |
+| Room or private-chat target unavailable | `NOT_FOUND`; continue reading |
+| Heartbeat Redis/operation error | `INTERNAL_ERROR`; continue reading |
+| Unsupported message type after auth | `INVALID_MESSAGE`; continue reading |
+
+The current TCP `Packet` response does not contain a `request_id` field, so the success helper does not echo the incoming request ID. The `game` message path also has no response yet; clients must not treat it as acknowledged. Any response write failure ends handling and triggers local disconnect cleanup.
 
 ## Quick start
 
@@ -72,18 +253,23 @@ docker compose up -d --build
 docker compose ps
 ```
 
-Check Gateway and service readiness:
+Check Gateway liveness and inspect service logs:
 
 ```bash
 curl -i http://127.0.0.1:26526/health
 docker compose logs -f gateway
 ```
 
+`GET /health` is a Gateway liveness response only; it does not check Redis, UserData, Room or MySQL. Compose waits for MySQL health before starting UserData, but Gateway and Room only depend on container start order and both require Redis during startup. If Redis is not ready yet, either Go service can exit; check logs and restart the failed service after Redis is healthy.
+
 Useful local URLs:
 
 - Gateway health: <http://127.0.0.1:26526/health>
 - Prometheus: <http://127.0.0.1:9090>
 - Grafana: <http://127.0.0.1:3000>
+- Adminer: <http://127.0.0.1:8080>
+- RedisInsight: <http://127.0.0.1:5540>
+- UserData health: <http://127.0.0.1:9091/actuator/health>
 - UserData Prometheus endpoint: <http://127.0.0.1:9091/actuator/prometheus>
 
 The first Grafana login uses the Grafana image's default `admin` / `admin` credentials unless you have changed them. Change the default password before sharing the instance. Gateway and Room metrics ports are available to Prometheus on the Compose network, but are not published on the host.
@@ -232,7 +418,7 @@ Successful login returns an opaque session ID:
 {"success":true,"sessionId":"<opaque-session-id>"}
 ```
 
-For `POST /login`, malformed input returns `400`, duplicate registration or invalid login credentials return `401`, and a request timeout returns `503 Request timed out`. If the UserData gRPC service is unavailable, both registration and login return `503 UserData service unavailable`. Other unexpected UserData or Redis failures return `500`.
+For `POST /login`, malformed input returns `400`, duplicate registration or invalid login credentials return `401`, and a request timeout returns `503 Request timed out`. If UserData or Redis is unavailable during message-ID reservation, both registration and login return `503`; Redis failures during session creation and other unexpected UserData failures return `500`.
 
 ### Validate session
 
@@ -266,7 +452,7 @@ The response currently uses the legacy field `roomId` for the user ID array:
 {"success":true,"roomId":["alice","bob"]}
 ```
 
-Join, leave and start operations use `type` values `joinRoom`, `leaveRoom` and `startGame`, with `sessionId` and `roomId`; successful operations return `{"result":true}`. A room has a maximum size of four. Starting requires the host, at least two players, a waiting room and all members prepared.
+Join, leave and start operations use `type` values `joinRoom`, `leaveRoom` and `startGame`, with `sessionId` and `roomId`; successful operations return `{"result":true}`. Join requires a `user_status` entry in `in_lobby`, a `waiting` room and a free seat. Leave requires the user to be in the room; an empty room is deleted. A room has a maximum size of four. Starting requires the host, at least two players, a `waiting` room and all members prepared. These room routes resolve the account from the supplied session ID in Redis.
 
 Set ready state:
 
@@ -274,7 +460,7 @@ Set ready state:
 {"type":"setPreparation","sessionId":"<session-id>","roomId":"12345","targetStatus":true}
 ```
 
-The response is `{"status":true}` or `{"status":false}`.
+The response is `{"status":true}` or `{"status":false}`. The user must be in the room and the room must be `waiting`; setting an already-set value is a no-op, and setting `false` removes the user from the prepared list.
 
 End-game callback:
 
@@ -284,9 +470,13 @@ End-game callback:
 
 This callback has no service authentication and should not be exposed to untrusted clients.
 
+The current successful response is `{"status":true}` (not `result`). The handler returns the `SetPreparationResponse` shape. The request requires `type` and `roomId`; it does not require a user session.
+
+Room treats an absent room or a room whose status is neither `in_game` nor `finished` as a successful no-op; `finished` is accepted for cleanup. Gateway still returns HTTP `200` with `{"status":true}`.
+
 ## TCP API
 
-Gateway listens on `127.0.0.1:26527`. Each message is framed as `[4-byte big-endian body length][JSON body]`; body size must be from 1 byte through 64 KiB. Protocol version is `"1.0"`.
+Gateway listens on `:26527` inside the container (all interfaces); Compose publishes that port on the host. Each message is framed as `[4-byte big-endian body length][JSON body]`; body size must be from 1 byte through 64 KiB. Protocol version is `"1.0"`. `request_id` is optional input metadata; the server does not echo it in response packets.
 
 Authenticate first with the session ID:
 
@@ -302,28 +492,25 @@ Heartbeat:
 
 Heartbeat renews `user_status:<userId>` to a 30-second TTL. Send it before expiry; every 10 seconds is the current recommendation.
 
+Heartbeat uses Redis `EXPIRE`, not `SET`: if the status key has already expired or was deleted, Redis reports no key to expire but no command error is returned, and Gateway still sends a successful heartbeat response. It does not recreate the status key.
+
 Room chat uses `type: "room"` and a `room_id`; private chat uses `type: "private"` and a recipient user ID. Chat is delivered only to online TCP connections and is not persisted.
+
+The current room-chat handler broadcasts to the user IDs stored in the room without checking that the sending user is a member of that room. `request_id` is accepted but not used for acknowledgements or deduplication; each delivered chat packet gets a Gateway-generated UUID.
 
 TCP error codes include `INVALID_MESSAGE`, `UNAUTHENTICATED`, `AUTHENTICATION_FAILED`, `FORBIDDEN`, `NOT_FOUND`, `VERSION_MISMATCH`, `INTERNAL_ERROR` and `SERVER_CLOSED_ERROR`.
 
 ## TCP disconnect handling
 
-When Gateway detects EOF, connection reset, read deadline expiration or another unrecoverable read error, its disconnect handler runs once for that connection. It removes the connection from the local manager and closes the socket. Unauthenticated connections are only cleaned up locally. For an authenticated connection, Gateway sends Room a `UserDisconnected` gRPC request containing `user_id`, `session_id` and `message_id`.
+When Gateway detects EOF, connection reset, read deadline expiration or another unrecoverable read error, its disconnect handler runs once for that connection. It removes the connection from the local manager and closes the socket. The Room protobuf and server implement a `UserDisconnected` gRPC method, but Gateway startup currently passes `nil` for the disconnect notifier. The running Gateway therefore does not send the RPC, and Room/Redis membership cleanup is not currently triggered by TCP disconnect.
 
-Room compares the supplied session with the current `session_account:<user_id>` mapping in Redis. A notification for an old session is ignored, so it cannot mark a newer connection disconnected. Room state changes watch that session mapping together with the room and user-status keys to avoid a session replacement racing with cleanup.
+If `UserDisconnected` is invoked directly, Room compares the supplied session with the current `session_account:<user_id>` mapping in Redis; an old session is ignored. Room state changes watch that mapping together with room and user-status keys. A waiting-room disconnect removes the member and status (and deletes an empty room); an in-game disconnect records `connection_status: "disconnected"` and retains membership until game end, when disconnected members are removed and connected members return to `in_room`.
 
-Disconnect behavior follows the user's current room/game state:
-
-- A user outside a room, or already removed, is treated as a successful no-op.
-- In a waiting room, Room removes the member and their `user_status:<user_id>` state in a Redis transaction. An empty room is deleted.
-- During a game, Room retains membership and game state, records the user as disconnected, and keeps the status persistent until game end.
-- At game end, disconnected members and their user-status keys are removed; connected members return to the waiting state. Repeating end-game cleanup leaves the resulting state unchanged.
-
-Room uses its existing Message ID idempotency service for the disconnect RPC. Redis read/write failures are returned as errors; they are not reported as successful cleanup. The Room integration tests cover outside-room notifications, waiting-room cleanup, in-game disconnects, game-end cleanup, repeated notifications, stale sessions and Redis errors.
+Room's `UserDisconnected` RPC implementation uses its Message ID idempotency service. However, the Gateway does not currently wire the TCP disconnect notifier, so the Room behavior is not reached through the running Gateway. Room-side tests cover the RPC behavior; the running disconnect path only removes the local socket.
 
 ## Timeouts
 
-HTTP routes share `GATEWAY_REQUEST_TIMEOUT` (default `10s`) through `http.TimeoutHandler`. Its request context is passed to downstream gRPC and Redis calls. Expired HTTP requests return `503 Request timed out`.
+HTTP routes share `GATEWAY_REQUEST_TIMEOUT` (default `10s`) through `http.TimeoutHandler`. Gateway's own Redis calls and downstream UserData/Room gRPC calls receive the request context, and expired HTTP requests return `503 Request timed out`. Some Room Redis operations currently use `context.Background()`, so an HTTP deadline does not necessarily cancel Redis work that has already entered Room.
 
 TCP has separate authentication, idle-read, operation and write deadlines. Override values in the root `.env`; values must be positive Go durations such as `5s` or `1m`.
 
@@ -361,9 +548,24 @@ Gateway retries `UNAVAILABLE` for UserData login and Room info lookup, which are
 
 Gateway connects to UserData at `userdata:26529` and Room at `room:26528` inside Compose.
 
-UserData RPCs are `UserRegistration` and `UserLogin`, defined in [`proto/user_info/login.proto`](proto/user_info/login.proto). Room RPCs are `GetRoomInfo`, `CreateRoom`, `JoinRoom`, `LeaveRoom`, `SetPreparation`, `StartGame` and `EndGame`, defined in [`proto/room/room_4_gateway.proto`](proto/room/room_4_gateway.proto).
+UserData RPCs are `UserRegistration` and `UserLogin`, defined in [`proto/user_info/login.proto`](proto/user_info/login.proto). Room RPCs are `GetRoomInfo`, `CreateRoom`, `JoinRoom`, `LeaveRoom`, `SetPreparation`, `StartGame`, `EndGame` and `UserDisconnected`, defined in [`proto/room/room_4_gateway.proto`](proto/room/room_4_gateway.proto). `UserDisconnected` exists in Room but is not wired to Gateway's TCP disconnect handler.
 
 Room mutation RPCs (`CreateRoom`, `JoinRoom`, `LeaveRoom`, `SetPreparation`, `StartGame` and `EndGame`) carry a `message_id`. `GetRoomInfo` is read-only and does not use one. See [Room Message ID workflow](#room-message-id-workflow) for the Redis state flow and its current limits.
+
+UserData maps password-hash/database admission exhaustion to `RESOURCE_EXHAUSTED`, repeated message IDs to `ALREADY_EXISTS`, and missing/invalid message ID state to `FAILED_PRECONDITION`. Gateway login currently exposes these as generic HTTP `500` responses. Gateway and Room gRPC clients use insecure transport credentials; these RPC endpoints have no service authentication.
+
+## State machine and business constraints
+
+```text
+TCP auth -> in_lobby
+  createRoom -> in_room (creator becomes host)
+  joinRoom: in_lobby -> in_room
+  leaveRoom: in_room -> in_lobby
+  startGame: waiting -> in_game; members -> in_game
+  endGame: in_game/finished -> waiting; connected members -> in_room
+```
+
+Rooms have four seats. Only the host can start a `waiting` room, and it must have at least two members with every member prepared. `SetPreparation` is valid only for a member in a `waiting` room; repeating the same ready value is a no-op. Room state transitions currently use `waiting` and `in_game`; `finished` is defined and accepted as an input to end-game cleanup, but the normal end-game path transitions directly back to `waiting`.
 
 ## Storage
 
@@ -377,7 +579,11 @@ Room mutation RPCs (`CreateRoom`, `JoinRoom`, `LeaveRoom`, `SetPreparation`, `St
 | `room:<roomId>` | Room JSON | No expiration; deleted when the room becomes empty |
 | `message_id:<uuid>` | `uncompleted` or `completed` | 1 hour; reset to 1 hour when marked completed |
 
-User statuses include `in_lobby`, `in_room` and `in_game`. Room statuses include `waiting`, `in_game` and `finished`.
+User statuses include `in_lobby`, `in_room` and `in_game`; `in_lobby` is created after successful TCP authentication, not by HTTP login. Room status normally transitions between `waiting` and `in_game`; end-game cleanup also accepts `finished`, but normal game-end handling resets directly to `waiting`.
+
+A successful new login removes the previous session keys for the same account before writing the new pair. It does not actively close a TCP socket that authenticated with the old session; a later connection replaces the account's entry in that Gateway process's in-memory connection map. Room status updates make `user_status` persistent (TTL `0`); heartbeat only applies `EXPIRE` and cannot restore a key that has already expired.
+
+TCP `auth` always writes `user_status` as `in_lobby`; it does not reconstruct existing room/game membership. Re-authenticating after reconnect can therefore leave `room:<roomId>` membership inconsistent with the overwritten user status. Similarly, `createRoom` does not check whether the user already belongs to a room before creating another room and replacing their status key.
 
 ### UserData Message ID workflow
 
@@ -429,6 +635,8 @@ The state read, Room operation and `completed` write are separate steps, not an 
 ### MySQL
 
 The `users` table stores an auto-increment ID, unique account ID and BCrypt password hash. The `messages` table stores a unique Message ID and its creation time for registration/login transaction tracking. `MessageService` has a method to delete records older than one day, but the current code does not schedule or call it automatically. JPA currently uses `ddl-auto: update` for development; production should use managed schema migrations. UserData uses `MYSQL_DATABASE`, `MYSQL_USER` and `MYSQL_PASSWORD` from Compose.
+
+The JPA entities map `users(id, account_id, password)` with non-null account/password and unique constraint `uk_users_account_id`; `messages(id, message_id, created_at)` has unique constraint `uk_messages_id`. The schema is generated/updated by JPA rather than checked-in SQL migrations.
 
 ## MySQL pool and query timeouts
 
@@ -531,14 +739,30 @@ The heartbeat black-box script is:
 go run scripts/heartbeat_blackbox.go
 ```
 
-Run black-box and load tests only against an isolated development stack. The K6 script's full default scenario ramps through 10, 25 and 50 VUs; it can be shortened with its environment variables such as `ITERATIONS` and scenario start times. See [`gateway/test/k6/baseline.md`](gateway/test/k6/baseline.md) for recorded run conditions and interpretation notes.
+The heartbeat script creates persistent test accounts and a room and does not clean them up. It accepts `BASE_URL` and `TCP_ADDRESS`; `SEED_STATUS=1` additionally writes test status fixtures directly to Redis. Other repository smoke scripts are `bash scripts/curl_api_test.sh` (exercises HTTP routes and writes test accounts/room state) and `bash scripts/resilience-smoke.sh` (stops and restarts UserData and Redis to check bounded outage behavior). Run all black-box and load tests only against an isolated development stack; do not use production or shared Redis/MySQL data.
+
+The K6 script's full default scenario ramps through 10, 25 and 50 VUs; it can be shortened with its environment variables such as `ITERATIONS` and scenario start times. It requires a k6 build with the `k6/x/tcp` extension and creates persistent test accounts. See [`gateway/test/k6/baseline.md`](gateway/test/k6/baseline.md) for recorded run conditions and interpretation notes.
+
+UserData tests use the Maven Wrapper and require JDK 25:
+
+```bash
+cd userData/userdata
+./mvnw clean verify
+```
+
+`verify` runs the Java tests and JaCoCo checks that require 100% line and branch coverage for `UserService`, `MessageService` and `DatabaseConstraintClassifier`. The UserData Dockerfile builds with `mvn package -DskipTests`, so a successful image build does not mean these tests ran.
 
 ## Security and current limitations
 
 - The default Compose Redis has no password or TLS; HTTP and gRPC have no TLS/service authentication.
+- Compose publishes Gateway, Room gRPC, UserData gRPC, MySQL, Redis, Adminer and RedisInsight on host interfaces; only Prometheus, Grafana and UserData metrics are loopback-bound.
 - `/room/endGame` has no internal authentication.
 - TCP connection state is held in one Gateway process's memory and is not shared across replicas.
+- A new TCP connection for an already-connected user replaces that user's entry in the local connection map; there is no cross-replica connection registry.
+- Existing TCP sockets are not revalidated or closed when a later login removes their session key; revoking the Redis token does not revoke an already-authenticated connection.
+- TCP re-authentication resets user status to `in_lobby`, and repeated room creation can overwrite the user's current room status without removing the old room membership.
 - Chat is not persisted.
+- Room chat currently does not verify that the sender belongs to the target room.
 - The `game` service is disabled and its TCP message is a placeholder.
 - Add request size and field validation, rate limiting, session revocation and fine-grained authorization before production use.
 - Metrics and dashboards are configured for local development/load testing. cAdvisor/container throttling metrics are not currently scraped.

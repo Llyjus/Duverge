@@ -9,6 +9,9 @@ Duverge 是一个面向多人游戏场景的后端实验项目。项目采用 Ga
 ## 目录
 
 - [架构与服务](#架构与服务)
+- [项目结构](#项目结构)
+- [端到端请求工作流](#端到端请求工作流)
+- [请求下发与错误返回](#请求下发与错误返回)
 - [运行环境与启动](#运行环境与启动)
 - [监控系统](#监控系统)
 - [HTTP API](#http-api)
@@ -29,26 +32,25 @@ Duverge 是一个面向多人游戏场景的后端实验项目。项目采用 Ga
 
 ```text
 Client
-  ├── HTTP :26526 ───────┐
-  └── TCP  :26527         │
-                         ▼
-                    Gateway (Go)
-                  ┌──────┴──────┐
-                  │             │
-          gRPC :26529     gRPC :26528
-                  │             │
-              UserData       Room (Go)
-             (Java)           │
-                  │             │
-                MySQL ◄──── Redis :6379
+  ├── HTTP :26526 ─┐
+  └── TCP  :26527 ─┴──> Gateway (Go)
+                           ├──gRPC :26529──> UserData (Java) ──> MySQL :3306
+                           │                       └────────────┐
+                           ├──gRPC :26528──> Room (Go) ─────────┤
+                           └────────────────────────────────────┴──> Redis :6379
+                                  session / message_id /
+                                    user / room 状态
+
+Prometheus ──抓取──> Gateway :9091、Room :9091、UserData :9091
+Grafana ──────────> Prometheus
 ```
 
 | 服务 | 语言 | 容器/端口 | 职责 |
 |---|---|---|---|
-| `gateway` | Go 1.26 | `26526` HTTP、`26527` TCP、`9091` metrics（仅内部） | 对外入口、会话、TCP 认证、heartbeat、聊天、HTTP 房间 API |
-| `userdata` | Java 25 / Spring Boot | `26529` gRPC、`127.0.0.1:9091` metrics | 用户注册、BCrypt 密码校验、生成登录 session |
-| `room` | Go 1.26 | `26528` gRPC、`9091` metrics（仅内部） | 房间、成员、准备状态、开始/结束游戏 |
-| `redis` | Redis | `6379` | session、用户状态、房间状态 |
+| `gateway` | Go 1.26 | `26526` HTTP、`26527` TCP、`9091` metrics（仅内部） | 客户端入口；注册/登录、会话、TCP 认证/聊天/heartbeat、房间 HTTP API、下游 gRPC 调用 |
+| `userdata` | Java 25 / Spring Boot `4.2.0-M1` | `26529` gRPC、`127.0.0.1:9091` metrics | 用户注册、BCrypt 密码校验、请求幂等状态和 MySQL 访问 |
+| `room` | Go 1.26 | `26528` gRPC、`9091` metrics（仅内部） | 房间成员、准备状态、游戏状态；房间状态保存在 Redis |
+| `redis` | Redis | `6379` | 共享 session 索引、message ID 状态、在线用户状态和房间状态 |
 | `mysql` | MySQL 8.4 | `3306` | UserData 用户持久化 |
 | `prometheus` | Prometheus | `127.0.0.1:9090` | 抓取并保存各服务指标 |
 | `grafana` | Grafana | `127.0.0.1:3000` | 查询 Prometheus 并展示仪表盘 |
@@ -56,37 +58,178 @@ Client
 | `redisinsight` | RedisInsight | `5540` | 开发环境 Redis 管理界面 |
 | `game` | 未启用 | - | Compose 中暂时注释，TCP `game` 消息目前没有业务实现 |
 
-Gateway 使用 Docker Compose 网络中的服务名访问依赖：
+Compose 网络内通过服务名和容器端口通信：Gateway 访问 `userdata:26529`、`room:26528` 和 `redis:6379`；UserData 访问 `mysql:3306` 和 `redis:6379`；Room 访问 `redis:6379`。正常业务流程中客户端只连接 Gateway，Gateway 不直接访问 MySQL。Redis 由多个服务共享：Gateway 预留 message ID 并创建 session key，UserData 或 Room 在各自处理成功后更新 message ID 状态。
 
-```text
-redis:6379
-userdata:26529
-room:26528
-mysql:3306
-```
+Compose 将 Gateway HTTP/TCP、Room gRPC、UserData gRPC、MySQL、Redis、Adminer 和 RedisInsight 端口发布到未限定地址的宿主机端口，其他机器可能可以访问。Prometheus、Grafana 和 UserData metrics 明确绑定到 `127.0.0.1`；Gateway/Room metrics 只在 Compose 网络内可访问。其余发布端口仅用于开发环境，部署时必须按需限制网络访问。
 
 ## 项目结构
 
 ```text
 Duverge/
 ├── docker-compose.yml
-├── .env                         # 本地环境变量，不应提交
-├── gateway/                     # 对外 Gateway，Go
-│   ├── cmd/server/main.go
-│   ├── internal/router/         # HTTP 路由
-│   ├── internal/server/         # HTTP/TCP 服务
-│   ├── internal/service/html/   # HTTP handlers
-│   ├── internal/service/tcp/    # TCP 协议、认证、heartbeat、聊天
-│   ├── proto/                   # Gateway 生成的 gRPC 代码
-│   └── test/                    # Gateway 韧性测试和 K6 脚本
-├── room/                        # Room gRPC 服务，Go
-├── userData/userdata/           # UserData gRPC 服务，Java
-├── proto/                       # gRPC/Protobuf 源文件
-├── mysql/data/                  # 开发环境 MySQL 持久化目录
-├── monitoring/                  # Prometheus 配置、Grafana provisioning 和 dashboard
-├── scripts/                     # 黑盒/辅助脚本
-└── runtime-validation-report.md # 最近一次运行验证记录（如存在）
+├── gateway/
+│   ├── cmd/server/                 # HTTP、TCP、metrics 服务入口
+│   ├── internal/client/{redis_client,retry,room,userdata}/
+│   ├── internal/{errors,function,metrics,router,server}/
+│   ├── internal/service/html/{health,login,room,serverResponse,sessionLogin}/
+│   ├── internal/service/tcp/{auth,chat,connection,game,handler,heartbeat,protocol}/
+│   ├── proto/{room,userdata}/gen/  # Gateway 使用的 Go gRPC 生成代码
+│   └── test/{unit_test,integration_test,k6}/
+├── room/
+│   ├── cmd/server/                 # Room gRPC 服务入口
+│   ├── internal/{client,entity,function,metrics,operation,router,server,service}/
+│   ├── proto/gen/                  # Room 使用的 Go gRPC 生成代码
+│   └── test/{unit_test,integration_test}/
+├── userData/userdata/
+│   ├── src/main/java/              # Spring Boot gRPC 服务
+│   ├── src/main/protobuf/          # UserData protobuf 源文件
+│   ├── src/main/resources/         # Spring 配置
+│   └── src/test/                   # 单元和集成测试
+├── proto/                          # 共享 .proto 源文件
+├── monitoring/                     # Prometheus、Grafana provisioning 和 dashboard
+├── scripts/                        # API、heartbeat 和 resilience 检查
+├── test/                           # 仅有旧 Python 测试 Dockerfile（未加入 Compose）
+├── game/                           # 仅有 Dockerfile，Go module/入口源码缺失
+└── runtime-validation-report.md    # 历史运行验证快照
 ```
+
+`gateway/internal/service/tcp/router/` 目录不存在；TCP 消息分发实现在 `gateway/internal/service/tcp/handler/handler.go`。Room 的 `internal/router` 虽存在，目前只是空 package stub。`proto/room/room_4_gateway.proto` 和 `room/room_4_room.proto` 分别定义 Gateway 与 Room 使用的 Go service contract；UserData proto 位于 `userData/userdata/src/main/protobuf/`。`test/` 只有一个引用了缺失 `requirements.txt` 和测试源码的 Dockerfile，且未接入 Compose；`game/` 也只有一个引用了缺失 Go module/入口文件的 Dockerfile。`runtime-validation-report.md` 是历史快照，不是当前代码的权威说明；使用其中结论前应重新对照当前实现。
+
+`mysql/data/` 是 Compose 挂载的本地 MySQL 数据目录，可能在运行时生成；它属于持久化开发数据，不是应用源代码。根目录 `.env` 是本地配置，不应提交生产凭据。
+
+## 端到端请求工作流
+
+以下时序描述当前代码实现；gRPC 和 Redis 调用仅在 Compose 网络内部，客户端通过 Gateway 的 HTTP 或 TCP 入口访问。
+
+### 注册和登录：Gateway → UserData → MySQL/Redis
+
+```text
+客户端              Gateway                 Redis               UserData              MySQL
+  │ POST /login       │                       │                     │                    │
+  │ type=register     │                       │                     │                    │
+  ├──────────────────>│                       │                     │                    │
+  │                   │ SETNX message_id:<id> │                     │                    │
+  │                   ├──────────────────────>│ uncompleted，1 小时  │                    │
+  │                   │ UserRegistration(id, account, password)    │                    │
+  │                   ├───────────────────────────────────────────>│                    │
+  │                   │                       │ 检查 ID 状态         │                    │
+  │                   │                       │<────────────────────┤                    │
+  │                   │                       │                     │ BCrypt + 事务
+  │                   │                       │                     ├───────────────────>│
+  │                   │                       │                     │ users + messages   │
+  │                   │                       │                     │<───────────────────┤
+  │                   │                       │ 设置 completed      │                    │
+  │                   │                       │<────────────────────┤                    │
+  │                   │<───────────────────────────────────────────┤                    │
+  │<──────────────────┤ result                 │                     │                    │
+```
+
+1. 客户端向 `POST /login` 发送 `type: "register"` 或 `type: "login"`。
+2. Gateway 生成 UUID，通过 Redis `SET NX` 预留 `message_id:<uuid>`，初始值为 `uncompleted`、TTL 为 1 小时；同一个 ID 会放入 UserData gRPC 请求。
+3. UserData 要求 Redis 状态为 `uncompleted`。状态缺失或不合法时，在业务处理前失败；状态为 `completed` 时拒绝重复请求。
+4. 注册时，UserData 在开启数据库事务前用 BCrypt 哈希密码，然后在同一个 MySQL 事务中写入用户和请求 message。账号已存在时，仍记录这次已处理请求并返回 `result=false`。
+5. 登录时，UserData 查询用户并验证 BCrypt 哈希。只要流程正常完成，密码正确、密码错误和账号不存在都会记录到 MySQL。
+6. 只有 MySQL 事务提交后，UserData 才将 Redis message 状态改为 `completed`，并把 TTL 重置为 1 小时。响应携带相同的 message ID。
+7. 仅登录成功时 UserData 才返回 session ID。Gateway 将两个 session 索引（`session:<id>` 和 `session_account:<account>`，TTL 均为 7 天）写入 Redis 并返回给客户端。普通 HTTP 登录**不会**创建 `user_status`；客户端之后完成 TCP `auth` 时才创建此 key。
+
+MySQL 提交与 Redis 状态更新不是分布式事务。如果 MySQL 已提交但 Redis 更新失败，重试可能被拒绝或被已持久化的 message ID 阻止；服务不会保存并重放首次响应。这是防止重复执行，不是响应重放式幂等。
+
+### 创建或变更房间：Gateway → Room → Redis
+
+```text
+客户端              Gateway                 Redis                 Room
+  │ POST /room/...    │                       │                     │
+  │ sessionId         │                       │                     │
+  ├──────────────────>│ GET session:<id>      │                     │
+  │                   ├──────────────────────>│ account ID           │
+  │                   │ SETNX message_id:<id> │                     │
+  │                   ├──────────────────────>│ uncompleted，1 小时  │
+  │                   │ 变更 RPC + 同一个 message ID                │
+  │                   ├────────────────────────────────────────────>│
+  │                   │                       │ 检查 uncompleted     │
+  │                   │                       │<─────────────────────┤
+  │                   │                       │ WATCH / 更新房间和   │
+  │                   │                       │ 用户状态             │
+  │                   │                       │<─────────────────────┤
+  │                   │                       │ 设置 completed      │
+  │                   │                       │<─────────────────────┤
+  │                   │<────────────────────────────────────────────┤
+  │<──────────────────┤ HTTP 结果              │                     │
+```
+
+- Gateway 通过 Redis session 映射解析 `sessionId` 得到账号，不信任调用方传入的 user ID。
+- 对 `CreateRoom`、`JoinRoom`、`LeaveRoom`、`SetPreparation`、`StartGame` 和 `EndGame`，Gateway 会预留新的 message ID 并通过 gRPC 转发给 Room。
+- Room 检查共享 Redis 状态并执行房间/用户状态操作；仅操作成功后才把 message ID 设为 `completed`，TTL 为 1 小时。
+- 并发成员、准备、游戏或断线状态变更使用 Redis transaction / `WATCH`，避免互相覆盖。房间最多 4 人；只能由房主在 `waiting` 状态、至少 2 名成员且所有成员已准备时开始游戏。
+- `GetRoomInfo` 是只读操作，不使用 message ID。每个新的 HTTP 变更请求都会生成新 ID，因此不会把客户端重试识别为同一 HTTP 操作。
+- 房间和用户状态存储在 Redis，不存储在 MySQL。空房间会删除；非空房间没有 TTL。
+
+### TCP session、heartbeat 与聊天
+
+```text
+客户端                 Gateway                Redis
+  │ TCP connect           │                      │
+  │ auth(session token)   │                      │
+  ├──────────────────────>│ GET session:<token>  │
+  │                       ├─────────────────────>│ account ID
+  │                       │ SET user_status      │
+  │                       │ 注册本地 socket
+  │<──────────────────────┤ auth success
+  │ heartbeat             │ EXPIRE 状态：30 秒
+  │ room/private chat     │ 投递给在线 TCP socket
+```
+
+TCP 连接上的第一条业务消息必须是携带登录 session token 的 `auth`。Gateway 在 Redis 验证 session 后，以 `in_lobby` 状态创建/覆盖 `user_status:<userId>`，TTL 为 30 秒，然后把 socket 注册到当前 Gateway 进程的内存连接管理器。Heartbeat 只把状态 key 的 TTL 刷新为 30 秒，不修改用户房间/游戏状态；客户端应在过期前发送，当前建议每 10 秒发送一次。房间聊天依据 Redis 房间成员 ID 投递给已连接成员；私聊投递给一个在线用户。聊天不持久化。
+
+### TCP 断线和游戏结束
+
+TCP 连接关闭或读取超时后，Gateway 会在本地移除 socket。Room 的 protobuf 和服务端实现了 `UserDisconnected` RPC，但 Gateway 启动时把 disconnect notifier 传为 `nil`，因此运行中的 Gateway **不会调用该 RPC**。当前 TCP 断线只清理 Gateway 本地连接，Room/Redis 房间成员清理尚未接入此事件。若直接调用该 RPC，Room 会在修改状态前将请求中的 session 与 Redis 当前 `session_account:<userId>` 映射比较。
+
+- 直接调用 RPC 且用户在等待房间时：Room 移除成员及其 user-status key；房间变空时删除房间。
+- 直接调用 RPC 且用户正在游戏时：Room 保留成员和游戏状态，并记录 `connection_status: "disconnected"`。游戏结束时清除断线成员及其状态 key，将在线成员恢复为 `in_room`，清空准备列表并把房间重置为 `waiting`；若没有成员则删除房间。
+- Room 的断线 RPC 使用 `uncompleted` → `completed` message ID 状态约定。当前 Gateway TCP disconnect handler 不生成 ID，也不调用此 RPC。
+
+当前 `/room/endGame` 通过 Gateway 暴露游戏结束操作，但没有内部服务认证，不应暴露到不可信网络。
+
+## 请求下发与错误返回
+
+本节按当前代码说明请求从网络入口到客户端响应的完整路径。以下记录的是实际错误映射；内部服务错误并不总是原样传递给客户端。
+
+### HTTP：请求 → Gateway handler → 依赖服务 → HTTP 响应
+
+1. HTTP 服务在 `:26526` 接收请求，先经过 `http.TimeoutHandler`，再按路径分发。超过配置的请求超时时间时，超时包装器返回 HTTP `503` 和 `Request timed out\n`。路由按路径注册，handler 没有显式限制 HTTP method。
+2. 对应 handler 解析 JSON body 并校验操作 `type`。JSON 格式错误或不支持的操作类型返回 HTTP `400`。成功结果以 JSON 返回；handler 错误通过 `http.Error` 以纯文本返回。
+3. handler 按操作调用 Redis 和/或 gRPC。Gateway 通常不会把下游状态码或错误详情原样传递；客户端实际收到的映射如下。
+
+| 路由 / 层 | 成功下发与响应 | 返回给 HTTP 客户端的错误 |
+| --- | --- | --- |
+| `/login` → UserData → MySQL，再由 Gateway → Redis | Gateway 将 `message_id:<id>` 预留为 `uncompleted`；UserData 校验 ID，在 MySQL 执行账号操作，并在事务提交后标记为 `completed`。Gateway 随后在 Redis 创建登录 session 并返回登录结果。 | JSON 错误或未知 `type`：`400`；重复注册或凭据无效：`401`；Redis 预留失败、UserData `UNAVAILABLE` 或请求 deadline：`503`；其他 UserData 错误或 session 创建错误：`500`。特别是，登录 handler 当前不会把 session 创建时的 Redis 错误分类为 `503`。 |
+| `/login_session` → Redis | Gateway 查询 `session:<token>`，有效时返回关联的 user ID。 | session 无效/过期：`401`；Redis 不可用：`503`；JSON 格式错误：`400`；其他错误：`500`。 |
+| `/room/user`、`/room/room`、`/room/userPreparation` → Redis session 查询 → Room gRPC | Gateway 从 session 解析用户，调用对应 Room RPC，并返回操作结果或房间信息。变更操作携带 message ID；Room 操作成功后将其标记为 `completed`。 | JSON 格式错误/不支持的 type：`400`；session 查询错误：`500`（包括 key 不存在或过期；这些 handler 没有将它转换为 `401`）；Room RPC 错误：`500`；操作结果为 `false` 或房间结果为空：`401`。 |
+| `/room/endGame` → Room gRPC | Gateway 调用 Room 结束游戏操作并返回 `{"status": <bool>}`。 | JSON 格式错误/不支持的 type：`400`；Room 或 message ID/Redis 错误：`500`。此路由不校验用户 session。 |
+
+Room 和 Redis 操作错误不会在上述房间 handler 中细分为面向客户端的状态码，通常以通用 HTTP `500` 纯文本返回；请求超时包装器也可能独立返回 `503`。这些房间 handler 会先查询 session，再判断操作 `type`；session 缺失/无效时可能先返回 `500`，不会到达未知类型的 `400` 分支。UserData 的密码哈希/数据库准入过载会返回 gRPC `RESOURCE_EXHAUSTED`，但 Gateway 登录 handler 当前将它（以及其他非 timeout、非 `UNAVAILABLE` 的 UserData 错误）映射为通用 HTTP `500`。Gateway 调用会使用 HTTP 请求 context，但 Room 中已经使用 `context.Background()` 启动的 Redis 工作不保证会因 HTTP 请求超时而停止。`/login_session` 对无效 session 调用 `http.Error` 后没有立即 return，当前 `401` body 会在错误文本后继续追加 `{"success":false}`。
+
+### TCP：帧读取 → 解码/认证 → 分发 → 响应帧
+
+1. Gateway 读取 4 字节大端序 body 长度及 JSON body（最大 64 KiB）。长度为零/超限、不完整帧或 socket 读取错误会进入连接错误处理。EOF 和读取超时返回 `SERVER_CLOSED_ERROR`；其他读取/帧错误返回 `INTERNAL_ERROR`，随后关闭连接。
+2. Gateway 解码 JSON 消息并校验协议版本 `1.0`。JSON 无法解析时返回 `INVALID_MESSAGE`，然后继续读取；版本不支持时返回 `VERSION_MISMATCH` 并关闭连接。
+3. 认证前只接受 `auth`。其他类型返回 `UNAUTHENTICATED`，连接保持打开。处理 `auth` 时，Gateway 在 Redis 校验 session、写入 `user_status:<userId>`，并将 socket 注册到本进程的内存连接管理器，之后才返回成功响应。auth 数据格式错误返回 `INVALID_MESSAGE`；session 被拒绝返回 `AUTHENTICATION_FAILED`（目前 session 查询错误，包括 Redis 查询错误，也会被包装为认证失败）；写入用户状态失败返回 `INTERNAL_ERROR`。所有 auth 失败都会关闭连接。
+4. 已认证连接上的 `chat` 分发到房间聊天或私聊，`heartbeat` 刷新 Redis 中用户状态的 TTL。`game` 目前只记录日志，不会执行业务分发或发送响应。重复 `auth` 返回 `FORBIDDEN` 但连接保持打开；不支持的顶层消息类型返回 `INVALID_MESSAGE` 并保持连接。
+5. TCP 响应是 JSON packet，包含协议版本、`type: "response"` 和 `success`；错误时 `data` 中包含 `error_code` 和 `detail`。聊天/heartbeat 操作成功返回后才发送成功确认。聊天错误映射为：输入无效 → `INVALID_MESSAGE`；房间/接收方不存在或离线 → `NOT_FOUND`；禁止操作 → `FORBIDDEN`；服务器已关闭 → `SERVER_CLOSED_ERROR`；其他错误 → `INTERNAL_ERROR`。Heartbeat 的任何操作错误都映射为 `INTERNAL_ERROR`。这些操作错误通常不会关闭连接；写响应失败则结束处理。
+
+| TCP 错误位置 | 错误帧 / 处理行为 |
+| --- | --- |
+| JSON body 无法解析 | `INVALID_MESSAGE`；继续读取 |
+| 协议版本不支持 | `VERSION_MISMATCH`；关闭连接 |
+| 认证前收到非 auth 消息 | `UNAUTHENTICATED`；继续读取 |
+| auth 数据格式错误 / session 被拒绝 / 写状态失败 | `INVALID_MESSAGE` / `AUTHENTICATION_FAILED` / `INTERNAL_ERROR`；关闭连接 |
+| 聊天消息格式错误/聊天 subtype 不支持 | `INVALID_MESSAGE`；继续读取 |
+| 房间或私聊目标不可用 | `NOT_FOUND`；继续读取 |
+| Heartbeat Redis/操作错误 | `INTERNAL_ERROR`；继续读取 |
+| 认证后收到不支持的消息类型 | `INVALID_MESSAGE`；继续读取 |
+
+当前 TCP `Packet` 响应结构没有 `request_id` 字段，因此成功响应 helper 不会回显请求中的 request ID。`game` 消息路径也没有响应；客户端不能将其视为已确认。任何响应写入失败都会结束连接处理并触发本地断线清理。
 
 ## 运行环境与启动
 
@@ -136,6 +279,8 @@ curl -i http://127.0.0.1:26526/health
 # ok
 ```
 
+`GET /health` 只检查 Gateway liveness，不检查 Redis、UserData、Room 或 MySQL。Compose 会等待 MySQL health check 后再启动 UserData，但 Gateway/Room 只按容器启动顺序依赖 Redis；两个 Go 服务启动时会 ping Redis，若 Redis 尚未就绪可能直接退出。查看日志，确认 Redis 健康后重启退出的服务。
+
 清空开发环境 Redis（会删除当前 Redis 数据库中的全部 key，谨慎执行）：
 
 ```bash
@@ -150,6 +295,9 @@ docker compose exec redis redis-cli FLUSHALL
 |---|---|---|
 | Prometheus | <http://127.0.0.1:9090> | PromQL 查询；在 **Status → Targets** 检查抓取目标是否为 `UP` |
 | Grafana | <http://127.0.0.1:3000> | **Dashboards → Load Tests → UserData Load Correlation** |
+| Adminer | <http://127.0.0.1:8080> | 开发环境 MySQL 管理界面 |
+| RedisInsight | <http://127.0.0.1:5540> | 开发环境 Redis 管理界面 |
+| UserData health | <http://127.0.0.1:9091/actuator/health> | Spring Actuator 健康端点 |
 | UserData 指标 | <http://127.0.0.1:9091/actuator/prometheus> | 本机直接查看 Spring/Micrometer 指标 |
 
 Grafana 初始账号密码为镜像默认值 `admin` / `admin`（若已更改则使用现有凭据）；首次进入后请修改默认密码。Gateway 和 Room 的 `9091` 指标端口只在 Compose 网络内提供，Prometheus 可以访问，但没有映射到宿主机。
@@ -278,8 +426,8 @@ ok
 |---|---|
 | `400` | JSON 非法或 `type` 不支持 |
 | `401` | `accountId` 已存在 |
-| `503` | 请求超时（`Request timed out`）或 UserData gRPC 服务不可用（`UserData service unavailable`） |
-| `500` | 其他 UserData、Redis 或数据库错误 |
+| `503` | 请求超时、UserData gRPC 服务不可用，或 Redis message ID 预留失败 |
+| `500` | 其他 UserData/数据库错误，或 session 创建期间的 Redis 错误 |
 
 密码由 UserData 使用 BCrypt 保存，Gateway 不直接访问 `users` 表。
 
@@ -310,10 +458,10 @@ ok
 |---|---|
 | `400` | JSON 非法或 `type` 不支持 |
 | `401` | 用户名或密码错误 |
-| `503` | 请求超时（`Request timed out`）或 UserData gRPC 服务不可用（`UserData service unavailable`） |
-| `500` | 其他 UserData、Redis 或 session 创建错误 |
+| `503` | 请求超时、UserData gRPC 服务不可用，或 Redis message ID 预留失败 |
+| `500` | 其他 UserData 错误，或 session 创建期间的 Redis 错误 |
 
-登录成功后，Gateway 会在 Redis 创建两个 7 天 TTL 的 session key，并创建一个 30 秒 TTL 的用户状态 key（详见 [Redis 数据字典](#redis-数据字典)）。
+登录成功后，Gateway 会在 Redis 创建两个 TTL 为 7 天的 session key。只有客户端随后通过 TCP `auth` 后才会创建 TTL 为 30 秒的用户状态 key（详见 [Redis 数据字典](#redis-数据字典)）。
 
 ### `POST /login_session`
 
@@ -368,12 +516,13 @@ ok
 
 创建者自动成为房主并加入房间，初始房间状态为 `waiting`，最大人数为 `4`。
 
-#### 错误
+#### 创建房间错误
 
 | 状态码 | 条件 |
 |---|---|
 | `400` | JSON 非法或 type 不支持 |
-| `500` | session 查询或 Room gRPC 调用失败 |
+| `401` | Room 返回空房间 ID / 创建失败 |
+| `500` | session 查询、Redis 或 Room gRPC 调用错误 |
 
 ### `POST /room/room`
 
@@ -410,7 +559,7 @@ ok
 }
 ```
 
-约束：用户必须处于 `in_lobby`，房间必须处于 `waiting`，且房间未满。
+约束：用户必须有 Redis `user_status` 且状态为 `in_lobby`；房间必须处于 `waiting` 且未满。
 
 #### 离开房间：`leaveRoom`
 
@@ -436,14 +585,14 @@ ok
 
 约束：请求者必须是房主、房间处于 `waiting`、所有成员已准备、至少有 2 名玩家。成功后房间变为 `in_game`，所有成员变为 `in_game`。
 
-#### 错误
+#### 房间操作错误
 
 | 状态码 | 条件 |
 |---|---|
 | `400` | JSON 非法或 type 不支持 |
 | `500` | session 查询、Redis 或 Room gRPC 错误 |
 
-当前 HTTP handler 对 Room 业务错误多数统一返回 `500`，未细分为 `404/409/403`。
+Room gRPC 调用错误（包括加入条件不满足等业务错误）由当前 HTTP handler 统一返回 `500`；查询不存在的房间会返回 `401 Invalid room ID`。接口尚未按资源不存在、冲突或权限错误细分为 `404/409/403`。
 
 ### `POST /room/userPreparation`
 
@@ -468,7 +617,7 @@ ok
 }
 ```
 
-约束：用户必须在房间内，房间必须处于 `waiting`。重复设置 `true` 是幂等的；设置 `false` 会取消准备。
+约束：用户必须在房间内，房间必须处于 `waiting`。重复设置 `true` 是 no-op；设置 `false` 会从准备列表移除用户。
 
 ### `POST /room/endGame`
 
@@ -483,24 +632,26 @@ ok
 }
 ```
 
-响应：
+当前成功响应：
 
 ```json
 {
-  "result": true
+  "status": true
 }
 ```
 
 结束游戏后房间回到 `waiting`，准备列表清空，成员状态回到 `in_room`。
 
-当前接口没有额外的内部服务认证，不能直接暴露到不可信网络。
+这里的 `status` 是当前 handler 实际返回的字段（使用 `SetPreparationResponse` 结构），不是 `result`。请求需要 `type` 和 `roomId`，不校验用户 session。当前接口没有额外的内部服务认证，不能直接暴露到不可信网络。
+
+Room 对不存在或状态既不是 `in_game` 也不是 `finished` 的房间会把结束操作作为 no-op 成功；`finished` 状态会执行清理。Gateway 返回 HTTP `200` 和 `{"status":true}`。
 
 ## TCP 协议
 
-Gateway TCP 地址：
+Gateway TCP 端口（容器内监听所有网卡，Compose 会将其发布到宿主机）：
 
 ```text
-127.0.0.1:26527
+:26527
 ```
 
 ### 帧格式
@@ -514,7 +665,7 @@ Gateway TCP 地址：
 - body 长度必须大于 `0`
 - body 最大 `64 KiB`
 - JSON 协议版本为 `"1.0"`
-- `request_id` 可选，用于客户端匹配 response
+- `request_id` 是可选输入字段；当前服务端不会在 response packet 中回显，也不用于去重
 
 基础消息：
 
@@ -584,6 +735,8 @@ Gateway TCP 地址：
 
 Heartbeat 只执行 Redis `EXPIRE user_status:<userId> 30`，不会改变用户状态字段。客户端应至少在 30 秒 TTL 到期前发送一次，推荐每 10 秒发送一次。
 
+Heartbeat 使用 Redis `EXPIRE` 而不是 `SET`：如果状态 key 已过期或被删除，Redis 返回“没有 key 可续期”但不产生命令错误，Gateway 仍会返回成功响应，也不会重新创建该 key。
+
 ### Chat：`chat`
 
 #### 房间聊天
@@ -621,6 +774,8 @@ Gateway 会读取 `room:<roomId>` 的 `userIds`，向当前在线成员发送：
 ```
 
 发送者随后收到对应 request 的成功 response。
+
+当前 room-chat handler 不检查发送者是否属于目标房间，只按 Redis 房间成员列表广播。`request_id` 不参与 acknowledgement 或去重；每个投递的 chat packet 使用 Gateway 新生成的 UUID。
 
 #### 私聊
 
@@ -672,24 +827,19 @@ Gateway 会读取 `room:<roomId>` 的 `userIds`，向当前在线成员发送：
 
 认证失败和版本错误返回错误后会关闭 TCP 连接；普通业务错误通常保持连接。
 
+TCP 认证成功响应本身不包含 `request_id`。若房间聊天向多个在线 socket 广播时某个 socket 写入失败，已先收到消息的成员不会回滚；发送者可能收到 `INTERNAL_ERROR`，而不是成功确认。
+
 ## TCP 断线处理
 
-Gateway 的 TCP Read Loop 检测到 EOF、连接重置、读取 deadline 超时或其他不可恢复的读取错误时，会统一进入 Disconnect handler。同一连接只处理一次：从本地 ConnectionManager 移除并关闭 socket。未认证连接只做 Gateway 本地清理；已认证连接会通知 Room，`UserDisconnected` gRPC 请求包含 `user_id`、`session_id` 和 `message_id`。
+Gateway 的 TCP Read Loop 检测到 EOF、连接重置、读取 deadline 超时或其他不可恢复的读取错误时，会对每个连接执行一次 Disconnect handler，移除本地 ConnectionManager 中的连接并关闭 socket。Room 的 protobuf 和服务端实现了 `UserDisconnected` gRPC 方法，但 Gateway 启动时向 TCP server 传入的 disconnect notifier 是 `nil`。因此运行中的 Gateway 不会发送此 RPC，TCP 断线目前不会触发 Room/Redis 成员清理。
 
-Room 会将请求中的 Session 与 Redis 当前的 `session_account:<user_id>` 映射比较。旧 Session 的迟到断线通知会被忽略，不会把新连接标记为断线。Room 修改状态时还会在 Redis `WATCH` 事务中监视 Session 映射、房间和用户状态，避免检查与清理之间发生 Session 替换。
+如果直接调用 Room 的 `UserDisconnected` RPC，Room 会将请求中的 session 与 Redis 当前的 `session_account:<user_id>` 映射比较，旧 session 会被忽略；状态更新会通过 `WATCH` 同时检查 session、房间和用户状态。等待房间中的断线用户会被移除，空房间删除；游戏中的用户会保留成员关系并标记 `connection_status: "disconnected"`，到游戏结束时再清理断线成员并恢复在线成员状态为 `in_room`。
 
-断线后的处理取决于用户所在状态：
-
-- 用户不在房间或已被移出时，作为成功的空操作处理。
-- 用户在等待房间时，Room 在 Redis 事务中移除成员并删除其 `user_status:<user_id>`；房间变空后按现有规则删除房间。
-- 用户正在游戏时，保留房间成员关系和游戏状态，将用户标记为 `disconnected`，并让状态持续到游戏结束。
-- 游戏结束时，移除断线成员及其用户状态；在线成员回到等待状态。重复执行结束清理不会改变已完成的状态。
-
-断线 RPC 使用 Room 现有的 Message ID 幂等服务。Redis 读写失败会作为错误返回，不会报告清理成功。Room 集成测试覆盖房间外通知、等待房间清理、游戏中断线、游戏结束清理、重复通知、旧 Session 和 Redis 错误。
+Room 断线 RPC 使用 Message ID 幂等服务。当前 Gateway TCP disconnect handler 不生成 Message ID，也不调用此 RPC。Room 集成测试覆盖的是 RPC 层行为，不代表 Gateway 的 TCP 断线流程已经接通。
 
 ## Gateway 超时设置
 
-Gateway 的 HTTP 路由通过 `http.TimeoutHandler` 使用统一请求超时。该 deadline 会随请求 context 传入 UserData/Room gRPC 调用和 Redis 操作；请求超过预算时返回 HTTP `503`、`Request timed out`。Redis/session 存储自身不可用时，`POST /login_session` 返回 HTTP `503`、`Session service unavailable`；无效或过期 session 仍返回 HTTP `401`。
+Gateway 的 HTTP 路由通过 `http.TimeoutHandler` 使用统一请求超时。Gateway 自身的 Redis 调用和 UserData/Room gRPC 调用会收到请求 context；超时后 HTTP 返回 `503 Request timed out`。但 Room 内部当前部分 Redis 操作使用 `context.Background()`，HTTP deadline 不一定能取消已经进入 Room 的 Redis 工作。Redis/session 存储自身不可用时，`POST /login_session` 返回 HTTP `503 Session service unavailable`；无效或过期 session 仍返回 HTTP `401`。
 
 TCP 连接分别设置认证前等待、空闲读取、单次操作和写入超时。超时配置必须是正数 Go duration（例如 `3s`、`1m`）；无效配置会阻止 Gateway 启动。
 
@@ -757,10 +907,12 @@ Proto：[`proto/user_info/login.proto`](proto/user_info/login.proto)
 
 | RPC | 请求 | 响应 | 作用 |
 |---|---|---|---|
-| `UserRegistration` | `account_id`, `password` | `result` | 创建用户，账号重复时 `result=false` |
-| `UserLogin` | `account_id`, `password` | `result`, `session_id` | BCrypt 校验密码；成功生成 32 字节随机 Base64URL session |
+| `UserRegistration` | `message_id`, `account_id`, `password` | `message_id`, `result` | 创建用户，账号重复时 `result=false` |
+| `UserLogin` | `message_id`, `account_id`, `password` | `message_id`, `result`, `session_id` | BCrypt 校验密码；成功生成 session ID |
 
 UserData 负责用户凭据和密码哈希；Gateway 负责将 UserData 返回的 session 写入 Redis。
+
+UserData 将密码哈希或数据库准入容量耗尽映射为 `RESOURCE_EXHAUSTED`，重复 Message ID 映射为 `ALREADY_EXISTS`，缺失/非法 Redis Message ID 状态映射为 `FAILED_PRECONDITION`。Gateway 当前把这些登录错误映射为 HTTP `500`。Gateway 与 Room gRPC client 使用 insecure transport credentials，服务间没有 TLS 或认证。
 
 ### Room：`RoomService`
 
@@ -777,6 +929,7 @@ Proto：[`proto/room/room_4_gateway.proto`](proto/room/room_4_gateway.proto)
 | `SetPreparation` | 设置/取消准备 |
 | `StartGame` | 房主在所有成员准备后开始游戏 |
 | `EndGame` | 结束游戏并恢复 waiting 状态 |
+| `UserDisconnected` | 根据 session 校验断线用户并清理 Room/Redis 状态；Gateway TCP 断线流程当前未接入此 RPC |
 
 除只读的 `GetRoomInfo` 外，所有变更 RPC 请求都带有 `message_id`，并按 Redis 中的 `uncompleted`/`completed` 状态校验。详细流程和当前限制见 [Room Message ID 状态流程](#room-message-id-状态流程)。
 
@@ -824,9 +977,12 @@ Room/Game 服务更新时：TTL 通常为 `0`（永久，直到业务显式覆�
 ```json
 {
   "user_id": "alice",
-  "status": "in_lobby"
+  "status": "in_room",
+  "room_id": "12345"
 }
 ```
+
+`room_id` 仅在用户位于房间时出现；游戏中断线时还可能出现 `connection_status: "disconnected"`。
 
 允许的状态：
 
@@ -836,7 +992,11 @@ Room/Game 服务更新时：TTL 通常为 `0`（永久，直到业务显式覆�
 | `in_room` | 已加入房间 |
 | `in_game` | 游戏进行中 |
 
-注意：Gateway 的 heartbeat 不更新 `status`，只续期；Room 的加入、离开、开始游戏和结束游戏负责更新状态 JSON。
+注意：`in_lobby` 由 TCP `auth` 成功后创建，不是 HTTP 登录的副作用。Gateway heartbeat 不更新 `status`，只续期；Room 的创建、加入、离开、开始游戏和结束游戏负责更新状态 JSON。
+
+同一账号再次成功登录时，Gateway 会先删除旧 session 的双向索引，再写入新 session，但不会主动关闭使用旧 session 认证的 TCP socket；之后新连接会覆盖本 Gateway 进程内连接 map 中该账号的旧连接引用。Heartbeat 的 `EXPIRE` 不会重建已经过期或删除的 `user_status` key，但当前 handler 仍会把无 Redis 命令错误的调用确认成功。
+
+TCP `auth` 每次都会把 `user_status` 写成 `in_lobby`，不会从已有房间/游戏状态恢复成员关系；因此用户仍在 `room:<roomId>` 中时重连，可能造成房间成员列表与状态 key 不一致。`createRoom` 也不会先检查用户是否已在其他房间，重复创建会覆盖其状态 key，但不会移除旧房间中的成员记录。
 
 ### 房间
 
@@ -866,7 +1026,8 @@ TTL：`0`（无过期时间，除非房间为空时删除）
 | `userIds` | string[] | 房间成员 |
 | `hosterId` | string | 房主用户 ID |
 | `prepared` | string[] | 已准备成员 |
-| `status` | string | `waiting`、`in_game`、`finished` |
+| `disconnectedUserIds` | string[] | 游戏中断线成员；为空时省略 |
+| `status` | string | 当前流程主要在 `waiting` 与 `in_game` 间切换；结束清理也接受 `finished`，正常结束操作会直接回到 `waiting` |
 
 Room 使用 Redis `WATCH`/事务更新 `room:<roomId>` 和相关 `user_status:<userId>`，避免并发加入、离开和准备操作覆盖彼此的更新。
 
@@ -967,6 +1128,8 @@ Room service 层的 `IdempotencyService` 在执行业务操作前检查状态：
 
 `MessageService` 提供删除一天前记录的方法，但当前代码没有自动调度或调用该清理方法。当前 UserData 只通过 gRPC 暴露注册和登录，不提供用户查询、修改密码或删除用户的公开 API。
 
+实体字段为 `users(id, account_id, password)`（account/password 非空，账号唯一约束为 `uk_users_account_id`）及 `messages(id, message_id, created_at)`（message 唯一约束 `uk_messages_id`）。当前没有检入 SQL migration；表结构由 JPA `ddl-auto: update` 创建/更新。
+
 ## MySQL 连接池与查询超时
 
 UserData 使用 HikariCP。默认最多建立 10 个数据库连接；连接池无空闲连接时，借用连接最多等待 3 秒。MySQL TCP 建连超时为 3 秒，socket I/O 超时为 5 秒；Hibernate/JPA 默认查询超时设为 3 秒（配置单位为毫秒）。
@@ -1009,10 +1172,10 @@ Grafana 的 **Database admission and bounded waiters** 面板展示正在执行�
 ### 用户状态
 
 ```text
-登录成功
+TCP auth 成功
    │
    ▼
-in_lobby ── joinRoom ──► in_room ── startGame ──► in_game
+in_lobby ── create/join ──► in_room ── startGame ──► in_game
    ▲                         │                      │
    └──────── leaveRoom ◄─────┘                      │
                                                      │
@@ -1020,6 +1183,8 @@ in_lobby ── joinRoom ──► in_room ── startGame ──► in_game
                               ▼
                           in_room
 ```
+
+HTTP 登录只建立 session 索引；只有随后 TCP `auth` 成功，Gateway 才创建 `in_lobby` 状态。创建房间会让创建者直接进入 `in_room`。
 
 ### 房间状态
 
@@ -1092,18 +1257,32 @@ Heartbeat 黑盒脚本：
 go run scripts/heartbeat_blackbox.go
 ```
 
-该脚本覆盖登录、TCP auth、heartbeat、房间和聊天链路。运行前请确认服务已启动；测试账号和 Redis 数据应使用隔离的开发环境。
+该脚本覆盖登录、TCP auth、heartbeat、房间和聊天链路；会创建不会自动清理的测试账号和房间。可用 `BASE_URL`、`TCP_ADDRESS` 覆盖入口；`SEED_STATUS=1` 会额外直接写入 Redis 测试状态。其他 smoke 脚本为 `bash scripts/curl_api_test.sh`（覆盖 HTTP 路由并写入测试账号/房间状态）和 `bash scripts/resilience-smoke.sh`（停止并重启 UserData、Redis，以验证故障期间请求有界返回）。运行所有黑盒/压测脚本前请确认服务已启动，并只使用隔离的开发环境，勿连接生产或共享 Redis/MySQL。
+
+UserData 使用 Maven Wrapper 运行测试，需要 JDK 25：
+
+```bash
+cd userData/userdata
+./mvnw clean verify
+```
+
+`verify` 会运行 Java 测试和 JaCoCo 检查；`UserService`、`MessageService`、`DatabaseConstraintClassifier` 要求行覆盖率与分支覆盖率均为 100%。UserData Dockerfile 使用 `mvn package -DskipTests` 构建镜像，因此镜像构建成功不代表 Java 测试已执行。
 
 ## 安全与已知限制
 
 当前项目适合本地开发和学习，不应直接作为生产服务部署：
 
 - Compose 中 Redis 没有密码和 TLS；
+- Compose 会将 Gateway、Room gRPC、UserData gRPC、MySQL、Redis、Adminer、RedisInsight 发布到宿主机网卡；只有 Prometheus、Grafana 和 UserData metrics 绑定到 loopback；
 - HTTP 没有 HTTPS；
 - gRPC 没有 TLS 或服务间认证；
 - `/room/endGame` 没有内部调用认证；
 - TCP 连接管理器是单实例内存状态，Gateway 多副本时不会共享在线连接；
+- 同一用户的新 TCP 连接会覆盖本实例连接 map 中的旧连接引用；没有跨副本连接注册表；
+- 旧 session key 被删除后，已认证的 TCP socket 不会重新校验 session 或主动断开，因此 Redis session 失效不等于已建立连接被撤销；
+- TCP 重连会把用户状态重置为 `in_lobby`；重复创建房间也可能覆盖当前房间状态而保留旧房间成员记录；
 - 聊天消息目前不持久化；
+- Room chat 当前不检查发送者是否属于目标房间；
 - Room key 永久保存，只有空房间会删除；
 - UserData 使用 `ddl-auto: update`，生产环境应使用正式 migration；
 - 应增加请求体大小、字段长度、账号格式和速率限制；
