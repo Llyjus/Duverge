@@ -488,7 +488,26 @@ Go services are separate modules:
 (cd room && go test ./...)
 ```
 
-Gateway tests are split by type: unit tests for policies and error classification live under `gateway/test/unit_test`; integration tests for deadlines, unavailable downstreams, gRPC retries, and Redis failure semantics live under `gateway/test/integration_test`. Both are included in `go test ./...`. Room disconnect and other Redis integration tests live under `room/test` and require an isolated Redis instance plus `RESILIENCE_REDIS_ADDR`. For example:
+Gateway tests are split by type: unit tests for retry policies, error classification, TCP framing, and connection lifecycle live under `gateway/test/unit_test`; integration tests for HTTP handlers, UserData/Room gRPC behavior, and Redis-backed session flows live under `gateway/test/integration_test`. The Gateway integration tests use local test servers and a lightweight Redis-protocol stub; they do not require a separately running Redis service. Both suites are included in `go test ./...`.
+
+Run only one Gateway test tier from the repository root with:
+
+```bash
+(cd gateway && go test ./test/unit_test)
+(cd gateway && go test ./test/integration_test)
+```
+
+To measure integration coverage for the main HTTP, authentication, and UserData client paths:
+
+```bash
+cd gateway
+go test -count=1 \
+  -coverpkg=./internal/client/userdata,./internal/service/html/login,./internal/service/html/sessionLogin,./internal/service/auth,./internal/function,./internal/errors \
+  -coverprofile=/tmp/gateway-integration.cover ./test/integration_test
+go tool cover -func=/tmp/gateway-integration.cover
+```
+
+This is scoped coverage for the listed packages, not total Gateway coverage. Room disconnect and other Redis integration tests live under `room/test` and require an isolated Redis instance plus `RESILIENCE_REDIS_ADDR`. For example:
 
 ```bash
 cd room

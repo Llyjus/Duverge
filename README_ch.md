@@ -1047,7 +1047,26 @@ cd gateway && go test ./...
 cd ../room && go test ./...
 ```
 
-Gateway 测试按类型拆分：策略和错误判断等单元测试位于 `gateway/test/unit_test`；deadline、下游不可用、gRPC 重试和 Redis 故障语义等集成测试位于 `gateway/test/integration_test`。两者都会由 `go test ./...` 一并运行。Room 的断线处理和其他 Redis 集成测试位于 `room/test`，需要显式设置 `RESILIENCE_REDIS_ADDR` 并连接隔离的 Redis。例如：
+Gateway 测试按类型拆分：重试策略、错误分类、TCP 帧读写和连接生命周期等单元测试位于 `gateway/test/unit_test`；HTTP handler、UserData/Room gRPC 行为和 Redis 会话流程等集成测试位于 `gateway/test/integration_test`。Gateway 集成测试使用本地测试服务和轻量级 Redis 协议 stub，不需要单独启动 Redis。两类测试都会由 `go test ./...` 一并运行。
+
+在仓库根目录仅运行某一类 Gateway 测试：
+
+```bash
+(cd gateway && go test ./test/unit_test)
+(cd gateway && go test ./test/integration_test)
+```
+
+统计主要 HTTP、认证和 UserData 客户端路径的集成测试覆盖率：
+
+```bash
+cd gateway
+go test -count=1 \
+  -coverpkg=./internal/client/userdata,./internal/service/html/login,./internal/service/html/sessionLogin,./internal/service/auth,./internal/function,./internal/errors \
+  -coverprofile=/tmp/gateway-integration.cover ./test/integration_test
+go tool cover -func=/tmp/gateway-integration.cover
+```
+
+该命令统计的是指定包的覆盖率，不代表整个 Gateway 的总覆盖率。Room 的断线处理和其他 Redis 集成测试位于 `room/test`，需要显式设置 `RESILIENCE_REDIS_ADDR` 并连接隔离的 Redis。例如：
 
 ```bash
 cd room
