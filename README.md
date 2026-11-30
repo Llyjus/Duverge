@@ -399,7 +399,8 @@ Room mutation RPCs (`CreateRoom`, `JoinRoom`, `LeaveRoom`, `SetPreparation`, `St
 | `session_account:<accountId>` | `session:<sessionId>` | 7 days |
 | `user_status:<userId>` | User ID and status JSON | Initially 30 seconds; heartbeat renews it |
 | `room:<roomId>` | Room JSON | No expiration; deleted when the room becomes empty |
-| `message_id:<uuid>` | `uncompleted` / `completed`; Room temporarily claims as `processing` | 1 hour; Room preserves the TTL while processing and resets to 1 hour when completed |
+| `message_id:<uuid>` | `uncompleted` / `processing` / `completed`; UserData and Room atomically claim as `processing` | 1 hour; processing preserves the TTL and completion resets it to 1 hour |
+| `message_id_lease:<uuid>` | UserData owner token and `lease_until` timestamp | Same expiration as the reservation key; `lease_until` is 30 seconds ahead and renewed every 10 seconds |
 
 User statuses include `in_lobby`, `in_room` and `in_game`. Room statuses include `waiting`, `in_game` and `finished`.
 
@@ -413,11 +414,12 @@ value: uncompleted
 TTL:   1 hour
 ```
 
-Gateway sends that same ID in the UserData gRPC request. Before looking up the user or running BCrypt, `UserService` asks `IdempotencyService` to read the Redis key:
+Gateway sends that same ID in the UserData gRPC request. `UserService` first checks MySQL for a completed `messages` row. If one exists, it repairs Redis to `completed` and rejects the duplicate. Otherwise it atomically claims the Redis key before looking up the user or running BCrypt:
 
 | Redis state | UserData behavior | gRPC result |
 |---|---|---|
-| `uncompleted` | Continue the operation | Normal response if processing succeeds; business outcomes such as bad credentials may still be `result=false` |
+| `uncompleted` | Atomically change to `processing`, then continue | Normal response if processing succeeds; business outcomes such as bad credentials may still be `result=false` |
+| `processing` | Reject a concurrent request | `ABORTED` |
 | `completed` | Reject it as already processed | `ALREADY_EXISTS` |
 | Key missing, blank ID, or any other value | Reject the invalid state | `FAILED_PRECONDITION` |
 
@@ -425,13 +427,13 @@ For a new registration, UserData hashes the password before opening the database
 
 For login, UserData looks up the account and verifies the password, then records the Message ID in a short MySQL transaction. A valid password, invalid password, or missing account are completed login checks and are recorded; a successful login response then receives a session ID, which Gateway stores separately in Redis.
 
-After the MySQL transaction commits, UserData changes the Redis value to `completed` and resets its TTL to 1 hour. It does not mark the ID complete when validation, BCrypt, or the database transaction fails. If the transaction rolls back, its `messages` row is rolled back too and the Redis value remains `uncompleted` with its original remaining TTL.
+The business work and its `messages` completion row commit in MySQL before Redis is changed to `completed`. If validation, BCrypt, or the database transaction fails, UserData releases its Redis claim back to `uncompleted`, preserving the remaining TTL. If the MySQL transaction rolls back, its `messages` row rolls back too.
 
-The `messages.message_id` column has the unique constraint `uk_messages_id`. Redis provides the request-state check; MySQL remains the final guard if concurrent requests both observe `uncompleted`. A duplicate database Message ID is reported by UserData as `ALREADY_EXISTS`, and a registration transaction that cannot insert its Message row also rolls back the new user.
+The `messages.message_id` column has the unique constraint `uk_messages_id`. Redis serializes concurrent UserData requests by atomically changing `uncompleted` to `processing`; MySQL does not acquire a processing claim. Its unique constraint remains a data-integrity guard, and a registration transaction that cannot insert its Message row also rolls back the new user.
 
-The MySQL commit and Redis status update are separate operations, not one distributed transaction. If MySQL commits and the subsequent Redis update fails, the database operation is already recorded while Redis may still say `uncompleted`. Also, `completed` requests are rejected rather than receiving the original response: the current Message table stores only the ID and creation time, not a response or login session. Therefore this is duplicate execution protection, not response replay. Gateway retries UserData login on `UNAVAILABLE` using the same request ID; if the first attempt committed but its response was lost, the retry can receive `ALREADY_EXISTS` instead of the original login response. The current HTTP handler maps this and `FAILED_PRECONDITION` to its generic error response.
+The MySQL commit and Redis status update are separate operations, not one distributed transaction. If MySQL commits and the subsequent Redis update fails, Redis remains `processing`; a retry finds the completed MySQL row first, repairs Redis to `completed`, and returns `ALREADY_EXISTS` without rerunning business work. UserData stores a separate lease key with an owner token and absolute `lease_until` timestamp. It renews the 30-second lease every 10 seconds; if the process crashes, another UserData request can atomically take over after `lease_until`, then proceed only if MySQL still has no completion row. Also, `completed` requests are rejected rather than receiving the original response: the current Message table stores only the ID and creation time, not a response or login session. Therefore this is duplicate execution protection, not response replay. Gateway retries UserData login on `UNAVAILABLE` using the same request ID; if the first attempt committed but its response was lost, the retry can receive `ALREADY_EXISTS` instead of the original login response. The current HTTP handler maps this and `FAILED_PRECONDITION` to its generic error response.
 
-Gateway initially reserves each Message ID for 1 hour. UserData and Room reset the key's TTL to 1 hour when they mark it `completed`. Room preserves the existing TTL while the ID is `processing`; if a process crashes in that state, the key expires according to the original reservation TTL. Uncompleted IDs expire one hour after Gateway creates them; completed IDs expire one hour after completion. The one-day MySQL Message cleanup method is not scheduled and does not control Redis key expiry.
+Gateway initially reserves each Message ID for 1 hour. UserData and Room preserve the existing TTL while the ID is `processing`, and reset it to 1 hour when they mark it `completed`. UserData can reclaim its own expired lease while the reservation key still exists; Room claims do not use the UserData lease key. Uncompleted IDs expire one hour after Gateway creates them; completed IDs expire one hour after completion. The one-day MySQL Message cleanup method is not scheduled and does not control Redis key expiry.
 
 ### Room Message ID workflow
 

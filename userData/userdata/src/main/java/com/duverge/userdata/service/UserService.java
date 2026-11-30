@@ -1,5 +1,11 @@
 package com.duverge.userdata.service;
 
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.TimeUnit;
+
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -8,7 +14,10 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import com.duverge.userdata.entity.User;
 import com.duverge.userdata.error.DatabaseConstraintClassifier;
+import com.duverge.userdata.error.DuplicateMessageIdException;
+import com.duverge.userdata.error.MessageIdStateException;
 import com.duverge.userdata.internal.infra.LimitedDatabaseExecutor;
+import com.duverge.userdata.internal.infra.redis.RedisService;
 import com.duverge.userdata.repository.UserRepository;
 
 import io.micrometer.core.instrument.MeterRegistry;
@@ -16,6 +25,18 @@ import io.micrometer.core.instrument.Timer;
 
 @Service
 public class UserService {
+
+    private static final long LEASE_RENEW_INTERVAL_MILLIS =
+            RedisService.MESSAGE_ID_LEASE_DURATION.toMillis() / 3;
+    private static final ScheduledExecutorService LEASE_RENEWER = Executors.newScheduledThreadPool(1,
+            new ThreadFactory() {
+                @Override
+                public Thread newThread(Runnable task) {
+                    Thread thread = new Thread(task, "userdata-message-lease-renewer");
+                    thread.setDaemon(true);
+                    return thread;
+                }
+            });
 
     final UserRepository userRepository;
     private final MeterRegistry meterRegistry;
@@ -43,7 +64,10 @@ public class UserService {
     }
 
     public boolean setNewUser(String messageId, String accountId, String password) {
-        idempotencyService.ensureNewMessageId(messageId);
+        return executeWithMessageId(messageId, () -> setNewUserClaimed(messageId, accountId, password));
+    }
+
+    private boolean setNewUserClaimed(String messageId, String accountId, String password) {
         User existingUser = timedDatabase(
                 "find_by_account_id", () -> userRepository.findByAccountId(accountId));
         if (existingUser != null) {
@@ -70,7 +94,6 @@ public class UserService {
                 messageService.createMessage(messageId);
                 return true;
             });
-            idempotencyService.markMessageCompleted(messageId);
             return created;
         } catch (DataIntegrityViolationException e) {
             // Only the account constraint indicates a concurrent registration.
@@ -100,7 +123,10 @@ public class UserService {
     }
 
     public boolean checkUser(String messageId, String accountId, String password) {
-        idempotencyService.ensureNewMessageId(messageId);
+        return executeWithMessageId(messageId, () -> checkUserClaimed(messageId, accountId, password));
+    }
+
+    private boolean checkUserClaimed(String messageId, String accountId, String password) {
         User user = timedDatabase("find_by_account_id", () -> userRepository.findByAccountId(accountId));
         boolean valid = user != null && passwordEncoder.matches(password, user.getPassword());
 
@@ -115,7 +141,59 @@ public class UserService {
             messageService.createMessage(messageId);
             return null;
         });
+    }
+
+    private <T> T executeWithMessageId(String messageId, java.util.function.Supplier<T> operation) {
+        idempotencyService.validateMessageId(messageId);
+
+        if (messageService.findByMessageId(messageId).isPresent()) {
+            idempotencyService.markMessageCompleted(messageId);
+            throw new DuplicateMessageIdException("Message ID has already been processed", null);
+        }
+
+        String ownerToken = idempotencyService.ensureNewMessageId(messageId);
+        ScheduledFuture<?> leaseRenewal = LEASE_RENEWER.scheduleAtFixedRate(
+                () -> {
+                    try {
+                        idempotencyService.renewMessageIdLease(messageId, ownerToken);
+                    } catch (RuntimeException ignored) {
+                        // The next heartbeat may recover; owner-token checks
+                        // prevent an expired lease from affecting a new owner.
+                    }
+                },
+                LEASE_RENEW_INTERVAL_MILLIS,
+                LEASE_RENEW_INTERVAL_MILLIS,
+                TimeUnit.MILLISECONDS);
+        T result;
+        try {
+            result = operation.get();
+        } catch (RuntimeException operationFailure) {
+            leaseRenewal.cancel(false);
+            try {
+                if (messageService.findByMessageId(messageId).isPresent()) {
+                    // This can happen if another writer committed the same ID
+                    // after our initial check but before our business transaction.
+                    idempotencyService.markMessageCompleted(messageId);
+                } else {
+                    idempotencyService.releaseMessageIdClaim(messageId, ownerToken);
+                }
+            } catch (RuntimeException recoveryFailure) {
+                operationFailure.addSuppressed(recoveryFailure);
+            }
+            throw operationFailure;
+        }
+        leaseRenewal.cancel(false);
+
+        if (messageService.findByMessageId(messageId).isEmpty()) {
+            idempotencyService.releaseMessageIdClaim(messageId, ownerToken);
+            throw new MessageIdStateException("UserData operation did not persist its Message ID");
+        }
+
+        // MySQL completion is committed by the operation before Redis is updated.
+        // If this write fails, leave Redis as processing so a retry can repair it
+        // from the authoritative MySQL completion row.
         idempotencyService.markMessageCompleted(messageId);
+        return result;
     }
 
     public User getUser(String accountId) {

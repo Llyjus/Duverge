@@ -17,6 +17,7 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 
+import com.duverge.userdata.entity.Message;
 import com.duverge.userdata.entity.User;
 import com.duverge.userdata.internal.infra.LimitedDatabaseExecutor;
 import com.duverge.userdata.internal.infra.LimitedPasswordEncoder;
@@ -36,10 +37,12 @@ class UserServicePasswordMetricsTests {
     private UserService userService;
     private LimitedPasswordEncoder passwordEncoder;
     private Map<String, User> users;
+    private Map<String, Message> messages;
 
     @BeforeEach
     void setUp() {
         users = new HashMap<>();
+        messages = new HashMap<>();
         userRepository = (UserRepository) Proxy.newProxyInstance(
                 UserRepository.class.getClassLoader(), new Class<?>[] { UserRepository.class },
                 (proxy, method, args) -> switch (method.getName()) {
@@ -59,8 +62,12 @@ class UserServicePasswordMetricsTests {
         messageRepository = (MessageRepository) Proxy.newProxyInstance(
                 MessageRepository.class.getClassLoader(), new Class<?>[] { MessageRepository.class },
                 (proxy, method, args) -> switch (method.getName()) {
-                    case "save" -> args[0];
-                    case "findByMessageId" -> Optional.empty();
+                    case "save", "saveAndFlush" -> {
+                        Message message = (Message) args[0];
+                        messages.put(message.getMessageId(), message);
+                        yield message;
+                    }
+                    case "findByMessageId" -> Optional.ofNullable(messages.get(args[0]));
                     case "toString" -> "InMemoryMessageRepositoryStub";
                     case "hashCode" -> System.identityHashCode(proxy);
                     case "equals" -> proxy == args[0];
@@ -125,6 +132,21 @@ class UserServicePasswordMetricsTests {
         @Override
         public String getMessageStatus(String messageId) {
             return MESSAGE_ID_UNCOMPLETED;
+        }
+
+        @Override
+        public String claimMessageId(String messageId) {
+            return MESSAGE_ID_CLAIMED + ":owner-token";
+        }
+
+        @Override
+        public boolean renewMessageIdLease(String messageId, String ownerToken) {
+            return true;
+        }
+
+        @Override
+        public boolean releaseMessageIdClaim(String messageId, String ownerToken) {
+            return true;
         }
 
         @Override

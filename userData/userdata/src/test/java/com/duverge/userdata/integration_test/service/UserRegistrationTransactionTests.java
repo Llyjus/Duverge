@@ -12,8 +12,10 @@ import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -33,6 +35,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.duverge.userdata.entity.Message;
 import com.duverge.userdata.entity.User;
 import com.duverge.userdata.error.DuplicateMessageIdException;
+import com.duverge.userdata.error.MessageIdProcessingException;
 import com.duverge.userdata.internal.infra.LimitedDatabaseExecutor;
 import com.duverge.userdata.internal.infra.redis.RedisService;
 import com.duverge.userdata.repository.MessageRepository;
@@ -90,6 +93,57 @@ class UserRegistrationTransactionTests {
     }
 
     @Test
+    void sameMessageIdIsRejectedWhileAnotherRequestOwnsTheRedisClaim() throws Exception {
+        CountDownLatch encodingFinished = new CountDownLatch(1);
+        CountDownLatch continueRegistration = new CountDownLatch(1);
+        testPasswordEncoder.runAfterNextEncode(() -> {
+            encodingFinished.countDown();
+            try {
+                if (!continueRegistration.await(10, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("timed out waiting to continue registration");
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("registration test interrupted", e);
+            }
+        });
+
+        ExecutorService worker = Executors.newSingleThreadExecutor();
+        try {
+            Future<Boolean> first = worker.submit(
+                    () -> userService.setNewUser("same-message", "alice", "secret"));
+            assertTrue(encodingFinished.await(5, TimeUnit.SECONDS));
+            assertThrows(MessageIdProcessingException.class,
+                    () -> userService.setNewUser("same-message", "alice", "secret"));
+
+            continueRegistration.countDown();
+            assertTrue(first.get(10, TimeUnit.SECONDS));
+            assertEquals(1, userRepository.count());
+            assertEquals(1, messageRepository.count());
+            assertEquals(RedisService.MESSAGE_ID_COMPLETED, redisService.getMessageStatus("same-message"));
+        } finally {
+            continueRegistration.countDown();
+            worker.shutdownNow();
+        }
+    }
+
+    @Test
+    void retryAfterRedisCompletionWriteFailureRepairsFromMySqlCompletion() {
+        redisService.failNextCompletionWrite();
+
+        assertThrows(IllegalStateException.class,
+                () -> userService.setNewUser("redis-repair", "alice", "secret"));
+        assertNotNull(messageRepository.findByMessageId("redis-repair").orElse(null));
+        assertEquals(RedisService.MESSAGE_ID_PROCESSING, redisService.getMessageStatus("redis-repair"));
+
+        assertThrows(DuplicateMessageIdException.class,
+                () -> userService.setNewUser("redis-repair", "alice", "secret"));
+        assertEquals(1, userRepository.count());
+        assertEquals(1, messageRepository.count());
+        assertEquals(RedisService.MESSAGE_ID_COMPLETED, redisService.getMessageStatus("redis-repair"));
+    }
+
+    @Test
     void messageIdConflictAfterPrecheckRollsBackTheNewUser() {
         testPasswordEncoder.runAfterNextEncode(
                 () -> messageRepository.saveAndFlush(new Message("already-used-id")));
@@ -100,7 +154,7 @@ class UserRegistrationTransactionTests {
         assertNull(userRepository.findByAccountId("bob"));
         assertEquals(0, userRepository.count());
         assertEquals(1, messageRepository.count());
-        assertEquals(RedisService.MESSAGE_ID_UNCOMPLETED,
+        assertEquals(RedisService.MESSAGE_ID_COMPLETED,
                 redisService.getMessageStatus("already-used-id"));
     }
 
@@ -251,6 +305,7 @@ class UserRegistrationTransactionTests {
     static class TestRedisService extends RedisService {
         private final java.util.concurrent.ConcurrentMap<String, String> statuses =
                 new java.util.concurrent.ConcurrentHashMap<>();
+        private final AtomicBoolean failNextCompletion = new AtomicBoolean();
 
         TestRedisService() {
             super(null);
@@ -262,8 +317,40 @@ class UserRegistrationTransactionTests {
         }
 
         @Override
+        public String claimMessageId(String messageId) {
+            String state = getMessageStatus(messageId);
+            if (MESSAGE_ID_UNCOMPLETED.equals(state)) {
+                statuses.put(messageId, MESSAGE_ID_PROCESSING);
+                return MESSAGE_ID_CLAIMED + ":owner-token";
+            }
+            return state;
+        }
+
+        @Override
+        public boolean renewMessageIdLease(String messageId, String ownerToken) {
+            return "owner-token".equals(ownerToken)
+                    && MESSAGE_ID_PROCESSING.equals(statuses.getOrDefault(messageId, MESSAGE_ID_UNCOMPLETED));
+        }
+
+        @Override
+        public boolean releaseMessageIdClaim(String messageId, String ownerToken) {
+            if (!MESSAGE_ID_PROCESSING.equals(statuses.getOrDefault(messageId, MESSAGE_ID_UNCOMPLETED))) {
+                return false;
+            }
+            statuses.put(messageId, MESSAGE_ID_UNCOMPLETED);
+            return true;
+        }
+
+        @Override
         public void markMessageCompleted(String messageId) {
+            if (failNextCompletion.compareAndSet(true, false)) {
+                throw new IllegalStateException("simulated Redis completion write failure");
+            }
             statuses.put(messageId, MESSAGE_ID_COMPLETED);
+        }
+
+        void failNextCompletionWrite() {
+            failNextCompletion.set(true);
         }
 
         void reset() {
