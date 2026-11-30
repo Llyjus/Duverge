@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"room/internal/entity"
+	"room/internal/message"
 	"room/internal/operation"
 
 	redis "github.com/redis/go-redis/v9"
@@ -17,11 +18,12 @@ func HandleDisconnect(ctx context.Context, client *redis.Client, userID, session
 	if len(messageIDs) > 0 {
 		messageID = messageIDs[0]
 	}
+	ownerToken := message.OwnerTokenFromIDs(messageIDs)
 	completeNoop := func() error {
 		if messageID == "" {
 			return nil
 		}
-		return operation.CompleteMessageNoop(ctx, client, messageID)
+		return operation.CompleteMessageNoop(ctx, client, messageID, ownerToken)
 	}
 	if userID == "" || sessionID == "" {
 		return status.Error(codes.InvalidArgument, "user_id and session_id are required")
@@ -52,20 +54,20 @@ func HandleDisconnect(ctx context.Context, client *redis.Client, userID, session
 		}
 
 		if userStatus.Status == entity.UserStatusInGame {
-			err = operation.MarkUserDisconnected(ctx, client, roomID, userID, sessionID, messageID)
+			err = operation.MarkUserDisconnected(ctx, client, roomID, userID, sessionID, messageID, ownerToken)
 			if errors.Is(err, operation.ErrStaleSession) {
 				return completeNoop()
 			}
 			if errors.Is(err, operation.ErrUserNotInGame) {
 				if roomID == "" {
-					err = operation.DeleteUserStatusIfCurrentSession(ctx, client, userID, sessionID, messageID)
+					err = operation.DeleteUserStatusIfCurrentSession(ctx, client, userID, sessionID, messageID, ownerToken)
 				} else {
-					err = operation.RemoveDisconnectedUser(ctx, client, roomID, userID, sessionID, messageID)
+					err = operation.RemoveDisconnectedUser(ctx, client, roomID, userID, sessionID, messageID, ownerToken)
 					if errors.Is(err, operation.ErrStaleSession) {
 						return completeNoop()
 					}
 					if errors.Is(err, operation.ErrUserIsInGame) {
-						err = operation.MarkUserDisconnected(ctx, client, roomID, userID, sessionID, messageID)
+						err = operation.MarkUserDisconnected(ctx, client, roomID, userID, sessionID, messageID, ownerToken)
 					}
 				}
 			}
@@ -82,19 +84,19 @@ func HandleDisconnect(ctx context.Context, client *redis.Client, userID, session
 			return completeNoop()
 		}
 		if roomID == "" {
-			err = operation.DeleteUserStatusIfCurrentSession(ctx, client, userID, sessionID, messageID)
+			err = operation.DeleteUserStatusIfCurrentSession(ctx, client, userID, sessionID, messageID, ownerToken)
 			if errors.Is(err, operation.ErrStaleSession) {
 				return completeNoop()
 			}
 			return err
 		}
 
-		err = operation.RemoveDisconnectedUser(ctx, client, roomID, userID, sessionID, messageID)
+		err = operation.RemoveDisconnectedUser(ctx, client, roomID, userID, sessionID, messageID, ownerToken)
 		if errors.Is(err, operation.ErrStaleSession) {
 			return completeNoop()
 		}
 		if errors.Is(err, operation.ErrUserIsInGame) {
-			err = operation.MarkUserDisconnected(ctx, client, roomID, userID, sessionID, messageID)
+			err = operation.MarkUserDisconnected(ctx, client, roomID, userID, sessionID, messageID, ownerToken)
 			if errors.Is(err, operation.ErrStaleSession) {
 				return completeNoop()
 			}

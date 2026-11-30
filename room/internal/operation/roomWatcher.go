@@ -22,11 +22,11 @@ func StartGame(
 	messageKey := messageKeyFromIDs(messageIDs)
 	watchKeys := []string{roomKey}
 	if messageKey != "" {
-		watchKeys = append(watchKeys, messageKey)
+		watchKeys = append(watchKeys, messageKey, message.LeaseKey(messageKey))
 	}
 
 	return client.Watch(ctx, func(tx *redis.Tx) error {
-		if err := message.EnsureProcessing(ctx, tx, messageKey); err != nil {
+		if err := message.EnsureProcessing(ctx, tx, messageKey, message.OwnerTokenFromIDs(messageIDs)); err != nil {
 			return err
 		}
 

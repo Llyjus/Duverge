@@ -2,8 +2,12 @@ package service
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"strings"
+	"time"
 
 	"room/internal/message"
 
@@ -12,9 +16,7 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-const (
-	messageClaimed = "claimed"
-)
+const messageClaimed = "claimed"
 
 var (
 	ErrMessageIDAlreadyCompleted  = errors.New("message ID is already completed")
@@ -24,55 +26,129 @@ var (
 )
 
 // IdempotencyService atomically claims shared Gateway/Room message state before
-// running an operation, which must commit its Redis changes and completed state together.
+// running an operation, which commits Redis changes and completion together.
 type IdempotencyService struct {
 	store MessageStateStore
 }
 
 // MessageStateStore is the Redis-backed state contract used by the service.
 type MessageStateStore interface {
-	Claim(ctx context.Context, key string) (string, error)
-	Release(ctx context.Context, key string) (bool, error)
+	Claim(ctx context.Context, key string) (string, string, error)
+	Release(ctx context.Context, key, ownerToken string) (bool, error)
 	Get(ctx context.Context, key string) (string, error)
 }
 
 type redisMessageStateStore struct{ client *redis.Client }
 
-var claimMessageScript = redis.NewScript(`
-local state = redis.call('GET', KEYS[1])
-if state == ARGV[1] then
-    redis.call('SET', KEYS[1], ARGV[2], 'KEEPTTL')
-    return 'claimed'
-end
-return state or ''
-`)
+func (s redisMessageStateStore) Claim(ctx context.Context, key string) (string, string, error) {
+	leaseKey := message.LeaseKey(key)
+	ownerToken, err := randomLeaseToken()
+	if err != nil {
+		return "", "", err
+	}
+	var state string
+	claimed := false
+	for attempt := 0; attempt < 5; attempt++ {
+		err = s.client.Watch(ctx, func(tx *redis.Tx) error {
+			claimed = false
+			stateValue, getErr := tx.Get(ctx, key).Result()
+			if getErr != nil && getErr != redis.Nil {
+				return getErr
+			}
+			state = stateValue
+			if state != message.Uncompleted && state != message.Processing {
+				return nil
+			}
 
-var releaseMessageScript = redis.NewScript(`
-if redis.call('GET', KEYS[1]) ~= ARGV[1] then
-    return 0
-end
-redis.call('SET', KEYS[1], ARGV[2], 'KEEPTTL')
-return 1
-`)
+			leaseValue, leaseErr := tx.Get(ctx, leaseKey).Result()
+			if leaseErr != nil && leaseErr != redis.Nil {
+				return leaseErr
+			}
+			if state == message.Processing && leaseErr == nil {
+				_, leaseUntil, valid := message.ParseLease(leaseValue)
+				if valid && leaseUntil > time.Now().UnixMilli() {
+					return nil
+				}
+			}
 
-func (s redisMessageStateStore) Claim(ctx context.Context, key string) (string, error) {
-	result, err := claimMessageScript.Run(ctx, s.client, []string{key}, message.Uncompleted, message.Processing).Text()
-	return result, err
+			reservationTTL, ttlErr := tx.PTTL(ctx, key).Result()
+			if ttlErr != nil {
+				return ttlErr
+			}
+			leaseUntil := time.Now().Add(message.LeaseTTL).UnixMilli()
+			lease := ownerToken + "|" + fmt.Sprint(leaseUntil)
+			_, txErr := tx.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
+				pipe.Set(ctx, key, message.Processing, redis.KeepTTL)
+				leaseTTL := time.Duration(0)
+				if reservationTTL > 0 {
+					leaseTTL = reservationTTL
+				}
+				if state == message.Processing && leaseErr == nil {
+					pipe.Set(ctx, leaseKey, lease, redis.KeepTTL)
+				} else {
+					pipe.Set(ctx, leaseKey, lease, leaseTTL)
+				}
+				return nil
+			})
+			if txErr == nil {
+				claimed = true
+				state = messageClaimed
+			}
+			return txErr
+		}, key, leaseKey)
+		if !errors.Is(err, redis.TxFailedErr) {
+			break
+		}
+	}
+	if err != nil {
+		return "", "", err
+	}
+	if claimed {
+		return messageClaimed, ownerToken, nil
+	}
+	return state, "", nil
 }
 
 func (s redisMessageStateStore) Get(ctx context.Context, key string) (string, error) {
 	return s.client.Get(ctx, key).Result()
 }
 
-func (s redisMessageStateStore) Release(ctx context.Context, key string) (bool, error) {
-	result, err := releaseMessageScript.Run(
-		ctx,
-		s.client,
-		[]string{key},
-		message.Processing,
-		message.Uncompleted,
-	).Int()
-	return result == 1, err
+func (s redisMessageStateStore) Release(ctx context.Context, key, ownerToken string) (bool, error) {
+	leaseKey := message.LeaseKey(key)
+	released := false
+	err := s.client.Watch(ctx, func(tx *redis.Tx) error {
+		state, err := tx.Get(ctx, key).Result()
+		if err != nil {
+			return err
+		}
+		lease, err := tx.Get(ctx, leaseKey).Result()
+		if err != nil {
+			return err
+		}
+		token, _, valid := message.ParseLease(lease)
+		if state != message.Processing || !valid || token != ownerToken {
+			return nil
+		}
+		_, err = tx.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
+			pipe.Set(ctx, key, message.Uncompleted, redis.KeepTTL)
+			pipe.Del(ctx, leaseKey)
+			return nil
+		})
+		released = err == nil
+		return err
+	}, key, leaseKey)
+	if errors.Is(err, redis.TxFailedErr) {
+		return false, nil
+	}
+	return released, err
+}
+
+func randomLeaseToken() (string, error) {
+	bytes := make([]byte, 16)
+	if _, err := rand.Read(bytes); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(bytes), nil
 }
 
 func NewIdempotencyService(client *redis.Client) *IdempotencyService {
@@ -83,13 +159,13 @@ func NewIdempotencyServiceWithStore(store MessageStateStore) *IdempotencyService
 	return &IdempotencyService{store: store}
 }
 
-func (s *IdempotencyService) Run(ctx context.Context, messageID string, operation func(string) error) error {
+func (s *IdempotencyService) Run(ctx context.Context, messageID string, operation func(string, string) error) error {
 	if strings.TrimSpace(messageID) == "" {
 		return status.Error(codes.FailedPrecondition, "message_id is required")
 	}
 
 	key := message.Key(messageID)
-	state, err := s.store.Claim(ctx, key)
+	state, ownerToken, err := s.store.Claim(ctx, key)
 	if err != nil {
 		return status.Errorf(codes.Unavailable, "claim message ID in Redis: %v", err)
 	}
@@ -104,8 +180,8 @@ func (s *IdempotencyService) Run(ctx context.Context, messageID string, operatio
 	default:
 		return status.Error(codes.FailedPrecondition, ErrMessageIDNotUncompleted.Error())
 	}
-	if err := operation(messageID); err != nil {
-		released, releaseErr := s.store.Release(ctx, key)
+	if err := operation(messageID, ownerToken); err != nil {
+		released, releaseErr := s.store.Release(ctx, key, ownerToken)
 		if releaseErr != nil {
 			return status.Errorf(codes.Unavailable, "operation failed: %v; release message ID claim: %v", err, releaseErr)
 		}

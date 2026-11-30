@@ -46,10 +46,10 @@ func CreateRoom(
 		roomKey := "room:" + roomCode
 		watchKeys := []string{roomKey, userStatusKey}
 		if messageKey != "" {
-			watchKeys = append(watchKeys, messageKey)
+			watchKeys = append(watchKeys, messageKey, message.LeaseKey(messageKey))
 		}
 		err := client.Watch(ctx, func(tx *redis.Tx) error {
-			if err := message.EnsureProcessing(ctx, tx, messageKey); err != nil {
+			if err := message.EnsureProcessing(ctx, tx, messageKey, message.OwnerTokenFromIDs(messageIDs)); err != nil {
 				return err
 			}
 			_, err := tx.Get(ctx, roomKey).Result()

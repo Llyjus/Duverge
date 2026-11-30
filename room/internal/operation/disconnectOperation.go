@@ -77,11 +77,11 @@ func RemoveDisconnectedUser(ctx context.Context, client *redis.Client, roomID, u
 	messageKey := messageKeyFromIDs(messageIDs)
 	watchKeys := []string{userStatusKey, roomKey, sessionKey}
 	if messageKey != "" {
-		watchKeys = append(watchKeys, messageKey)
+		watchKeys = append(watchKeys, messageKey, message.LeaseKey(messageKey))
 	}
 
 	return client.Watch(ctx, func(tx *redis.Tx) error {
-		if err := message.EnsureProcessing(ctx, tx, messageKey); err != nil {
+		if err := message.EnsureProcessing(ctx, tx, messageKey, message.OwnerTokenFromIDs(messageIDs)); err != nil {
 			return err
 		}
 		if err := ensureCurrentSession(ctx, tx, userID, sessionID); err != nil {
@@ -152,11 +152,11 @@ func MarkUserDisconnected(ctx context.Context, client *redis.Client, roomID, use
 	messageKey := messageKeyFromIDs(messageIDs)
 	watchKeys := []string{userStatusKey, roomKey, sessionKey}
 	if messageKey != "" {
-		watchKeys = append(watchKeys, messageKey)
+		watchKeys = append(watchKeys, messageKey, message.LeaseKey(messageKey))
 	}
 
 	return client.Watch(ctx, func(tx *redis.Tx) error {
-		if err := message.EnsureProcessing(ctx, tx, messageKey); err != nil {
+		if err := message.EnsureProcessing(ctx, tx, messageKey, message.OwnerTokenFromIDs(messageIDs)); err != nil {
 			return err
 		}
 		if err := ensureCurrentSession(ctx, tx, userID, sessionID); err != nil {
@@ -232,10 +232,11 @@ func MarkUserDisconnected(ctx context.Context, client *redis.Client, roomID, use
 	}, watchKeys...)
 }
 
-func CompleteMessageNoop(ctx context.Context, client *redis.Client, messageID string) error {
+func CompleteMessageNoop(ctx context.Context, client *redis.Client, messageID, ownerToken string) error {
 	key := message.Key(messageID)
+	leaseKey := message.LeaseKey(key)
 	return client.Watch(ctx, func(tx *redis.Tx) error {
-		if err := message.EnsureProcessing(ctx, tx, key); err != nil {
+		if err := message.EnsureProcessing(ctx, tx, key, ownerToken); err != nil {
 			return err
 		}
 		_, err := tx.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
@@ -243,7 +244,7 @@ func CompleteMessageNoop(ctx context.Context, client *redis.Client, messageID st
 			return nil
 		})
 		return err
-	}, key)
+	}, key, leaseKey)
 }
 
 func containsID(ids []string, id string) bool {

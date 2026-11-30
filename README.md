@@ -400,7 +400,7 @@ Room mutation RPCs (`CreateRoom`, `JoinRoom`, `LeaveRoom`, `SetPreparation`, `St
 | `user_status:<userId>` | User ID and status JSON | Initially 30 seconds; heartbeat renews it |
 | `room:<roomId>` | Room JSON | No expiration; deleted when the room becomes empty |
 | `message_id:<uuid>` | `uncompleted` / `processing` / `completed`; UserData and Room atomically claim as `processing` | 1 hour; processing preserves the TTL and completion resets it to 1 hour |
-| `message_id_lease:<uuid>` | UserData owner token and `lease_until` timestamp | Same expiration as the reservation key; `lease_until` is 30 seconds ahead and renewed every 10 seconds |
+| `message_id_lease:<uuid>` | UserData or Room owner token and `lease_until` timestamp | Same expiration as the reservation key; lease is 30 seconds |
 
 User statuses include `in_lobby`, `in_room` and `in_game`. Room statuses include `waiting`, `in_game` and `finished`.
 
@@ -433,17 +433,18 @@ The `messages.message_id` column has the unique constraint `uk_messages_id`. Red
 
 The MySQL commit and Redis status update are separate operations, not one distributed transaction. If MySQL commits and the subsequent Redis update fails, Redis remains `processing`; a retry finds the completed MySQL row first, repairs Redis to `completed`, and returns `ALREADY_EXISTS` without rerunning business work. UserData stores a separate lease key with an owner token and absolute `lease_until` timestamp. It renews the 30-second lease every 10 seconds; if the process crashes, another UserData request can atomically take over after `lease_until`, then proceed only if MySQL still has no completion row. Also, `completed` requests are rejected rather than receiving the original response: the current Message table stores only the ID and creation time, not a response or login session. Therefore this is duplicate execution protection, not response replay. Gateway retries UserData login on `UNAVAILABLE` using the same request ID; if the first attempt committed but its response was lost, the retry can receive `ALREADY_EXISTS` instead of the original login response. The current HTTP handler maps this and `FAILED_PRECONDITION` to its generic error response.
 
-Gateway initially reserves each Message ID for 1 hour. UserData and Room preserve the existing TTL while the ID is `processing`, and reset it to 1 hour when they mark it `completed`. UserData can reclaim its own expired lease while the reservation key still exists; Room claims do not use the UserData lease key. Uncompleted IDs expire one hour after Gateway creates them; completed IDs expire one hour after completion. The one-day MySQL Message cleanup method is not scheduled and does not control Redis key expiry.
+Gateway initially reserves each Message ID for 1 hour. UserData and Room preserve the existing TTL while the ID is `processing`, and reset it to 1 hour when they mark it `completed`. Either service can reclaim an expired lease while the reservation key still exists. Uncompleted IDs expire one hour after Gateway creates them; completed IDs expire one hour after completion. The one-day MySQL Message cleanup method is not scheduled and does not control Redis key expiry.
 
 ### Room Message ID workflow
 
 Before sending a Room mutation RPC, Gateway generates a UUID and reserves `message_id:<uuid>` in the shared Redis with `SET NX`, value `uncompleted` and a 1-hour TTL. It sends the same ID in the Room gRPC request. Direct Room gRPC callers must reserve the key this way before calling a mutation; a missing key is rejected.
 
-The Room service's `IdempotencyService` atomically claims the Redis key before running the operation:
+The Room service's `IdempotencyService` uses `WATCH` on both the status and lease keys. In one `WATCH`/`MULTI` transaction it claims `uncompleted` as `processing` and writes an owner token with `lease_until`. An expired Room lease can be taken over the same way:
 
 | Redis state | Room behavior | gRPC result |
 |---|---|---|
-| `uncompleted` | Atomically change the value to `processing`, then run the mutation; set `completed` with a fresh 1-hour TTL after success | Normal RPC response |
+| `uncompleted` | Atomically change to `processing` and write a 30-second lease, then run the mutation; set `completed` and delete the lease after success | Normal RPC response |
+| `processing` with expired lease | Atomically replace the owner token and `lease_until`, then run the mutation | Normal RPC response |
 | `processing` | Reject a concurrent request with the same ID; it does not run the mutation | `ABORTED` |
 | `completed` | Reject the repeated ID | `ALREADY_EXISTS` |
 | Key missing, blank ID, or any other value | Do not run the mutation | `FAILED_PRECONDITION` |
@@ -451,7 +452,7 @@ The Room service's `IdempotencyService` atomically claims the Redis key before r
 
 This applies to create, join, leave, preparation, start-game and end-game operations. Room info lookup is read-only and does not use Message IDs. If the Room operation returns an error, Room atomically releases the claim back to `uncompleted`.
 
-The claim is atomic, so only one concurrent request with a given ID runs the mutation. For Room mutations, the Redis room/user-state changes and `processing` → `completed` transition are queued in the same `WATCH`/`MULTI` transaction; if that transaction aborts, neither change is committed. A process crash after claiming but before that transaction leaves the key `processing` until its original TTL expires. Completed requests are rejected; Room does not store or replay the first response. Gateway generates a fresh ID for each new HTTP request, so retrying the HTTP request is not deduplicated by this mechanism. Gateway does not automatically retry Room mutations.
+The claim is atomic, so only one concurrent request with a given ID runs the mutation. Each mutation transaction watches the lease key and checks its owner token and deadline; Room room/user-state changes, `processing` → `completed`, and lease deletion are committed together. A process crash after claiming leaves `processing` until the 30-second lease expires; the next request can take over, provided the reservation key has not expired. Completed requests are rejected; Room does not store or replay the first response. Gateway generates a fresh ID for each new HTTP request, so retrying the HTTP request is not deduplicated by this mechanism. Gateway does not automatically retry Room mutations.
 
 ### MySQL
 
