@@ -2,21 +2,19 @@ package endGame
 
 import (
 	"context"
-	"gateway/internal/client/room"
-	"gateway/internal/function"
+	"gateway/internal/service/html/port"
 	gen "gateway/proto/room/gen"
-	redis "github.com/redis/go-redis/v9"
 )
 
 // not called by user, called by game service when game ends
 func EndGame(
-	roomClient *room.Client,
+	roomClient RoomService,
+	sessions port.MessageIDGenerator,
 	ctx context.Context,
-	roomID string,
-	redisClient *redis.Client) (
+	roomID string) (
 	bool,
 	error) {
-	messageID, err := function.GenerateMessageID(ctx, redisClient)
+	messageID, err := sessions.GenerateMessageID(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -25,7 +23,7 @@ func EndGame(
 		MessageId: messageID,
 	}
 
-	res, err := roomClient.GetClient().EndGame(
+	res, err := roomClient.EndGame(
 		ctx,
 		req,
 	)

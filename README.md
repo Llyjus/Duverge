@@ -15,6 +15,7 @@ Duverge is an experimental multiplayer game backend. It contains a Go Gateway, a
 - [TCP API](#tcp-api)
 - [TCP disconnect handling](#tcp-disconnect-handling)
 - [Timeouts](#timeouts)
+- [HTTP routing and dependency injection](#http-routing-and-dependency-injection)
 - [gRPC services](#grpc-services)
 - [Storage](#storage)
 - [MySQL pool and query timeouts](#mysql-pool-and-query-timeouts)
@@ -357,6 +358,14 @@ docker compose up -d --build gateway
 
 Gateway retries `UNAVAILABLE` for UserData login and Room info lookup, which are safe to repeat. The delay defaults to 200 ms and the maximum is 3 total attempts, within the original request context deadline. Registration and room mutations are not automatically retried. Room mutations carry a Message ID for duplicate-state checking, but a new HTTP request currently gets a new ID, so this does not deduplicate client retries. `DEADLINE_EXCEEDED` and other status codes are not retried.
 
+## HTTP routing and dependency injection
+
+`router.NewHTTPRouter` is the HTTP composition point: it registers all existing paths through `RegisterRoute`, applies each route's `RoutePolicy`, and constructs handlers with their dependencies. Concrete clients are created in `cmd/server/main.go` and passed through `server.HttpServer` to the router.
+
+HTTP handlers depend on small interfaces declared close to the consuming code. The login handler uses a UserData service interface and only the session/Message ID operations it needs. Session login and each Room handler receive only the session and Room operations needed for that route. Handlers do not import the concrete Redis, UserData or Room clients.
+
+`adapter/redisstore.HTTPStore` implements the session and Message ID interfaces by delegating to the existing Redis-backed auth and ID-generation functions. The existing UserData client implements the login interface directly. The Room client exposes direct methods for the Room RPCs used by HTTP handlers, so handlers no longer call `GetClient()` to reach the generated gRPC client. This keeps concrete implementation selection in the composition path while allowing handlers to use fakes in unit tests.
+
 ## gRPC services
 
 Gateway connects to UserData at `userdata:26529` and Room at `room:26528` inside Compose.
@@ -489,7 +498,7 @@ Go services are separate modules:
 (cd room && go test ./...)
 ```
 
-Gateway unit tests live under `gateway/test/unit_test` and cover retry policies, error classification, TCP framing, connection lifecycle, and HTTP route registration/timeout context behavior. Integration tests for HTTP handlers, UserData/Room gRPC behavior, and Redis-backed session flows live under `gateway/test/integration_test`. The Gateway integration tests use local test servers and a lightweight Redis-protocol stub; they do not require a separately running Redis service. Both suites are included in `go test ./...`.
+Gateway unit tests live under `gateway/test/unit_test` and cover retry policies, error classification, TCP framing, connection lifecycle, HTTP route registration/timeout context behavior, and HTTP handler dependency injection using fakes. Handler unit tests do not start Redis or gRPC services. Integration tests for HTTP handlers, UserData/Room gRPC behavior, and Redis-backed session flows live under `gateway/test/integration_test`. The Gateway integration tests use local test servers and a lightweight Redis-protocol stub; they do not require a separately running Redis service. Both suites are included in `go test ./...`.
 
 Run only one Gateway test tier from the repository root with:
 

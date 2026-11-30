@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"gateway/internal/adapter/redisstore"
 	"gateway/internal/service/html/sessionLogin"
 
 	"github.com/redis/go-redis/v9"
@@ -23,7 +24,7 @@ func TestRedisFailureReturnsServiceUnavailable(t *testing.T) {
 
 	request := httptest.NewRequest("POST", "/login_session", strings.NewReader(`{"sessionId":"probe"}`))
 	response := httptest.NewRecorder()
-	sessionLogin.HandleLoginSession(client)(response, request)
+	sessionLogin.NewHandler(redisstore.NewHTTPStore(client)).ServeHTTP(response, request)
 
 	if response.Code != 503 {
 		t.Fatalf("HTTP status = %d, want 503; body: %s", response.Code, response.Body.String())

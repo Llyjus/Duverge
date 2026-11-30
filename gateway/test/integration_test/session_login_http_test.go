@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"gateway/internal/adapter/redisstore"
 	sessionlogin "gateway/internal/service/html/sessionLogin"
 	"github.com/redis/go-redis/v9"
 )
@@ -17,7 +18,7 @@ func TestSessionLoginHandlerAcceptsAndRejectsSessionIDs(t *testing.T) {
 		t.Fatalf("seed session: %v", err)
 	}
 
-	handler := sessionlogin.HandleLoginSession(client)
+	handler := sessionlogin.NewHandler(redisstore.NewHTTPStore(client))
 	tests := []struct {
 		name       string
 		body       string
@@ -32,7 +33,7 @@ func TestSessionLoginHandlerAcceptsAndRejectsSessionIDs(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			response := httptest.NewRecorder()
-			handler(response, httptest.NewRequest("POST", "/login_session", strings.NewReader(test.body)))
+			handler.ServeHTTP(response, httptest.NewRequest("POST", "/login_session", strings.NewReader(test.body)))
 			if response.Code != test.wantStatus || !strings.Contains(response.Body.String(), test.wantBody) {
 				t.Fatalf("response = (%d, %q), want (%d, %q)", response.Code, response.Body.String(), test.wantStatus, test.wantBody)
 			}
@@ -60,7 +61,7 @@ func TestSessionLoginHandlerReturnsUnavailableWhenRedisIsDown(t *testing.T) {
 	t.Cleanup(func() { _ = client.Close() })
 	response := httptest.NewRecorder()
 
-	sessionlogin.HandleLoginSession(client)(
+	sessionlogin.NewHandler(redisstore.NewHTTPStore(client)).ServeHTTP(
 		response,
 		httptest.NewRequest("POST", "/login_session", strings.NewReader(`{"sessionId":"session-1"}`)),
 	)

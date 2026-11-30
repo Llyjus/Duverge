@@ -2,20 +2,17 @@ package login
 
 import (
 	"context"
-	"gateway/internal/client/userdata"
-	"gateway/internal/function"
+	"gateway/internal/service/html/port"
 	gen "gateway/proto/userdata/gen"
-
-	redis "github.com/redis/go-redis/v9"
 )
 
 func register(
-	userDataClient *userdata.Client,
-	redisClient *redis.Client,
+	userDataClient UserDataService,
+	sessions port.MessageIDGenerator,
 	ctx context.Context,
 	username,
 	password string) (bool, error) {
-	messageID, err := function.GenerateMessageID(ctx, redisClient)
+	messageID, err := sessions.GenerateMessageID(ctx)
 	if err != nil {
 		return false, err
 	}

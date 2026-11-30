@@ -15,6 +15,7 @@ Duverge 是一个面向多人游戏场景的后端实验项目。项目采用 Ga
 - [TCP 协议](#tcp-协议)
 - [TCP 断线处理](#tcp-断线处理)
 - [Gateway 超时设置](#gateway-超时设置)
+- [HTTP 路由与依赖注入](#http-路由与依赖注入)
 - [密码哈希并发限制](#密码哈希并发限制)
 - [内部 gRPC API](#内部-grpc-api)
 - [Redis 数据字典](#redis-数据字典)
@@ -75,8 +76,9 @@ Duverge/
 │   ├── cmd/server/main.go
 │   ├── internal/router/         # HTTP 路由
 │   ├── internal/middleware/     # HTTP 请求中间件
+│   ├── internal/adapter/        # HTTP 使用的 Redis session/Message ID 适配器
 │   ├── internal/server/         # HTTP/TCP 服务
-│   ├── internal/service/html/   # HTTP handlers
+│   ├── internal/service/html/   # HTTP handlers 和依赖接口
 │   ├── internal/service/tcp/    # TCP 协议、认证、heartbeat、聊天
 │   ├── proto/                   # Gateway 生成的 gRPC 代码
 │   └── test/                    # Gateway 韧性测试和 K6 脚本
@@ -724,6 +726,14 @@ docker compose up -d --build gateway
 
 Gateway 对 UserData 登录和 Room 信息查询遇到 `UNAVAILABLE` 时重试；这两种操作可以安全重复。默认间隔为 200ms，最多尝试 3 次（包含首次调用），并受原请求的 context deadline 限制。注册和房间状态变更不会自动重试。Room 变更请求带有 Message ID 状态校验，但每个新的 HTTP 请求都会生成新 ID，因此不能去重 HTTP 客户端重试。`DEADLINE_EXCEEDED` 和其他状态码不会触发重试。
 
+## HTTP 路由与依赖注入
+
+`router.NewHTTPRouter` 是 Gateway HTTP 的组合入口：所有现有路径都经由 `RegisterRoute` 注册，并在这里集中应用每条路由的 `RoutePolicy` 和创建 handler。具体客户端在 `cmd/server/main.go` 创建，经 `server.HttpServer` 传入 router。
+
+HTTP handler 依赖靠近消费方定义的窄接口。登录 handler 使用 UserData 服务接口，以及自己需要的 session/Message ID 操作；session 登录和每个 Room handler 只接收该路由实际使用的 session 与 Room 操作。handler 不再导入具体 Redis、UserData 或 Room client。
+
+`adapter/redisstore.HTTPStore` 实现 session 和 Message ID 接口，并委托给现有 Redis auth 与 ID 生成逻辑。现有 UserData client 直接满足登录接口。Room client 为 HTTP handler 使用的 RPC 提供直接方法，handler 不再通过 `GetClient()` 访问生成的 gRPC client。这样具体实现由组合入口选择，handler 可以在不启动 Redis 或 gRPC 服务的情况下用 fake 单测。
+
 ## 密码哈希并发限制
 
 UserData 的注册 `PasswordEncoder.encode()` 和登录 `PasswordEncoder.matches()` 共用一个公平 Semaphore。Compose 默认配置如下：
@@ -1049,7 +1059,7 @@ cd gateway && go test ./...
 cd ../room && go test ./...
 ```
 
-Gateway 单元测试位于 `gateway/test/unit_test`，覆盖重试策略、错误分类、TCP 帧读写、连接生命周期，以及 HTTP 路由注册和超时 context 行为；HTTP handler、UserData/Room gRPC 行为和 Redis 会话流程等集成测试位于 `gateway/test/integration_test`。Gateway 集成测试使用本地测试服务和轻量级 Redis 协议 stub，不需要单独启动 Redis。两类测试都会由 `go test ./...` 一并运行。
+Gateway 单元测试位于 `gateway/test/unit_test`，覆盖重试策略、错误分类、TCP 帧读写、连接生命周期、HTTP 路由注册/超时 context 行为，以及使用 fake 验证 HTTP handler 的依赖注入；handler 单测不启动 Redis 或 gRPC 服务。HTTP handler、UserData/Room gRPC 行为和 Redis 会话流程等集成测试位于 `gateway/test/integration_test`。Gateway 集成测试使用本地测试服务和轻量级 Redis 协议 stub，不需要单独启动 Redis。两类测试都会由 `go test ./...` 一并运行。
 
 在仓库根目录仅运行某一类 Gateway 测试：
 

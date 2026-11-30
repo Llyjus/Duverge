@@ -2,21 +2,20 @@ package login
 
 import (
 	"context"
-	"gateway/internal/client/userdata"
-	"gateway/internal/function"
-	"gateway/internal/service/auth"
+	"gateway/internal/service/html/port"
 	gen "gateway/proto/userdata/gen"
-
-	redis "github.com/redis/go-redis/v9"
 )
 
 func login(
-	userDataClient *userdata.Client,
-	redisClient *redis.Client,
+	userDataClient UserDataService,
+	sessions interface {
+		port.MessageIDGenerator
+		port.SessionCreator
+	},
 	ctx context.Context,
 	accountId string,
 	password string) (string, error) {
-	messageID, err := function.GenerateMessageID(ctx, redisClient)
+	messageID, err := sessions.GenerateMessageID(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -39,10 +38,7 @@ func login(
 	if res.SessionId == "" {
 		return "", err
 	}
-	sessionId, err := auth.SessionCreation(ctx,
-		redisClient,
-		res.SessionId,
-		accountId)
+	sessionId, err := sessions.CreateSession(ctx, res.SessionId, accountId)
 	if err != nil || sessionId == "" {
 		return "", err
 	}

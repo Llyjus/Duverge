@@ -2,14 +2,12 @@ package room
 
 import (
 	"context"
-	"gateway/internal/client/room"
-	"gateway/internal/function"
+	"gateway/internal/service/html/port"
 	gen "gateway/proto/room/gen"
-	redis "github.com/redis/go-redis/v9"
 )
 
 func getRoomInfo(
-	roomClient *room.Client,
+	roomClient RoomService,
 	ctx context.Context,
 	roomID string) (
 	[]string,
@@ -31,15 +29,15 @@ func getRoomInfo(
 }
 
 func joinRoom(
-	roomClient *room.Client,
+	roomClient RoomService,
+	sessions port.MessageIDGenerator,
 	ctx context.Context,
 	roomID string,
 	userId string,
-	redisClient *redis.Client,
 ) (
 	bool,
 	error) {
-	messageID, err := function.GenerateMessageID(ctx, redisClient)
+	messageID, err := sessions.GenerateMessageID(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -49,7 +47,7 @@ func joinRoom(
 		MessageId: messageID,
 	}
 
-	res, err := roomClient.GetClient().JoinRoom(
+	res, err := roomClient.JoinRoom(
 		ctx,
 		req,
 	)
@@ -62,15 +60,15 @@ func joinRoom(
 }
 
 func leaveRoom(
-	roomClient *room.Client,
+	roomClient RoomService,
+	sessions port.MessageIDGenerator,
 	ctx context.Context,
 	roomID string,
 	userId string,
-	redisClient *redis.Client,
 ) (
 	bool,
 	error) {
-	messageID, err := function.GenerateMessageID(ctx, redisClient)
+	messageID, err := sessions.GenerateMessageID(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -80,7 +78,7 @@ func leaveRoom(
 		MessageId: messageID,
 	}
 
-	res, err := roomClient.GetClient().LeaveRoom(
+	res, err := roomClient.LeaveRoom(
 		ctx,
 		req,
 	)
@@ -93,14 +91,15 @@ func leaveRoom(
 }
 
 func startGame(
-	roomClient *room.Client,
+	roomClient RoomService,
+	sessions port.MessageIDGenerator,
 	ctx context.Context,
 	roomID string,
 	userID string,
-	redisClient *redis.Client) (
+) (
 	bool,
 	error) {
-	messageID, err := function.GenerateMessageID(ctx, redisClient)
+	messageID, err := sessions.GenerateMessageID(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -110,7 +109,7 @@ func startGame(
 		MessageId: messageID,
 	}
 
-	res, err := roomClient.GetClient().StartGame(
+	res, err := roomClient.StartGame(
 		ctx,
 		req,
 	)

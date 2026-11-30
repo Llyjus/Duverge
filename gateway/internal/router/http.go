@@ -1,6 +1,7 @@
 package router
 
 import (
+	"gateway/internal/adapter/redisstore"
 	"gateway/internal/client/room"
 	"gateway/internal/client/userdata"
 	"gateway/internal/middleware"
@@ -23,26 +24,27 @@ func NewHTTPRouter(userDataClient *userdata.Client,
 	requestTimeout time.Duration,
 ) http.Handler {
 	mux := http.NewServeMux()
+	sessions := redisstore.NewHTTPStore(redisClient)
 
 	// Request timeout is configured centrally; health checks stay lightweight and
 	// do not need an additional request deadline.
 	policy := RoutePolicy{Timeout: requestTimeout}
-	RegisterRoute(mux, "/login", login.HandleLogin(userDataClient, redisClient), policy)
+	RegisterRoute(mux, "/login", login.NewHandler(userDataClient, sessions), policy)
 	RegisterRoute(mux, "/health", http.HandlerFunc(health.HandleHealth), RoutePolicy{})
 
-	RegisterRoute(mux, "/login_session", sessionLogin.HandleLoginSession(redisClient), policy)
+	RegisterRoute(mux, "/login_session", sessionLogin.NewHandler(sessions), policy)
 
 	// createRoom
-	RegisterRoute(mux, "/room/user", user.HandleRoom(roomClient, redisClient), policy)
+	RegisterRoute(mux, "/room/user", user.NewHandler(roomClient, sessions), policy)
 
 	// setPreparation
-	RegisterRoute(mux, "/room/userPreparation", prep.HandleRoom(roomClient, redisClient), policy)
+	RegisterRoute(mux, "/room/userPreparation", prep.NewHandler(roomClient, sessions), policy)
 
 	// endGame
-	RegisterRoute(mux, "/room/endGame", endGame.HandleRoom(roomClient, redisClient), policy)
+	RegisterRoute(mux, "/room/endGame", endGame.NewHandler(roomClient, sessions), policy)
 
 	// getRoomInfo, joinRoom, leaveRoom, startGame
-	RegisterRoute(mux, "/room/room", rm.HandleRoom(roomClient, redisClient), policy)
+	RegisterRoute(mux, "/room/room", rm.NewHandler(roomClient, sessions), policy)
 	return mux
 }
 

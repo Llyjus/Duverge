@@ -1,60 +1,77 @@
 package userpreparation
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
-	"gateway/internal/client/room"
-	"gateway/internal/service/auth"
+	"gateway/internal/service/html/port"
 	serverresponse "gateway/internal/service/html/serverResponse"
 	"net/http"
 
-	redis "github.com/redis/go-redis/v9"
+	gen "gateway/proto/room/gen"
 )
 
-func HandleRoom(roomClient *room.Client, redisClient *redis.Client) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		fmt.Println("Received room request")
+type RoomService interface {
+	SetPreparation(context.Context, *gen.SetPreparationRequest) (*gen.SetPreparationResponse, error)
+}
 
-		// Decode the request body into a struct
-		var req struct {
-			Type         string `json:"type"`
-			SessionID    string `json:"sessionId"`
-			RoomID       string `json:"roomId"`
-			TargetStatus bool   `json:"targetStatus"`
-		}
-		err := json.NewDecoder(r.Body).Decode(&req)
+type Handler struct {
+	rooms    RoomService
+	sessions interface {
+		port.UserIDLookup
+		port.MessageIDGenerator
+	}
+}
+
+func NewHandler(rooms RoomService, sessions interface {
+	port.UserIDLookup
+	port.MessageIDGenerator
+}) *Handler {
+	return &Handler{rooms: rooms, sessions: sessions}
+}
+
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	fmt.Println("Received room request")
+
+	// Decode the request body into a struct
+	var req struct {
+		Type         string `json:"type"`
+		SessionID    string `json:"sessionId"`
+		RoomID       string `json:"roomId"`
+		TargetStatus bool   `json:"targetStatus"`
+	}
+	err := json.NewDecoder(r.Body).Decode(&req)
+	if err != nil {
+		http.Error(w, "Invalid request body", http.StatusBadRequest)
+		return
+	}
+
+	userId, err := h.sessions.GetUserIDFromSessionID(r.Context(), req.SessionID)
+	if err != nil {
+		http.Error(w, "Error occurred while fetching user ID", http.StatusInternalServerError)
+		return
+	}
+
+	switch req.Type {
+
+	case "setPreparation":
+		var res bool
+		res, err = setPreparation(h.rooms, h.sessions, r.Context(), req.RoomID, userId, req.TargetStatus)
+
 		if err != nil {
-			http.Error(w, "Invalid request body", http.StatusBadRequest)
+			http.Error(w, "Error occurred while getting room", http.StatusInternalServerError)
 			return
 		}
 
-		userId, err := auth.GetUserIDFromSessionID(redisClient, r.Context(), req.SessionID)
-		if err != nil {
-			http.Error(w, "Error occurred while fetching user ID", http.StatusInternalServerError)
-			return
+		response := serverresponse.SetPreparationResponse{
+			Status: res,
 		}
 
-		switch req.Type {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(response)
 
-		case "setPreparation":
-			var res bool
-			res, err = setPreparation(roomClient, r.Context(), req.RoomID, userId, req.TargetStatus, redisClient)
+	default:
 
-			if err != nil {
-				http.Error(w, "Error occurred while getting room", http.StatusInternalServerError)
-				return
-			}
-
-			response := serverresponse.SetPreparationResponse{
-				Status: res,
-			}
-
-			w.Header().Set("Content-Type", "application/json")
-			json.NewEncoder(w).Encode(response)
-
-		default:
-
-			http.Error(w, "Invalid request type", http.StatusBadRequest)
-		}
+		http.Error(w, "Invalid request type", http.StatusBadRequest)
 	}
 }
