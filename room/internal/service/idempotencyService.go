@@ -59,6 +59,11 @@ func (s redisMessageStateStore) Claim(ctx context.Context, key string) (string, 
 			if state != message.Uncompleted && state != message.Processing {
 				return nil
 			}
+			redisNow, timeErr := tx.Time(ctx).Result()
+			if timeErr != nil {
+				return timeErr
+			}
+			nowMillis := redisNow.UnixMilli()
 
 			leaseValue, leaseErr := tx.Get(ctx, leaseKey).Result()
 			if leaseErr != nil && leaseErr != redis.Nil {
@@ -66,7 +71,7 @@ func (s redisMessageStateStore) Claim(ctx context.Context, key string) (string, 
 			}
 			if state == message.Processing && leaseErr == nil {
 				_, leaseUntil, valid := message.ParseLease(leaseValue)
-				if valid && leaseUntil > time.Now().UnixMilli() {
+				if valid && leaseUntil > nowMillis {
 					return nil
 				}
 			}
@@ -75,7 +80,7 @@ func (s redisMessageStateStore) Claim(ctx context.Context, key string) (string, 
 			if ttlErr != nil {
 				return ttlErr
 			}
-			leaseUntil := time.Now().Add(message.LeaseTTL).UnixMilli()
+			leaseUntil := nowMillis + message.LeaseTTL.Milliseconds()
 			lease := ownerToken + "|" + fmt.Sprint(leaseUntil)
 			_, txErr := tx.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
 				pipe.Set(ctx, key, message.Processing, redis.KeepTTL)

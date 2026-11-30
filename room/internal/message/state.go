@@ -57,7 +57,11 @@ func EnsureProcessing(ctx context.Context, tx *redis.Tx, key, ownerToken string)
 			return ErrNotProcessing
 		}
 		token, until, ok := ParseLease(lease)
-		if !ok || token != ownerToken || until <= time.Now().UnixMilli() {
+		redisNow, err := tx.Time(ctx).Result()
+		if err != nil {
+			return err
+		}
+		if !ok || token != ownerToken || until <= redisNow.UnixMilli() {
 			return ErrNotProcessing
 		}
 	}
