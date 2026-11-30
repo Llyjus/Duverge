@@ -13,6 +13,7 @@ Duverge is an experimental multiplayer game backend. It contains a Go Gateway, a
 - [Monitoring](#monitoring)
 - [HTTP API](#http-api)
 - [TCP API](#tcp-api)
+- [TCP connection processing](#tcp-connection-processing)
 - [TCP disconnect handling](#tcp-disconnect-handling)
 - [Timeouts](#timeouts)
 - [HTTP routing and dependency injection](#http-routing-and-dependency-injection)
@@ -307,6 +308,20 @@ Room chat uses `type: "room"` and a `room_id`; private chat uses `type: "private
 
 TCP error codes include `INVALID_MESSAGE`, `UNAUTHENTICATED`, `AUTHENTICATION_FAILED`, `FORBIDDEN`, `NOT_FOUND`, `VERSION_MISMATCH`, `INTERNAL_ERROR` and `SERVER_CLOSED_ERROR`.
 
+## TCP connection processing
+
+`handler.HandleConnection` coordinates one persistent connection: it applies the unauthenticated and idle read deadlines, loops over framed messages, delegates each decoded message, and runs disconnect cleanup when the loop ends. It does not own detailed JSON parsing, authentication rules or per-message business dispatch.
+
+The components live together in `gateway/internal/service/tcp/handler`:
+
+- `DecodeMessage` calls `connection.ReadMessage` to read one length-prefixed frame, then decodes the JSON into `protocol.Message`. The existing `io.ReadFull` framing behavior is preserved, so partial TCP reads are supported. Invalid JSON is recoverable when the frame has been read successfully; the handler sends `INVALID_MESSAGE` and continues.
+- `ValidateMessage` checks the protocol version and returns a structured `ProtocolError`. Existing auth and chat handlers continue to validate their payload fields; the refactor does not add new wire constraints.
+- `Processor` coordinates version validation, authentication state and dispatch for one session. Its `Authenticator` and `RequestDispatcher` interfaces allow unit tests to use fakes. The existing TCP auth service still validates the session and updates that connection's `Session` before adding it to `ConnectionManager`.
+- The request dispatcher routes chat and heartbeat to their existing business handlers, preserves the current no-response `game` placeholder, and turns unsupported types into the existing error response.
+- The response writer uses the existing protocol response encoders and `Session.WriteMessage`, preserving JSON shapes, length-prefix framing, write deadlines and serialized writes.
+
+Authentication failure and version mismatch still send their existing error packet and close that connection. Ordinary message errors keep the connection open. Session identity remains on the individual `connection.Session`; no connection state is shared between processors. `DisconnectHandler` still owns one-time local cleanup and the best-effort Room notification.
+
 ## TCP disconnect handling
 
 When Gateway detects EOF, connection reset, read deadline expiration or another unrecoverable read error, its disconnect handler runs once for that connection. It removes the connection from the local manager and closes the socket. Unauthenticated connections are only cleaned up locally. For an authenticated connection, Gateway sends Room a `UserDisconnected` gRPC request containing `user_id`, `session_id` and `message_id`.
@@ -498,7 +513,7 @@ Go services are separate modules:
 (cd room && go test ./...)
 ```
 
-Gateway unit tests live under `gateway/test/unit_test` and cover retry policies, error classification, TCP framing, connection lifecycle, HTTP route registration/timeout context behavior, and HTTP handler dependency injection using fakes. Handler unit tests do not start Redis or gRPC services. Integration tests for HTTP handlers, UserData/Room gRPC behavior, and Redis-backed session flows live under `gateway/test/integration_test`. The Gateway integration tests use local test servers and a lightweight Redis-protocol stub; they do not require a separately running Redis service. Both suites are included in `go test ./...`.
+Gateway unit tests live under `gateway/test/unit_test` and cover retry policies, error classification, TCP framing, TCP handler decoding/validation/authentication/dispatch and connection state, HTTP route registration/timeout context behavior, and HTTP handler dependency injection using fakes. These TCP and HTTP handler unit tests do not start Redis or gRPC services. The existing read-timeout/disconnect lifecycle test is in `gateway/test/tcp_disconnect_test.go`. Integration tests for HTTP handlers, UserData/Room gRPC behavior, and Redis-backed session flows live under `gateway/test/integration_test`. The Gateway integration tests use local test servers and a lightweight Redis-protocol stub; they do not require a separately running Redis service. All are included in `go test ./...`.
 
 Run only one Gateway test tier from the repository root with:
 

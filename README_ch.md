@@ -13,6 +13,7 @@ Duverge 是一个面向多人游戏场景的后端实验项目。项目采用 Ga
 - [监控系统](#监控系统)
 - [HTTP API](#http-api)
 - [TCP 协议](#tcp-协议)
+- [TCP 连接消息处理](#tcp-连接消息处理)
 - [TCP 断线处理](#tcp-断线处理)
 - [Gateway 超时设置](#gateway-超时设置)
 - [HTTP 路由与依赖注入](#http-路由与依赖注入)
@@ -675,6 +676,20 @@ Gateway 会读取 `room:<roomId>` 的 `userIds`，向当前在线成员发送：
 
 认证失败和版本错误返回错误后会关闭 TCP 连接；普通业务错误通常保持连接。
 
+## TCP 连接消息处理
+
+`handler.HandleConnection` 负责协调一个持久 TCP 连接：设置认证前和空闲读取 deadline、循环读取带帧消息、委托处理解码后的消息，并在循环结束时触发断线清理。详细 JSON 解码、认证规则和各消息的业务分发已拆出。
+
+相关组件都位于 `gateway/internal/service/tcp/handler`：
+
+- `DecodeMessage` 调用 `connection.ReadMessage` 读取一个长度前缀帧，再将 JSON 解码为 `protocol.Message`。它保留现有由 `io.ReadFull` 支持的分帧读取行为，因此 TCP 分段到达时也能正常读取。帧读取成功但 JSON 非法时可以继续处理后续帧：发送 `INVALID_MESSAGE` 后继续循环。
+- `ValidateMessage` 检查协议版本并返回结构化的 `ProtocolError`。认证和 chat handler 继续校验各自的 payload 字段；本次重构没有新增 wire 协议约束。
+- `Processor` 为单个 Session 协调版本校验、认证状态和请求分发。`Authenticator` 与 `RequestDispatcher` 接口支持单元测试使用 fake。现有 TCP auth 服务仍负责校验 session，并在将该 Session 加入 `ConnectionManager` 前写入认证身份。
+- 请求分发器把 chat 和 heartbeat 交给现有业务 handler；保留 `game` 暂无响应的占位行为；未知消息类型仍返回现有错误响应。
+- 响应 writer 使用现有协议响应编码器和 `Session.WriteMessage`，保留 JSON 格式、长度前缀帧、写入 deadline 和串行写入行为。
+
+认证失败和版本不匹配仍发送原有错误包后关闭对应连接；普通消息错误仍保持连接。用户身份保存在各自的 `connection.Session` 中，不同连接的 Processor 不共享状态。`DisconnectHandler` 继续负责一次性本地清理和尽力通知 Room。
+
 ## TCP 断线处理
 
 Gateway 的 TCP Read Loop 检测到 EOF、连接重置、读取 deadline 超时或其他不可恢复的读取错误时，会统一进入 Disconnect handler。同一连接只处理一次：从本地 ConnectionManager 移除并关闭 socket。未认证连接只做 Gateway 本地清理；已认证连接会通知 Room，`UserDisconnected` gRPC 请求包含 `user_id`、`session_id` 和 `message_id`。
@@ -1059,7 +1074,7 @@ cd gateway && go test ./...
 cd ../room && go test ./...
 ```
 
-Gateway 单元测试位于 `gateway/test/unit_test`，覆盖重试策略、错误分类、TCP 帧读写、连接生命周期、HTTP 路由注册/超时 context 行为，以及使用 fake 验证 HTTP handler 的依赖注入；handler 单测不启动 Redis 或 gRPC 服务。HTTP handler、UserData/Room gRPC 行为和 Redis 会话流程等集成测试位于 `gateway/test/integration_test`。Gateway 集成测试使用本地测试服务和轻量级 Redis 协议 stub，不需要单独启动 Redis。两类测试都会由 `go test ./...` 一并运行。
+Gateway 单元测试位于 `gateway/test/unit_test`，覆盖重试策略、错误分类、TCP 帧读写、TCP handler 解码/校验/认证/分发和连接状态、HTTP 路由注册/超时 context 行为，以及使用 fake 验证 HTTP handler 的依赖注入。TCP 和 HTTP handler 单测不启动 Redis 或 gRPC 服务。读取超时及断线清理的既有测试位于 `gateway/test/tcp_disconnect_test.go`。HTTP handler、UserData/Room gRPC 行为和 Redis 会话流程等集成测试位于 `gateway/test/integration_test`。Gateway 集成测试使用本地测试服务和轻量级 Redis 协议 stub，不需要单独启动 Redis。以上测试都会由 `go test ./...` 运行。
 
 在仓库根目录仅运行某一类 Gateway 测试：
 
