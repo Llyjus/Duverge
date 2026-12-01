@@ -91,7 +91,7 @@ func RemoveDisconnectedUser(ctx context.Context, client *redis.Client, roomID, u
 		if err == redis.Nil {
 			_, err := tx.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
 				pipe.Del(ctx, userStatusKey)
-				message.QueueCompletion(ctx, pipe, messageKey)
+				message.QueueCompletion(ctx, pipe, messageKey, message.ResponseFromIDs(messageIDs))
 				return nil
 			})
 			return err
@@ -110,7 +110,7 @@ func RemoveDisconnectedUser(ctx context.Context, client *redis.Client, roomID, u
 		if !containsID(room.UserIDs, userID) && !containsID(room.DisconnectedUserIDs, userID) && statusErr == redis.Nil {
 			if messageKey != "" {
 				_, err := tx.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
-					message.QueueCompletion(ctx, pipe, messageKey)
+					message.QueueCompletion(ctx, pipe, messageKey, message.ResponseFromIDs(messageIDs))
 					return nil
 				})
 				return err
@@ -136,7 +136,7 @@ func RemoveDisconnectedUser(ctx context.Context, client *redis.Client, roomID, u
 			} else {
 				pipe.Set(ctx, roomKey, newRoomJSON, 0)
 			}
-			message.QueueCompletion(ctx, pipe, messageKey)
+			message.QueueCompletion(ctx, pipe, messageKey, message.ResponseFromIDs(messageIDs))
 			return nil
 		})
 		return err
@@ -200,7 +200,7 @@ func MarkUserDisconnected(ctx context.Context, client *redis.Client, roomID, use
 			(!roomIsInGame || containsID(room.DisconnectedUserIDs, userID)) {
 			if messageKey != "" {
 				_, err := tx.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
-					message.QueueCompletion(ctx, pipe, messageKey)
+					message.QueueCompletion(ctx, pipe, messageKey, message.ResponseFromIDs(messageIDs))
 					return nil
 				})
 				return err
@@ -225,7 +225,7 @@ func MarkUserDisconnected(ctx context.Context, client *redis.Client, roomID, use
 				}
 				pipe.Set(ctx, roomKey, updatedRoom, 0)
 			}
-			message.QueueCompletion(ctx, pipe, messageKey)
+			message.QueueCompletion(ctx, pipe, messageKey, message.ResponseFromIDs(messageIDs))
 			return nil
 		})
 		return err
@@ -240,7 +240,7 @@ func CompleteMessageNoop(ctx context.Context, client *redis.Client, messageID, o
 			return err
 		}
 		_, err := tx.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
-			message.QueueCompletion(ctx, pipe, key)
+			message.QueueCompletion(ctx, pipe, key, "true")
 			return nil
 		})
 		return err

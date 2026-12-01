@@ -78,7 +78,7 @@ func DeleteUserStatusIfCurrentSession(ctx context.Context, client *redis.Client,
 		}
 		_, err := tx.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
 			pipe.Del(ctx, userStatusKey)
-			message.QueueCompletion(ctx, pipe, messageKey)
+			message.QueueCompletion(ctx, pipe, messageKey, message.ResponseFromIDs(messageIDs))
 			return nil
 		})
 		return err

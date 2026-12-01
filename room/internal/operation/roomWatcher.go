@@ -106,7 +106,7 @@ func StartGame(
 					0,
 				)
 			}
-			message.QueueCompletion(ctx, pipe, messageKey)
+			message.QueueCompletion(ctx, pipe, messageKey, message.ResponseFromIDs(messageIDs))
 
 			return nil
 		})

@@ -43,6 +43,9 @@ func CreateRoom(
 
 	for {
 		roomCode := function.GenerateRoomCode()
+		if len(messageIDs) >= 3 {
+			messageIDs[2] = roomCode
+		}
 		roomKey := "room:" + roomCode
 		watchKeys := []string{roomKey, userStatusKey}
 		if messageKey != "" {
@@ -83,7 +86,7 @@ func CreateRoom(
 			_, err = tx.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
 				pipe.Set(ctx, roomKey, roomJSON, 0)
 				pipe.Set(ctx, userStatusKey, userStatusJSON, 0)
-				message.QueueCompletion(ctx, pipe, messageKey)
+				message.QueueCompletion(ctx, pipe, messageKey, message.ResponseFromIDs(messageIDs))
 				return nil
 			})
 			return err

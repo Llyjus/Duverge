@@ -100,7 +100,7 @@ func EndGame(
 		roomJSON, err := tx.Get(ctx, roomKey).Result()
 		if err == redis.Nil {
 			_, err := tx.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
-				message.QueueCompletion(ctx, pipe, messageKey)
+				message.QueueCompletion(ctx, pipe, messageKey, message.ResponseFromIDs(messageIDs))
 				return nil
 			})
 			return err
@@ -117,7 +117,7 @@ func EndGame(
 		}
 		if room.Status != entity.RoomStatusInGame && room.Status != entity.RoomStatusFinished {
 			_, err := tx.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
-				message.QueueCompletion(ctx, pipe, messageKey)
+				message.QueueCompletion(ctx, pipe, messageKey, message.ResponseFromIDs(messageIDs))
 				return nil
 			})
 			return err
@@ -182,7 +182,7 @@ func EndGame(
 			for userID := range disconnectedUsers {
 				pipe.Del(ctx, "user_status:"+userID)
 			}
-			message.QueueCompletion(ctx, pipe, messageKey)
+			message.QueueCompletion(ctx, pipe, messageKey, message.ResponseFromIDs(messageIDs))
 			return nil
 		})
 		return err

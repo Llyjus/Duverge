@@ -2,11 +2,15 @@ package server
 
 import (
 	"context"
+	"strconv"
 	"room/internal/metrics"
 
 	"room/internal/service"
 	pb "room/proto/gen"
 	"time"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 func (s *RoomServer) CreateRoom(
@@ -19,18 +23,19 @@ func (s *RoomServer) CreateRoom(
 	}()
 
 	var roomID string
-	err := s.idempotencyService.Run(ctx, req.GetMessageId(), func(messageID, ownerToken string) error {
+	result, err := s.idempotencyService.Run(ctx, req.GetMessageId(), func(messageID, ownerToken string) error {
 		var operationErr error
-		roomID, operationErr = service.CreateRoom(s.client, req.GetUserId(), messageID, ownerToken)
+		roomID, operationErr = service.CreateRoom(s.client, req.GetUserId(), messageID, ownerToken, "")
 		return operationErr
 	})
 	if err != nil {
 		return nil, err
 	}
 
-	return &pb.CreateRoomResponse{
-		RoomId: roomID,
-	}, nil
+	if roomID == "" {
+		roomID = string(result)
+	}
+	return &pb.CreateRoomResponse{RoomId: roomID}, nil
 }
 
 func (s *RoomServer) JoinRoom(
@@ -38,8 +43,8 @@ func (s *RoomServer) JoinRoom(
 	req *pb.JoinRoomRequest,
 ) (*pb.JoinRoomResponse, error) {
 
-	err := s.idempotencyService.Run(ctx, req.GetMessageId(), func(messageID, ownerToken string) error {
-		return service.AddUserToRoom(s.client, req.GetRoomId(), req.GetUserId(), messageID, ownerToken)
+	_, err := s.idempotencyService.Run(ctx, req.GetMessageId(), func(messageID, ownerToken string) error {
+		return service.AddUserToRoom(s.client, req.GetRoomId(), req.GetUserId(), messageID, ownerToken, "true")
 	})
 	if err != nil {
 		return nil, err
@@ -55,8 +60,8 @@ func (s *RoomServer) LeaveRoom(
 	req *pb.LeaveRoomRequest,
 ) (*pb.LeaveRoomResponse, error) {
 
-	err := s.idempotencyService.Run(ctx, req.GetMessageId(), func(messageID, ownerToken string) error {
-		return service.DeleteUserFromRoom(s.client, req.GetRoomId(), req.GetUserId(), messageID, ownerToken)
+	_, err := s.idempotencyService.Run(ctx, req.GetMessageId(), func(messageID, ownerToken string) error {
+		return service.DeleteUserFromRoom(s.client, req.GetRoomId(), req.GetUserId(), messageID, ownerToken, "true")
 	})
 	if err != nil {
 		return nil, err
@@ -91,24 +96,26 @@ func (s *RoomServer) SetPreparation(
 	req *pb.SetPreparationRequest,
 ) (*pb.SetPreparationResponse, error) {
 
-	err := s.idempotencyService.Run(ctx, req.GetMessageId(), func(messageID, ownerToken string) error {
-		return service.SetUserPreparation(s.client, req.GetRoomId(), req.GetUserId(), req.GetTargetStatus(), messageID, ownerToken)
+	result, err := s.idempotencyService.Run(ctx, req.GetMessageId(), func(messageID, ownerToken string) error {
+		return service.SetUserPreparation(s.client, req.GetRoomId(), req.GetUserId(), req.GetTargetStatus(), messageID, ownerToken, strconv.FormatBool(req.GetTargetStatus()))
 	})
 	if err != nil {
 		return nil, err
 	}
 
-	return &pb.SetPreparationResponse{
-		Status: req.GetTargetStatus(),
-	}, nil
+	value, err := strconv.ParseBool(string(result))
+	if err != nil {
+		return nil, status.Error(codes.Unavailable, "invalid persisted preparation response")
+	}
+	return &pb.SetPreparationResponse{Status: value}, nil
 }
 
 func (s *RoomServer) UserDisconnected(
 	ctx context.Context,
 	req *pb.UserDisconnectedRequest,
 ) (*pb.UserDisconnectedResponse, error) {
-	err := s.idempotencyService.Run(ctx, req.GetMessageId(), func(messageID, ownerToken string) error {
-		return service.HandleDisconnect(ctx, s.client, req.GetUserId(), req.GetSessionId(), messageID, ownerToken)
+	_, err := s.idempotencyService.Run(ctx, req.GetMessageId(), func(messageID, ownerToken string) error {
+		return service.HandleDisconnect(ctx, s.client, req.GetUserId(), req.GetSessionId(), messageID, ownerToken, "true")
 	})
 	if err != nil {
 		return nil, err

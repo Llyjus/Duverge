@@ -13,11 +13,13 @@ import (
 const (
 	KeyPrefix   = "message_id:"
 	LeasePrefix = "message_id_lease:"
+	ResultPrefix = "message_result:"
 	Uncompleted = "uncompleted"
 	Processing  = "processing"
 	Completed   = "completed"
 	TTL         = time.Hour
 	LeaseTTL    = 30 * time.Second
+	ResultTTL   = 24 * time.Hour
 )
 
 var ErrNotProcessing = errors.New("message ID is missing or is not processing")
@@ -33,11 +35,25 @@ func LeaseKey(messageKey string) string {
 	return LeasePrefix + strings.TrimPrefix(messageKey, KeyPrefix)
 }
 
+func ResultKey(messageKey string) string {
+	if !strings.HasPrefix(messageKey, KeyPrefix) {
+		return ""
+	}
+	return ResultPrefix + strings.TrimPrefix(messageKey, KeyPrefix)
+}
+
 func OwnerTokenFromIDs(messageIDs []string) string {
 	if len(messageIDs) < 2 {
 		return ""
 	}
 	return messageIDs[1]
+}
+
+func ResponseFromIDs(messageIDs []string) string {
+	if len(messageIDs) < 3 {
+		return ""
+	}
+	return messageIDs[2]
 }
 
 func EnsureProcessing(ctx context.Context, tx *redis.Tx, key, ownerToken string) error {
@@ -77,9 +93,10 @@ func ParseLease(value string) (string, int64, bool) {
 	return token, until, err == nil
 }
 
-func QueueCompletion(ctx context.Context, pipe redis.Pipeliner, key string) {
+func QueueCompletion(ctx context.Context, pipe redis.Pipeliner, key, result string) {
 	if key != "" {
 		pipe.Set(ctx, key, Completed, TTL)
 		pipe.Del(ctx, LeaseKey(key))
+		pipe.Set(ctx, ResultKey(key), result, ResultTTL)
 	}
 }

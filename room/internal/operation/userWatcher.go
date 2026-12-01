@@ -95,7 +95,7 @@ func ExitRoom(
 			} else {
 				pipe.Set(ctx, roomKey, newRoomJSON, 0)
 			}
-			message.QueueCompletion(ctx, pipe, messageKey)
+			message.QueueCompletion(ctx, pipe, messageKey, message.ResponseFromIDs(messageIDs))
 
 			return nil
 		})
@@ -202,7 +202,7 @@ func JoinRoom(
 				newRoomJSON,
 				0,
 			)
-			message.QueueCompletion(ctx, pipe, messageKey)
+			message.QueueCompletion(ctx, pipe, messageKey, message.ResponseFromIDs(messageIDs))
 
 			return nil
 		})
@@ -309,7 +309,7 @@ func SetPreparation(
 			if changed {
 				pipe.Set(ctx, roomKey, newRoomJSON, 0)
 			}
-			message.QueueCompletion(ctx, pipe, messageKey)
+			message.QueueCompletion(ctx, pipe, messageKey, message.ResponseFromIDs(messageIDs))
 			return nil
 		})
 

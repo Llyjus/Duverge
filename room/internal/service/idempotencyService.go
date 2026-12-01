@@ -36,6 +36,7 @@ type MessageStateStore interface {
 	Claim(ctx context.Context, key string) (string, string, error)
 	Release(ctx context.Context, key, ownerToken string) (bool, error)
 	Get(ctx context.Context, key string) (string, error)
+	GetResult(ctx context.Context, key string) (string, error)
 }
 
 type redisMessageStateStore struct{ client *redis.Client }
@@ -48,9 +49,16 @@ func (s redisMessageStateStore) Claim(ctx context.Context, key string) (string, 
 	}
 	var state string
 	claimed := false
+	resultKey := message.ResultKey(key)
 	for attempt := 0; attempt < 5; attempt++ {
 		err = s.client.Watch(ctx, func(tx *redis.Tx) error {
 			claimed = false
+			if _, resultErr := tx.Get(ctx, resultKey).Result(); resultErr == nil {
+				state = message.Completed
+				return nil
+			} else if resultErr != redis.Nil {
+				return resultErr
+			}
 			stateValue, getErr := tx.Get(ctx, key).Result()
 			if getErr != nil && getErr != redis.Nil {
 				return getErr
@@ -118,6 +126,10 @@ func (s redisMessageStateStore) Get(ctx context.Context, key string) (string, er
 	return s.client.Get(ctx, key).Result()
 }
 
+func (s redisMessageStateStore) GetResult(ctx context.Context, key string) (string, error) {
+	return s.client.Get(ctx, message.ResultKey(key)).Result()
+}
+
 func (s redisMessageStateStore) Release(ctx context.Context, key, ownerToken string) (bool, error) {
 	leaseKey := message.LeaseKey(key)
 	released := false
@@ -164,43 +176,51 @@ func NewIdempotencyServiceWithStore(store MessageStateStore) *IdempotencyService
 	return &IdempotencyService{store: store}
 }
 
-func (s *IdempotencyService) Run(ctx context.Context, messageID string, operation func(string, string) error) error {
+func (s *IdempotencyService) Run(ctx context.Context, messageID string, operation func(string, string) error) ([]byte, error) {
 	if strings.TrimSpace(messageID) == "" {
-		return status.Error(codes.FailedPrecondition, "message_id is required")
+		return nil, status.Error(codes.FailedPrecondition, "message_id is required")
 	}
 
 	key := message.Key(messageID)
 	state, ownerToken, err := s.store.Claim(ctx, key)
 	if err != nil {
-		return status.Errorf(codes.Unavailable, "claim message ID in Redis: %v", err)
+		return nil, status.Errorf(codes.Unavailable, "claim message ID in Redis: %v", err)
 	}
 	switch state {
 	case messageClaimed:
 	case message.Completed:
-		return status.Error(codes.AlreadyExists, ErrMessageIDAlreadyCompleted.Error())
+		result, resultErr := s.store.GetResult(ctx, key)
+		if resultErr != nil {
+			return nil, status.Errorf(codes.Unavailable, "load completed message result: %v", resultErr)
+		}
+		return []byte(result), nil
 	case message.Processing:
-		return status.Error(codes.Aborted, ErrMessageIDAlreadyProcessing.Error())
+		return nil, status.Error(codes.Aborted, ErrMessageIDAlreadyProcessing.Error())
 	case "":
-		return status.Error(codes.FailedPrecondition, ErrMessageIDNotUncompleted.Error())
+		return nil, status.Error(codes.FailedPrecondition, ErrMessageIDNotUncompleted.Error())
 	default:
-		return status.Error(codes.FailedPrecondition, ErrMessageIDNotUncompleted.Error())
+		return nil, status.Error(codes.FailedPrecondition, ErrMessageIDNotUncompleted.Error())
 	}
 	if err := operation(messageID, ownerToken); err != nil {
 		released, releaseErr := s.store.Release(ctx, key, ownerToken)
 		if releaseErr != nil {
-			return status.Errorf(codes.Unavailable, "operation failed: %v; release message ID claim: %v", err, releaseErr)
+			return nil, status.Errorf(codes.Unavailable, "operation failed: %v; release message ID claim: %v", err, releaseErr)
 		}
 		if !released {
-			return status.Errorf(codes.Unavailable, "operation failed: %v; message ID claim was not released", err)
+			return nil, status.Errorf(codes.Unavailable, "operation failed: %v; message ID claim was not released", err)
 		}
-		return err
+		return nil, err
 	}
 	state, err = s.store.Get(ctx, key)
 	if err != nil {
-		return status.Errorf(codes.Unavailable, "verify message ID completion in Redis: %v", err)
+		return nil, status.Errorf(codes.Unavailable, "verify message ID completion in Redis: %v", err)
 	}
 	if state != message.Completed {
-		return status.Error(codes.Unavailable, ErrMessageIDNotCompleted.Error())
+		return nil, status.Error(codes.Unavailable, ErrMessageIDNotCompleted.Error())
 	}
-	return nil
+	result, err := s.store.GetResult(ctx, key)
+	if err != nil {
+		return nil, status.Errorf(codes.Unavailable, "load completed message result: %v", err)
+	}
+	return []byte(result), nil
 }

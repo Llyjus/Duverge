@@ -17,6 +17,7 @@ import (
 type fakeMessageStateStore struct {
 	mu         sync.Mutex
 	state      string
+	result     string
 	claimErr   error
 	releaseErr error
 	getErr     error
@@ -44,10 +45,17 @@ func (s *fakeMessageStateStore) Get(context.Context, string) (string, error) {
 	return s.state, s.getErr
 }
 
+func (s *fakeMessageStateStore) GetResult(context.Context, string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.result, s.getErr
+}
+
 func (s *fakeMessageStateStore) commit(expiration time.Duration) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.state = "completed"
+	s.result = "true"
 	s.setTTL = expiration
 }
 
@@ -81,7 +89,7 @@ func TestIdempotencyServiceRunMarksSuccessfulOperationCompleted(t *testing.T) {
 	service := idempotency.NewIdempotencyServiceWithStore(store)
 	called := false
 
-	err := service.Run(context.Background(), "id-1", func(_, _ string) error {
+	_, err := service.Run(context.Background(), "id-1", func(_, _ string) error {
 		called = true
 		if got := store.currentState(); got != "processing" {
 			t.Fatalf("state during operation = %q, want processing", got)
@@ -102,7 +110,7 @@ func TestIdempotencyServiceRunReleasesClaimOnOperationError(t *testing.T) {
 	service := idempotency.NewIdempotencyServiceWithStore(store)
 	wantErr := errors.New("operation failed")
 
-	err := service.Run(context.Background(), "id-1", func(string, string) error { return wantErr })
+	_, err := service.Run(context.Background(), "id-1", func(string, string) error { return wantErr })
 	if !errors.Is(err, wantErr) {
 		t.Fatalf("Run() error = %v, want %v", err, wantErr)
 	}
@@ -120,7 +128,7 @@ func TestIdempotencyServiceReleasesRedisClaimOnOperationError(t *testing.T) {
 	}
 
 	wantErr := errors.New("operation failed")
-	err := idempotency.NewIdempotencyService(client).Run(ctx, "release-claim", func(string, string) error {
+	_, err := idempotency.NewIdempotencyService(client).Run(ctx, "release-claim", func(string, string) error {
 		return wantErr
 	})
 	if !errors.Is(err, wantErr) {
@@ -147,19 +155,23 @@ func TestIdempotencyServiceRunRejectsConcurrentDuplicate(t *testing.T) {
 	var operationCalls atomic.Int32
 
 	go func() {
-		firstDone <- service.Run(ctx, "same-id", func(messageID, _ string) error {
+		_, err := service.Run(ctx, "same-id", func(messageID, _ string) error {
 			operationCalls.Add(1)
 			close(operationStarted)
 			<-finishOperation
 			if err := client.Set(ctx, "message_id:"+messageID, "completed", time.Hour).Err(); err != nil {
 				return err
 			}
+			if err := client.Set(ctx, "message_result:"+messageID, "true", time.Hour).Err(); err != nil {
+				return err
+			}
 			return nil
 		})
+		firstDone <- err
 	}()
 
 	<-operationStarted
-	err := service.Run(ctx, "same-id", func(string, string) error {
+	_, err := service.Run(ctx, "same-id", func(string, string) error {
 		operationCalls.Add(1)
 		return nil
 	})
@@ -191,14 +203,17 @@ func TestIdempotencyServiceRunRejectsInvalidMessageStates(t *testing.T) {
 		{name: "missing ID", id: "id-1", wantCode: codes.FailedPrecondition},
 		{name: "unknown state", id: "id-1", state: "pending", wantCode: codes.FailedPrecondition},
 		{name: "already processing", id: "id-1", state: "processing", wantCode: codes.Aborted},
-		{name: "already completed", id: "id-1", state: "completed", wantCode: codes.AlreadyExists},
+		{name: "already completed replays result", id: "id-1", state: "completed", wantCode: codes.OK},
 		{name: "Redis unavailable", id: "id-1", claimErr: errors.New("Redis unavailable"), wantCode: codes.Unavailable},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			store := &fakeMessageStateStore{state: tt.state, claimErr: tt.claimErr}
+			if tt.state == "completed" {
+				store.result = "original-result"
+			}
 			called := false
-			err := idempotency.NewIdempotencyServiceWithStore(store).Run(context.Background(), tt.id, func(string, string) error {
+			result, err := idempotency.NewIdempotencyServiceWithStore(store).Run(context.Background(), tt.id, func(string, string) error {
 				called = true
 				return nil
 			})
@@ -208,6 +223,9 @@ func TestIdempotencyServiceRunRejectsInvalidMessageStates(t *testing.T) {
 			if called {
 				t.Fatal("operation ran for invalid message state")
 			}
+			if tt.state == "completed" && string(result) != "original-result" {
+				t.Fatalf("replayed result = %q, want %q", result, "original-result")
+			}
 		})
 	}
 }
@@ -215,7 +233,7 @@ func TestIdempotencyServiceRunRejectsInvalidMessageStates(t *testing.T) {
 func TestIdempotencyServiceRunReturnsRedisCompletionError(t *testing.T) {
 	storeErr := errors.New("Redis unavailable")
 	store := &fakeMessageStateStore{state: "uncompleted", getErr: storeErr}
-	err := idempotency.NewIdempotencyServiceWithStore(store).Run(context.Background(), "id-1", func(string, string) error {
+	_, err := idempotency.NewIdempotencyServiceWithStore(store).Run(context.Background(), "id-1", func(string, string) error {
 		store.commit(time.Hour)
 		return nil
 	})
@@ -229,7 +247,7 @@ func TestIdempotencyServiceRunReturnsRedisCompletionError(t *testing.T) {
 
 func TestIdempotencyServiceRunRequiresOperationToCommitCompletion(t *testing.T) {
 	store := &fakeMessageStateStore{state: "uncompleted"}
-	err := idempotency.NewIdempotencyServiceWithStore(store).Run(context.Background(), "id-1", func(string, string) error {
+	_, err := idempotency.NewIdempotencyServiceWithStore(store).Run(context.Background(), "id-1", func(string, string) error {
 		return nil
 	})
 	if status.Code(err) != codes.Unavailable {
@@ -248,13 +266,16 @@ func TestIdempotencyServiceUsesRedisMessageKeyAndCompletionTTL(t *testing.T) {
 	}
 
 	called := false
-	err := idempotency.NewIdempotencyService(client).Run(ctx, "real-redis", func(messageID, ownerToken string) error {
+	_, err := idempotency.NewIdempotencyService(client).Run(ctx, "real-redis", func(messageID, ownerToken string) error {
 		called = true
 		state, err := client.Get(ctx, "message_id:real-redis").Result()
 		if err != nil || state != "processing" {
 			t.Fatalf("Redis state during operation = %q, %v; want processing", state, err)
 		}
 		if err := client.Set(ctx, "message_id:"+messageID, "completed", time.Hour).Err(); err != nil {
+			return err
+		}
+		if err := client.Set(ctx, "message_result:"+messageID, "true", time.Hour).Err(); err != nil {
 			return err
 		}
 		return nil

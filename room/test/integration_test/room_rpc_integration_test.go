@@ -37,6 +37,7 @@ func TestRoomLifecycleRPCPersistsRoomAndIdempotencyState(t *testing.T) {
 	keys := []string{"user_status:" + hostID, "user_status:" + guestID}
 	for _, messageID := range messageIDs {
 		keys = append(keys, "message_id:"+messageID)
+		keys = append(keys, "message_result:"+messageID)
 	}
 	t.Cleanup(func() { _ = client.Del(context.Background(), keys...).Err() })
 
@@ -67,10 +68,11 @@ func TestRoomLifecycleRPCPersistsRoomAndIdempotencyState(t *testing.T) {
 		t.Fatal("CreateRoom RPC returned an empty room ID")
 	}
 	t.Cleanup(func() { _ = client.Del(context.Background(), "room:"+roomID).Err() })
-	if _, err := rpcClient.CreateRoom(context.Background(), &pb.CreateRoomRequest{
+	replayCreate, err := rpcClient.CreateRoom(context.Background(), &pb.CreateRoomRequest{
 		UserId: hostID, MessageId: messageIDs[0],
-	}); status.Code(err) != codes.AlreadyExists {
-		t.Fatalf("replayed CreateRoom code = %s, error=%v; want AlreadyExists", status.Code(err), err)
+	})
+	if err != nil || replayCreate.GetRoomId() != roomID {
+		t.Fatalf("replayed CreateRoom = (%q, %v), want original room %q", replayCreate.GetRoomId(), err, roomID)
 	}
 
 	joinResponse, err := rpcClient.JoinRoom(context.Background(), &pb.JoinRoomRequest{
@@ -172,7 +174,8 @@ func TestLeaveRoomRPCUpdatesStatusAndRemovesLastMemberRoom(t *testing.T) {
 			roomKey := "room:" + roomID
 			statusKey := "user_status:" + userID
 			messageKey := "message_id:" + messageID
-			keys := []string{roomKey, statusKey, messageKey}
+			resultKey := "message_result:" + messageID
+			keys := []string{roomKey, statusKey, messageKey, resultKey}
 			for _, otherID := range tt.userIDs {
 				keys = append(keys, "user_status:"+otherID)
 			}
@@ -231,10 +234,11 @@ func TestLeaveRoomRPCUpdatesStatusAndRemovesLastMemberRoom(t *testing.T) {
 			if err != nil || messageState != "completed" {
 				t.Fatalf("message state = %q, %v; want completed", messageState, err)
 			}
-			if _, err := rpcClient.LeaveRoom(context.Background(), &pb.LeaveRoomRequest{
+			replay, err := rpcClient.LeaveRoom(context.Background(), &pb.LeaveRoomRequest{
 				RoomId: roomID, UserId: userID, MessageId: messageID,
-			}); status.Code(err) != codes.AlreadyExists {
-				t.Fatalf("replayed LeaveRoom code = %s, error=%v; want AlreadyExists", status.Code(err), err)
+			})
+			if err != nil || !replay.GetResult() {
+				t.Fatalf("replayed LeaveRoom = (%v, %v), want original true result", replay, err)
 			}
 
 			userStatus, err := client.Get(context.Background(), statusKey).Result()
