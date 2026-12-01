@@ -136,8 +136,7 @@ class UserRegistrationTransactionTests {
         assertNotNull(messageRepository.findByMessageId("redis-repair").orElse(null));
         assertEquals(RedisService.MESSAGE_ID_PROCESSING, redisService.getMessageStatus("redis-repair"));
 
-        assertThrows(DuplicateMessageIdException.class,
-                () -> userService.setNewUser("redis-repair", "alice", "secret"));
+        assertTrue(userService.setNewUser("redis-repair", "alice", "secret"));
         assertEquals(1, userRepository.count());
         assertEquals(1, messageRepository.count());
         assertEquals(RedisService.MESSAGE_ID_COMPLETED, redisService.getMessageStatus("redis-repair"));
@@ -154,7 +153,7 @@ class UserRegistrationTransactionTests {
         assertNull(userRepository.findByAccountId("bob"));
         assertEquals(0, userRepository.count());
         assertEquals(1, messageRepository.count());
-        assertEquals(RedisService.MESSAGE_ID_COMPLETED,
+        assertEquals(RedisService.MESSAGE_ID_PROCESSING,
                 redisService.getMessageStatus("already-used-id"));
     }
 
@@ -246,12 +245,11 @@ class UserRegistrationTransactionTests {
     }
 
     @Test
-    void reusingMessageIdIsReportedAsMessageConflictAndDoesNotMasqueradeAsDuplicateAccount() {
+    void reusingMessageIdReplaysOnlyTheMatchingOperation() {
         assertTrue(userService.setNewUser("same-id", "alice", "secret"));
         testPasswordEncoder.failNextEncoding();
 
-        assertThrows(DuplicateMessageIdException.class,
-                () -> userService.setNewUser("same-id", "alice", "secret"));
+        assertTrue(userService.setNewUser("same-id", "alice", "secret"));
         assertThrows(DuplicateMessageIdException.class,
                 () -> userService.checkUser("same-id", "alice", "secret"));
 
@@ -266,14 +264,14 @@ class UserRegistrationTransactionTests {
         messageRepository.saveAndFlush(new Message("recent-message"));
         jdbcTemplate.update(
                 "UPDATE messages SET created_at = ? WHERE message_id = ?",
-                Timestamp.valueOf(now.minusDays(1).minusSeconds(5)),
+                Timestamp.valueOf(now.minusDays(32).minusSeconds(5)),
                 "expired-message");
         jdbcTemplate.update(
                 "UPDATE messages SET created_at = ? WHERE message_id = ?",
-                Timestamp.valueOf(now.minusHours(23)),
+                Timestamp.valueOf(now.minusDays(30)),
                 "recent-message");
 
-        assertEquals(1, messageService.deleteMessagesOlderThanOneDay());
+        assertEquals(1, messageService.deleteMessagesOlderThanRetention());
 
         assertTrue(messageRepository.findByMessageId("expired-message").isEmpty());
         assertTrue(messageRepository.findByMessageId("recent-message").isPresent());

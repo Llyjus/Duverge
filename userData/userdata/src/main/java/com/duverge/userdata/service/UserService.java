@@ -5,6 +5,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -13,6 +14,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.duverge.userdata.entity.User;
+import com.duverge.userdata.entity.Message;
 import com.duverge.userdata.error.DatabaseConstraintClassifier;
 import com.duverge.userdata.error.DuplicateMessageIdException;
 import com.duverge.userdata.error.MessageIdStateException;
@@ -45,7 +47,6 @@ public class UserService {
     private final MessageService messageService;
     private final IdempotencyService idempotencyService;
     private final TransactionTemplate transactionTemplate;
-
     public UserService(
             UserRepository userRepository,
             MeterRegistry meterRegistry,
@@ -64,14 +65,17 @@ public class UserService {
     }
 
     public boolean setNewUser(String messageId, String accountId, String password) {
-        return executeWithMessageId(messageId, () -> setNewUserClaimed(messageId, accountId, password));
+        return executeWithMessageId(
+                messageId,
+                () -> setNewUserClaimed(messageId, accountId, password),
+                this::replayRegistration);
     }
 
     private boolean setNewUserClaimed(String messageId, String accountId, String password) {
         User existingUser = timedDatabase(
                 "find_by_account_id", () -> userRepository.findByAccountId(accountId));
         if (existingUser != null) {
-            persistMessage(messageId);
+            persistMessage(messageId, "register", false);
             return false;
         }
 
@@ -83,7 +87,7 @@ public class UserService {
                 User concurrentlyCreated = timedDatabase(
                         "find_by_account_id", () -> userRepository.findByAccountId(accountId));
                 if (concurrentlyCreated != null) {
-                    messageService.createMessage(messageId);
+                    messageService.createMessage(messageId, "register", false);
                     return false;
                 }
 
@@ -91,7 +95,7 @@ public class UserService {
                 user.setAccountId(accountId);
                 user.setPassword(encodedPassword);
                 timedDatabase("save", () -> userRepository.save(user));
-                messageService.createMessage(messageId);
+                messageService.createMessage(messageId, "register", true);
                 return true;
             });
             return created;
@@ -107,7 +111,7 @@ public class UserService {
             if (concurrentlyCreated == null) {
                 throw e;
             }
-            persistMessage(messageId);
+            persistMessage(messageId, "register", false);
             return false;
         }
     }
@@ -123,32 +127,45 @@ public class UserService {
     }
 
     public boolean checkUser(String messageId, String accountId, String password) {
-        return executeWithMessageId(messageId, () -> checkUserClaimed(messageId, accountId, password));
+        return checkUserWithResponse(messageId, accountId, password).result();
     }
 
-    private boolean checkUserClaimed(String messageId, String accountId, String password) {
+    public LoginOutcome checkUserWithResponse(String messageId, String accountId, String password) {
+        return executeWithMessageId(
+                messageId,
+                () -> checkUserClaimed(messageId, accountId, password),
+                this::replayLogin);
+    }
+
+    private LoginOutcome checkUserClaimed(String messageId, String accountId, String password) {
         User user = timedDatabase("find_by_account_id", () -> userRepository.findByAccountId(accountId));
         boolean valid = user != null && passwordEncoder.matches(password, user.getPassword());
+        String sessionId = valid ? com.duverge.userdata.internal.RandomSession.generateSessionID() : "";
 
         // Login only reads the user row. Persist its message record in a short
         // transaction after password verification and before returning.
-        persistMessage(messageId);
-        return valid;
+        persistMessage(messageId, "login", valid);
+        return new LoginOutcome(valid, sessionId);
     }
 
-    private void persistMessage(String messageId) {
+    private void persistMessage(String messageId, String operationType, boolean result) {
         transactionTemplate.execute(transactionStatus -> {
-            messageService.createMessage(messageId);
+            messageService.createMessage(messageId, operationType, result);
             return null;
         });
     }
 
-    private <T> T executeWithMessageId(String messageId, java.util.function.Supplier<T> operation) {
+    private <T> T executeWithMessageId(
+            String messageId,
+            java.util.function.Supplier<T> operation,
+            Function<Message, T> replay) {
         idempotencyService.validateMessageId(messageId);
 
-        if (messageService.findByMessageId(messageId).isPresent()) {
+        var existingMessage = messageService.findByMessageId(messageId);
+        if (existingMessage.isPresent()) {
+            T response = replay.apply(existingMessage.get());
             idempotencyService.markMessageCompleted(messageId);
-            throw new DuplicateMessageIdException("Message ID has already been processed", null);
+            return response;
         }
 
         String ownerToken = idempotencyService.ensureNewMessageId(messageId);
@@ -173,7 +190,9 @@ public class UserService {
                 if (messageService.findByMessageId(messageId).isPresent()) {
                     // This can happen if another writer committed the same ID
                     // after our initial check but before our business transaction.
+                    T response = replay.apply(messageService.findByMessageId(messageId).orElseThrow());
                     idempotencyService.markMessageCompleted(messageId);
+                    return response;
                 } else {
                     idempotencyService.releaseMessageIdClaim(messageId, ownerToken);
                 }
@@ -184,17 +203,36 @@ public class UserService {
         }
         leaseRenewal.cancel(false);
 
-        if (messageService.findByMessageId(messageId).isEmpty()) {
+        var persistedMessage = messageService.findByMessageId(messageId);
+        if (persistedMessage.isEmpty()) {
             idempotencyService.releaseMessageIdClaim(messageId, ownerToken);
             throw new MessageIdStateException("UserData operation did not persist its Message ID");
         }
-
         // MySQL completion is committed by the operation before Redis is updated.
         // If this write fails, leave Redis as processing so a retry can repair it
         // from the authoritative MySQL completion row.
         idempotencyService.markMessageCompleted(messageId);
         return result;
     }
+
+    private boolean replayRegistration(Message message) {
+        if (!"register".equals(message.getOperationType()) || message.getOperationResult() == null) {
+            throw new DuplicateMessageIdException("Message ID has no replayable registration result", null);
+        }
+        return message.getOperationResult();
+    }
+
+    private LoginOutcome replayLogin(Message message) {
+        if (!"login".equals(message.getOperationType()) || message.getOperationResult() == null) {
+            throw new DuplicateMessageIdException("Message ID has no replayable login result", null);
+        }
+        String sessionId = message.getOperationResult()
+                ? com.duverge.userdata.internal.RandomSession.generateSessionID()
+                : "";
+        return new LoginOutcome(message.getOperationResult(), sessionId);
+    }
+
+    public record LoginOutcome(boolean result, String sessionId) { }
 
     public User getUser(String accountId) {
         return timedDatabase("find_by_account_id", () -> userRepository.findByAccountId(accountId));

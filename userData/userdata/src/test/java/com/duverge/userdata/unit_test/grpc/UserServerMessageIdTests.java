@@ -81,6 +81,11 @@ class UserServerMessageIdTests {
         }
 
         @Override
+        public LoginOutcome checkUserWithResponse(String messageId, String accountId, String password) {
+            return new LoginOutcome(true, "stable-session-id");
+        }
+
+        @Override
         public boolean setNewUser(String messageId, String accountId, String password) {
             return true;
         }
@@ -93,6 +98,11 @@ class UserServerMessageIdTests {
 
         @Override
         public boolean checkUser(String messageId, String accountId, String password) {
+            throw new DuplicateMessageIdException("duplicate", null);
+        }
+
+        @Override
+        public LoginOutcome checkUserWithResponse(String messageId, String accountId, String password) {
             throw new DuplicateMessageIdException("duplicate", null);
         }
 

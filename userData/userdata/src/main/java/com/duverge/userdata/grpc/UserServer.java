@@ -7,7 +7,6 @@ import com.duverge.userdata.error.DuplicateMessageIdException;
 import com.duverge.userdata.error.MessageIdStateException;
 import com.duverge.userdata.error.MessageIdProcessingException;
 import com.duverge.userdata.error.PasswordHashUnavailableException;
-import com.duverge.userdata.internal.RandomSession;
 import com.duverge.userdata.service.UserService;
 import com.example.userdata.grpc.UserDataServiceGrpc;
 import com.example.userdata.grpc.UserLoginRequest;
@@ -35,9 +34,9 @@ public class UserServer extends UserDataServiceGrpc.UserDataServiceImplBase {
             UserLoginRequest request,
             StreamObserver<UserLoginResponse> responseObserver) {
 
-        boolean userCheckResult;
+        UserService.LoginOutcome loginOutcome;
         try {
-            userCheckResult = recordLatency("userLogin", () -> userService.checkUser(
+            loginOutcome = recordLatency("userLogin", () -> userService.checkUserWithResponse(
                     request.getMessageId(), request.getAccountId(), request.getPassword()));
         } catch (PasswordHashUnavailableException e) {
             responseObserver.onError(Status.RESOURCE_EXHAUSTED
@@ -66,17 +65,10 @@ public class UserServer extends UserDataServiceGrpc.UserDataServiceImplBase {
             return;
         }
         
-        var sessionId = "";
-        if (userCheckResult) {
-            // If the user check is successful, create a session ID
-            sessionId = RandomSession.generateSessionID();
-            
-        }
-
         UserLoginResponse response = UserLoginResponse.newBuilder()
                 .setMessageId(request.getMessageId())
-                .setResult(userCheckResult)
-                .setSessionId(sessionId)
+                .setResult(loginOutcome.result())
+                .setSessionId(loginOutcome.sessionId())
                 .build();
 
         responseObserver.onNext(response);
@@ -128,11 +120,11 @@ public class UserServer extends UserDataServiceGrpc.UserDataServiceImplBase {
         responseObserver.onCompleted();
     }
 
-    private boolean recordLatency(String method, java.util.function.BooleanSupplier operation) {
+    private <T> T recordLatency(String method, java.util.function.Supplier<T> operation) {
         Timer timer = Timer.builder("userdata.grpc.server.requests")
                 .description("UserData gRPC request duration")
                 .tag("method", method)
                 .register(meterRegistry);
-        return timer.record(operation::getAsBoolean);
+        return timer.record(operation);
     }
 }

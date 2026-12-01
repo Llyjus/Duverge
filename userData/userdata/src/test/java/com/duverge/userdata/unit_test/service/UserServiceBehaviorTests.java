@@ -90,6 +90,20 @@ class UserServiceBehaviorTests {
     }
 
     @Test
+    void duplicateRegistrationReplaysPersistedResultWithoutEncodingOrCreatingAgain() {
+        assertTrue(service.setNewUser("register-replay", "alice", "secret"));
+        User created = users.byAccount.get("alice");
+        int encodes = passwordEncoder.encodeCalls;
+
+        assertTrue(service.setNewUser("register-replay", "alice", "secret"));
+
+        assertSame(created, users.byAccount.get("alice"));
+        assertEquals(encodes, passwordEncoder.encodeCalls);
+        assertEquals("register", messages.byId.get("register-replay").getOperationType());
+        assertEquals(Boolean.TRUE, messages.byId.get("register-replay").getOperationResult());
+    }
+
+    @Test
     void accountCreatedBetweenInitialAndTransactionalChecksIsNotRecreated() {
         User concurrentUser = user("alice", "encoded:other");
         AtomicInteger lookups = new AtomicInteger();
@@ -181,6 +195,20 @@ class UserServiceBehaviorTests {
                 () -> service.checkUser("duplicate-login", "alice", "secret"));
         assertEquals(0, users.findCalls);
         assertFalse(messages.byId.containsKey("duplicate-login"));
+    }
+
+    @Test
+    void duplicateLoginReplaysSuccessAndGeneratesAFreshSessionId() {
+        users.byAccount.put("alice", user("alice", "encoded:secret"));
+
+        UserService.LoginOutcome first = service.checkUserWithResponse("login-replay", "alice", "secret");
+        UserService.LoginOutcome replay = service.checkUserWithResponse("login-replay", "alice", "secret");
+
+        assertTrue(first.result());
+        assertTrue(replay.result());
+        assertTrue(replay.sessionId() != null && !replay.sessionId().isBlank());
+        assertEquals(1, passwordEncoder.matchesCalls);
+        assertFalse(first.sessionId().equals(replay.sessionId()));
     }
 
     @Test
