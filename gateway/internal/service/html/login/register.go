@@ -2,20 +2,16 @@ package login
 
 import (
 	"context"
-	"gateway/internal/service/html/port"
 	gen "gateway/proto/userdata/gen"
 )
 
 func register(
 	userDataClient UserDataService,
-	sessions port.MessageIDGenerator,
 	ctx context.Context,
 	username,
-	password string) (bool, error) {
-	messageID, err := sessions.GenerateMessageID(ctx)
-	if err != nil {
-		return false, err
-	}
+	password string,
+	messageID string,
+) (bool, error) {
 
 	req := &gen.UserRegistrationRequest{
 		MessageId: messageID,

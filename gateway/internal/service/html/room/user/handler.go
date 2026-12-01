@@ -4,11 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"gateway/internal/service/html/httpidempotency"
 	"gateway/internal/service/html/port"
+	coreidempotency "gateway/internal/service/httpidempotency"
 	serverresponse "gateway/internal/service/html/serverResponse"
-	"net/http"
-
 	gen "gateway/proto/room/gen"
+	"net/http"
 )
 
 type RoomService interface {
@@ -16,64 +17,65 @@ type RoomService interface {
 }
 
 type Handler struct {
-	rooms    RoomService
-	sessions interface {
+	rooms       RoomService
+	sessions    interface {
 		port.UserIDLookup
 		port.MessageIDGenerator
 	}
+	idempotency *coreidempotency.Coordinator
+	retention   coreidempotency.Retention
 }
 
 func NewHandler(rooms RoomService, sessions interface {
 	port.UserIDLookup
 	port.MessageIDGenerator
 }) *Handler {
-	return &Handler{rooms: rooms, sessions: sessions}
+	var coordinator *coreidempotency.Coordinator
+	if store, ok := sessions.(coreidempotency.Store); ok {
+		coordinator = coreidempotency.NewCoordinator(store)
+	}
+	return &Handler{rooms: rooms, sessions: sessions, idempotency: coordinator, retention: coreidempotency.RetentionFromEnv()}
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	fmt.Println("Received room request")
-
-	// Decode the request body into a struct
 	var req struct {
 		Type      string `json:"type"`
 		SessionID string `json:"sessionId"`
 	}
-	err := json.NewDecoder(r.Body).Decode(&req)
-	if err != nil {
-		http.Error(w, "Invalid request body", http.StatusBadRequest)
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeText(w, http.StatusBadRequest, "Invalid request body")
 		return
 	}
-
-	userId, err := h.sessions.GetUserIDFromSessionID(r.Context(), req.SessionID)
-	if err != nil {
-		http.Error(w, "Error occurred while fetching user ID", http.StatusInternalServerError)
+	if req.Type != "createRoom" {
+		writeText(w, http.StatusBadRequest, "Invalid request type")
 		return
 	}
-
-	switch req.Type {
-
-	case "createRoom":
-		var res string
-		res, err = createRoom(h.rooms, h.sessions, r.Context(), userId)
-
-		if err != nil {
-			http.Error(w, "Error occurred while getting room", http.StatusInternalServerError)
-			return
-		}
-
-		if res != "" {
-			response := serverresponse.CreateRoomResponse{
-				RoomID: res,
+	userID, err := h.sessions.GetUserIDFromSessionID(r.Context(), req.SessionID)
+	if err != nil {
+		writeText(w, http.StatusInternalServerError, "Error occurred while fetching user ID")
+		return
+	}
+	httpidempotency.Execute(
+		w, r, h.idempotency, "user:"+userID, req.Type,
+		struct{}{}, h.retention.Authenticated,
+		func() (string, error) { return h.sessions.GenerateMessageID(r.Context()) },
+		func(messageID string) (coreidempotency.Response, error) {
+			roomID, callErr := createRoom(h.rooms, r.Context(), userID, messageID)
+			if callErr != nil {
+				return coreidempotency.Response{}, callErr
 			}
-
-			w.Header().Set("Content-Type", "application/json")
-			json.NewEncoder(w).Encode(response)
-		} else {
-			http.Error(w, "Failed to create room", http.StatusUnauthorized)
-		}
-
-	default:
-
-		http.Error(w, "Invalid request type", http.StatusBadRequest)
-	}
+			if roomID == "" {
+				return textResponse(http.StatusUnauthorized, "Failed to create room"), nil
+			}
+			return coreidempotency.JSONResponse(http.StatusOK, serverresponse.CreateRoomResponse{RoomID: roomID}), nil
+		},
+		func(error) coreidempotency.Response { return textResponse(http.StatusInternalServerError, "Error occurred while getting room") },
+	)
 }
+
+func textResponse(status int, body string) coreidempotency.Response {
+	return coreidempotency.Response{Status: status, ContentType: "text/plain; charset=utf-8", Body: []byte(body + "\n")}
+}
+
+func writeText(w http.ResponseWriter, status int, body string) { coreidempotency.Write(w, textResponse(status, body)) }

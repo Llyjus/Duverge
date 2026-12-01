@@ -2,7 +2,6 @@ package room
 
 import (
 	"context"
-	"gateway/internal/service/html/port"
 	gen "gateway/proto/room/gen"
 )
 
@@ -30,17 +29,13 @@ func getRoomInfo(
 
 func joinRoom(
 	roomClient RoomService,
-	sessions port.MessageIDGenerator,
 	ctx context.Context,
 	roomID string,
 	userId string,
+	messageID string,
 ) (
 	bool,
 	error) {
-	messageID, err := sessions.GenerateMessageID(ctx)
-	if err != nil {
-		return false, err
-	}
 	req := &gen.JoinRoomRequest{
 		RoomId:    roomID,
 		UserId:    userId,
@@ -61,17 +56,13 @@ func joinRoom(
 
 func leaveRoom(
 	roomClient RoomService,
-	sessions port.MessageIDGenerator,
 	ctx context.Context,
 	roomID string,
 	userId string,
+	messageID string,
 ) (
 	bool,
 	error) {
-	messageID, err := sessions.GenerateMessageID(ctx)
-	if err != nil {
-		return false, err
-	}
 	req := &gen.LeaveRoomRequest{
 		RoomId:    roomID,
 		UserId:    userId,
@@ -92,17 +83,13 @@ func leaveRoom(
 
 func startGame(
 	roomClient RoomService,
-	sessions port.MessageIDGenerator,
 	ctx context.Context,
 	roomID string,
 	userID string,
+	messageID string,
 ) (
 	bool,
 	error) {
-	messageID, err := sessions.GenerateMessageID(ctx)
-	if err != nil {
-		return false, err
-	}
 	req := &gen.StartGameRequest{
 		RoomId:    roomID,
 		UserId:    userID,

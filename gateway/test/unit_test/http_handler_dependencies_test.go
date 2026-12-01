@@ -6,7 +6,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	internalerrors "gateway/internal/errors"
 	"gateway/internal/service/html/login"
@@ -15,26 +17,64 @@ import (
 	"gateway/internal/service/html/room/user"
 	prep "gateway/internal/service/html/room/userPreparation"
 	sessionlogin "gateway/internal/service/html/sessionLogin"
+	coreidempotency "gateway/internal/service/httpidempotency"
 	roompb "gateway/proto/room/gen"
 	userdatapb "gateway/proto/userdata/gen"
 )
 
 type httpStoreFake struct {
-	generateErr error
-	authID      string
-	userID      string
-	createdID   string
-	ctxValue    any
+	generateErr    error
+	authID         string
+	userID         string
+	createdID      string
+	createCalls    int
+	ctxValue       any
+	messageIDCalls int
+	idemMu         sync.Mutex
+	idemRecords    map[string]*coreidempotency.Record
+	completeErr    error
 }
 
 func (s *httpStoreFake) GenerateMessageID(ctx context.Context) (string, error) {
+	s.messageIDCalls++
 	s.ctxValue = ctx.Value(contextKey{})
 	if s.generateErr != nil {
 		return "", s.generateErr
 	}
 	return "message-id", nil
 }
+func (s *httpStoreFake) Begin(_ context.Context, scope, key, payloadHash string, retention time.Duration) (*coreidempotency.Record, bool, error) {
+	s.idemMu.Lock()
+	defer s.idemMu.Unlock()
+	if s.idemRecords == nil {
+		s.idemRecords = map[string]*coreidempotency.Record{}
+	}
+	redisKey := scope + ":" + key
+	if record := s.idemRecords[redisKey]; record != nil {
+		copy := *record
+		return &copy, false, nil
+	}
+	record := &coreidempotency.Record{RedisKey: redisKey, MessageID: "idem-message", PayloadHash: payloadHash, Status: coreidempotency.StatusProcessing, Retention: retention}
+	s.idemRecords[redisKey] = record
+	copy := *record
+	return &copy, true, nil
+}
+func (s *httpStoreFake) Complete(_ context.Context, record *coreidempotency.Record, status int, contentType string, body []byte) (*coreidempotency.Record, error) {
+	s.idemMu.Lock()
+	defer s.idemMu.Unlock()
+	if s.completeErr != nil {
+		return nil, s.completeErr
+	}
+	completed := *record
+	completed.Status = coreidempotency.StatusCompleted
+	completed.ResponseStatus = status
+	completed.ContentType = contentType
+	completed.ResponseBody = append([]byte(nil), body...)
+	s.idemRecords[record.RedisKey] = &completed
+	return &completed, nil
+}
 func (s *httpStoreFake) CreateSession(ctx context.Context, sessionID, accountID string) (string, error) {
+	s.createCalls++
 	s.ctxValue = ctx.Value(contextKey{})
 	s.createdID = sessionID + ":" + accountID
 	return sessionID, nil
@@ -51,11 +91,16 @@ func (s *httpStoreFake) GetUserIDFromSessionID(ctx context.Context, _ string) (s
 type contextKey struct{}
 
 type userDataFake struct {
-	loginErr error
-	ctxValue any
+	loginErr          error
+	ctxValue          any
+	loginCalls        int
+	messageIDs        []string
+	registrationCalls int
 }
 
 func (s *userDataFake) UserLogin(ctx context.Context, req *userdatapb.UserLoginRequest) (*userdatapb.UserLoginResponse, error) {
+	s.loginCalls++
+	s.messageIDs = append(s.messageIDs, req.GetMessageId())
 	s.ctxValue = ctx.Value(contextKey{})
 	if s.loginErr != nil {
 		return nil, s.loginErr
@@ -63,11 +108,15 @@ func (s *userDataFake) UserLogin(ctx context.Context, req *userdatapb.UserLoginR
 	return &userdatapb.UserLoginResponse{MessageId: req.MessageId, Result: true, SessionId: "sid"}, nil
 }
 func (s *userDataFake) UserRegistration(ctx context.Context, req *userdatapb.UserRegistrationRequest) (*userdatapb.UserRegistrationResponse, error) {
+	s.registrationCalls++
 	s.ctxValue = ctx.Value(contextKey{})
 	return &userdatapb.UserRegistrationResponse{MessageId: req.MessageId, Result: true}, nil
 }
 
-type roomServiceFake struct{ ctxValue any }
+type roomServiceFake struct {
+	ctxValue    any
+	createCalls int
+}
 
 func (s *roomServiceFake) record(ctx context.Context) { s.ctxValue = ctx.Value(contextKey{}) }
 func (s *roomServiceFake) GetRoomInfo(ctx context.Context, _ *roompb.GetRoomInfoRequest) (*roompb.GetRoomInfoResponse, error) {
@@ -76,7 +125,67 @@ func (s *roomServiceFake) GetRoomInfo(ctx context.Context, _ *roompb.GetRoomInfo
 }
 func (s *roomServiceFake) CreateRoom(ctx context.Context, _ *roompb.CreateRoomRequest) (*roompb.CreateRoomResponse, error) {
 	s.record(ctx)
+	s.createCalls++
 	return &roompb.CreateRoomResponse{RoomId: "room-id"}, nil
+}
+
+func TestLoginIdempotencyReplaysResponseAndRejectsPayloadReuse(t *testing.T) {
+	store := &httpStoreFake{}
+	users := &userDataFake{}
+	handler := login.NewHandler(users, store)
+	request := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(body))
+		req.Header.Set("Idempotency-Key", "login-key-1")
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, req)
+		return response
+	}
+	first := request(`{"type":"login","accountId":"alice","password":"pw"}`)
+	second := request(`{"type":"login","accountId":"alice","password":"pw"}`)
+	if first.Code != http.StatusOK || second.Code != first.Code || second.Body.String() != first.Body.String() {
+		t.Fatalf("login responses differ: first=(%d,%q), second=(%d,%q)", first.Code, first.Body.String(), second.Code, second.Body.String())
+	}
+	if users.loginCalls != 1 || store.messageIDCalls != 0 || len(users.messageIDs) != 1 || store.createCalls != 2 {
+		t.Fatalf("downstream calls=%d, standalone MessageID generations=%d, session writes=%d, IDs=%v; want one downstream call, two session writes and an atomically reserved ID", users.loginCalls, store.messageIDCalls, store.createCalls, users.messageIDs)
+	}
+	conflict := request(`{"type":"login","accountId":"alice","password":"different"}`)
+	if conflict.Code != http.StatusConflict || users.loginCalls != 1 {
+		t.Fatalf("payload reuse response=(%d,%q), UserData calls=%d; want 409 and one call", conflict.Code, conflict.Body.String(), users.loginCalls)
+	}
+}
+
+func TestPreauthScopesAndAuthenticatedUserScopesAreIsolated(t *testing.T) {
+	store := &httpStoreFake{}
+	users := &userDataFake{}
+	loginHandler := login.NewHandler(users, store)
+	for _, body := range []string{
+		`{"type":"login","accountId":"alice","password":"pw"}`,
+		`{"type":"register","accountId":"alice","password":"pw"}`,
+		`{"type":"login","accountId":"bob","password":"pw"}`,
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(body))
+		req.Header.Set("Idempotency-Key", "shared-key")
+		loginHandler.ServeHTTP(httptest.NewRecorder(), req)
+	}
+	if users.loginCalls != 2 || users.registrationCalls != 1 || len(store.idemRecords) != 3 {
+		t.Fatalf("preauth isolation calls login=%d register=%d records=%d; want 2, 1, 3", users.loginCalls, users.registrationCalls, len(store.idemRecords))
+	}
+
+	rooms := &roomServiceFake{}
+	roomHandler := user.NewHandler(rooms, store)
+	call := func() {
+		req := httptest.NewRequest(http.MethodPost, "/room/user", strings.NewReader(`{"type":"createRoom","sessionId":"sid"}`))
+		req.Header.Set("Idempotency-Key", "shared-key")
+		roomHandler.ServeHTTP(httptest.NewRecorder(), req)
+	}
+	store.userID = "alice-user"
+	call()
+	call()
+	store.userID = "bob-user"
+	call()
+	if rooms.createCalls != 2 {
+		t.Fatalf("room create calls=%d, want one per authenticated user", rooms.createCalls)
+	}
 }
 func (s *roomServiceFake) JoinRoom(ctx context.Context, _ *roompb.JoinRoomRequest) (*roompb.JoinRoomResponse, error) {
 	s.record(ctx)

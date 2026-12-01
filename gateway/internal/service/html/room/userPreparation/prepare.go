@@ -2,23 +2,18 @@ package userpreparation
 
 import (
 	"context"
-	"gateway/internal/service/html/port"
 	gen "gateway/proto/room/gen"
 )
 
 func setPreparation(
 	roomClient RoomService,
-	sessions port.MessageIDGenerator,
 	ctx context.Context,
 	roomID string,
 	userId string,
-	targetStatus bool) (
+	targetStatus bool,
+	messageID string) (
 	bool,
 	error) {
-	messageID, err := sessions.GenerateMessageID(ctx)
-	if err != nil {
-		return false, err
-	}
 	req := &gen.SetPreparationRequest{
 		RoomId:       roomID,
 		UserId:       userId,
