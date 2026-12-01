@@ -204,6 +204,8 @@ Peak gauges reset when UserData restarts. A short load phase may finish between 
 
 Base URL: `http://127.0.0.1:26526`. Send JSON requests with `Content-Type: application/json`.
 
+State-changing requests may include an `Idempotency-Key` header (1–200 characters, without leading or trailing whitespace). Reuse the same key only when retrying the same logical request. The Gateway stores an HMAC of the canonical request, rejects a different payload with `409 Conflict`, and replays the original HTTP status and body after completion. Login keys are isolated by operation and account; authenticated mutations are isolated by the UserID resolved from the session. Passwords and session IDs are not included in Redis keys or payload hashes. A completed login response, including its session ID, remains in Redis only for the login idempotency TTL. Omitting the header preserves legacy behavior and does not deduplicate retries.
+
 | Method | Path | Purpose |
 |---|---|---|
 | `GET` | `/health` | Liveness response (`200 ok`) |
@@ -235,6 +237,8 @@ Successful login returns an opaque session ID:
 ```
 
 For `POST /login`, malformed input returns `400`, duplicate registration or invalid login credentials return `401`, and a recognized downstream deadline error returns `503 Request timed out`. If the UserData gRPC service is unavailable, both registration and login return `503 UserData service unavailable`. Other unexpected UserData or Redis failures return `500`. The route timeout middleware only cancels the request context; it does not automatically write a `503` response.
+
+Send `Idempotency-Key: <client-generated-key>` to replay a registration or login result after a lost response. Login keys are scoped to the operation and `accountId`; register and login with the same key do not collide. Login records are retained for 15 minutes by default and registration records for 30 days. A same-key request with different account/password/type receives `409`. UserData stores only the login result in MySQL. If Gateway retries after UserData completed but before Gateway cached the response, UserData generates a fresh session ID and Gateway replaces the account's current Redis session. Completed HTTP login responses are cached in Redis for the configured login TTL. Configure `HTTP_IDEMPOTENCY_HMAC_KEY`; Compose falls back to `MYSQL_PASSWORD` for local setups. Set a high-entropy secret in deployed environments and keep it stable while replay records exist, since rotation changes request HMACs. Restrict Redis access.
 
 ### Validate session
 
@@ -277,6 +281,8 @@ Set ready state:
 ```
 
 The response is `{"status":true}` or `{"status":false}`.
+
+Create, join, leave, start-game and preparation mutations accept the same `Idempotency-Key` header. The key is scoped to the authenticated UserID obtained from `sessionId`; the session token itself is excluded from the payload hash. Completed responses are retained for 24 hours by default. Reuse the key with a different operation or business payload to receive `409 Conflict`. `getRoomInfo`, `/login_session`, and the internal `/room/endGame` callback are not covered by this client idempotency API. Omitting the header keeps legacy behavior.
 
 End-game callback:
 
@@ -346,6 +352,10 @@ TCP has separate authentication, idle-read, operation and write deadlines. Overr
 | Environment variable | Default | Meaning |
 |---|---:|---|
 | `GATEWAY_REQUEST_TIMEOUT` | `10s` | Total budget for one HTTP request |
+| `HTTP_IDEMPOTENCY_LOGIN_TTL` | `15m` | Completed login idempotency record retention |
+| `HTTP_IDEMPOTENCY_REGISTER_TTL` | `720h` | Completed registration idempotency record retention |
+| `HTTP_IDEMPOTENCY_MUTATION_TTL` | `24h` | Completed authenticated mutation record retention |
+| `HTTP_IDEMPOTENCY_HMAC_KEY` | `MYSQL_PASSWORD` in Compose | Key the canonical request HMAC stored for payload validation |
 | `GATEWAY_GRPC_RETRY_MAX_ATTEMPTS` | `3` | Total attempts for safe downstream gRPC calls, including the first |
 | `GATEWAY_GRPC_RETRY_INTERVAL` | `200ms` | Delay between retries of safe downstream calls |
 | `GATEWAY_TCP_UNAUTHENTICATED_TIMEOUT` | `10s` | Time to authenticate after TCP connect |
@@ -371,7 +381,7 @@ Recreate Gateway to apply changes:
 docker compose up -d --build gateway
 ```
 
-Gateway retries `UNAVAILABLE` for UserData login and Room info lookup, which are safe to repeat. The delay defaults to 200 ms and the maximum is 3 total attempts, within the original request context deadline. Registration and room mutations are not automatically retried. Room mutations carry a Message ID for duplicate-state checking, but a new HTTP request currently gets a new ID, so this does not deduplicate client retries. `DEADLINE_EXCEEDED` and other status codes are not retried.
+Gateway retries `UNAVAILABLE` for UserData login and Room info lookup, which are safe to repeat. The delay defaults to 200 ms and the maximum is 3 total attempts, within the original request context deadline. Registration and room mutations are not automatically retried by the gRPC retry policy. For HTTP client retries, sending the same `Idempotency-Key` reuses the original MessageID and replays or recovers the original response; requests without that header retain the legacy behavior and are not deduplicated. `DEADLINE_EXCEEDED` and other status codes are not retried automatically.
 
 ## HTTP routing and dependency injection
 
@@ -401,12 +411,14 @@ Room mutation RPCs (`CreateRoom`, `JoinRoom`, `LeaveRoom`, `SetPreparation`, `St
 | `room:<roomId>` | Room JSON | No expiration; deleted when the room becomes empty |
 | `message_id:<uuid>` | `uncompleted` / `processing` / `completed`; UserData and Room atomically claim as `processing` | 1 hour; processing preserves the TTL and completion resets it to 1 hour |
 | `message_id_lease:<uuid>` | UserData or Room owner token and `lease_until` timestamp | Same expiration as the reservation key; lease is 30 seconds |
+| `idempotency:<sha256(scope, key)>` | HTTP idempotency JSON record; no raw client key or credentials | No expiry while `PROCESSING`; completed TTL depends on endpoint |
+| `message_result:<uuid>` | Room's original mutation response payload | 24 hours |
 
 User statuses include `in_lobby`, `in_room` and `in_game`. Room statuses include `waiting`, `in_game` and `finished`.
 
 ### UserData Message ID workflow
 
-Gateway creates a UUID for each registration or login request and reserves it with Redis `SET NX`:
+For requests carrying `Idempotency-Key`, Gateway atomically creates the idempotency record and reserves its internal UUID MessageID. Requests without the header keep the legacy flow, which creates a UUID and reserves it with Redis `SET NX`:
 
 ```text
 key:   message_id:<uuid>
@@ -414,13 +426,13 @@ value: uncompleted
 TTL:   1 hour
 ```
 
-Gateway sends that same ID in the UserData gRPC request. `UserService` first checks MySQL for a completed `messages` row. If one exists, it repairs Redis to `completed` and rejects the duplicate. Otherwise it atomically claims the Redis key before looking up the user or running BCrypt:
+Gateway sends that same ID in the UserData gRPC request. `UserService` first checks MySQL for a completed `messages` row. If one exists, it replays the stored result and repairs Redis to `completed`. Otherwise it atomically claims the Redis key before looking up the user or running BCrypt:
 
 | Redis state | UserData behavior | gRPC result |
 |---|---|---|
 | `uncompleted` | Atomically change to `processing`, then continue | Normal response if processing succeeds; business outcomes such as bad credentials may still be `result=false` |
 | `processing` | Reject a concurrent request | `ABORTED` |
-| `completed` | Reject it as already processed | `ALREADY_EXISTS` |
+| `completed` with a stored result | Return the stored result | Normal RPC response |
 | Key missing, blank ID, or any other value | Reject the invalid state | `FAILED_PRECONDITION` |
 
 For a new registration, UserData hashes the password before opening the database transaction. It then inserts the user and the `messages` row in one MySQL transaction. If the account already exists, it records the request Message ID in a transaction and returns `result=false`. A concurrent account insert is resolved by the unique `uk_users_account_id` constraint; only that constraint is treated as an account conflict.
@@ -431,9 +443,9 @@ The business work and its `messages` completion row commit in MySQL before Redis
 
 The `messages.message_id` column has the unique constraint `uk_messages_id`. Redis serializes concurrent UserData requests by atomically changing `uncompleted` to `processing`; MySQL does not acquire a processing claim. Its unique constraint remains a data-integrity guard, and a registration transaction that cannot insert its Message row also rolls back the new user.
 
-The MySQL commit and Redis status update are separate operations, not one distributed transaction. If MySQL commits and the subsequent Redis update fails, Redis remains `processing`; a retry finds the completed MySQL row first, repairs Redis to `completed`, and returns `ALREADY_EXISTS` without rerunning business work. UserData stores a separate lease key with an owner token and absolute `lease_until` timestamp. It renews the 30-second lease every 10 seconds; if the process crashes, another UserData request can atomically take over after `lease_until`, then proceed only if MySQL still has no completion row. Also, `completed` requests are rejected rather than receiving the original response: the current Message table stores only the ID and creation time, not a response or login session. Therefore this is duplicate execution protection, not response replay. Gateway retries UserData login on `UNAVAILABLE` using the same request ID; if the first attempt committed but its response was lost, the retry can receive `ALREADY_EXISTS` instead of the original login response. The current HTTP handler maps this and `FAILED_PRECONDITION` to its generic error response.
+The MySQL commit and Redis status update are separate operations, not one distributed transaction. If MySQL commits and the subsequent Redis status update fails, a retry finds the completed MySQL row first, restores Redis completion, and replays the stored business result without repeating registration or password verification. The `messages` row stores operation type and result. On a recovered successful login, UserData creates a fresh session ID; Gateway writes it as the account's current Redis session. Gateway's completed HTTP record caches the HTTP status, content type and body for the endpoint's retention period. MySQL Message rows are cleaned up after 31 days, which covers the default 30-day registration replay period.
 
-Gateway initially reserves each Message ID for 1 hour. UserData and Room preserve the existing TTL while the ID is `processing`, and reset it to 1 hour when they mark it `completed`. Either service can reclaim an expired lease while the reservation key still exists. Uncompleted IDs expire one hour after Gateway creates them; completed IDs expire one hour after completion. The one-day MySQL Message cleanup method is not scheduled and does not control Redis key expiry.
+Gateway initially reserves each Message ID for 1 hour. UserData and Room preserve the existing TTL while the ID is `processing`, and reset it to 1 hour when they mark it `completed`. Either service can reclaim an expired lease while the reservation key still exists. Uncompleted IDs expire one hour after Gateway creates them; completed IDs expire one hour after completion. UserData cleans MySQL Message rows older than 31 days every day at 03:00; this schedule does not control Redis key expiry.
 
 ### Room Message ID workflow
 
@@ -446,17 +458,17 @@ The Room service's `IdempotencyService` uses `WATCH` on both the status and leas
 | `uncompleted` | Atomically change to `processing` and write a 30-second lease, then run the mutation; set `completed` and delete the lease after success | Normal RPC response |
 | `processing` with expired lease | Atomically replace the owner token and `lease_until`, then run the mutation | Normal RPC response |
 | `processing` | Reject a concurrent request with the same ID; it does not run the mutation | `ABORTED` |
-| `completed` | Reject the repeated ID | `ALREADY_EXISTS` |
+| `completed` with a retained result | Return the original mutation result | Normal RPC response |
 | Key missing, blank ID, or any other value | Do not run the mutation | `FAILED_PRECONDITION` |
 | Redis unavailable | Do not run the mutation, or report claim/completion failure | `UNAVAILABLE` |
 
 This applies to create, join, leave, preparation, start-game and end-game operations. Room info lookup is read-only and does not use Message IDs. If the Room operation returns an error, Room atomically releases the claim back to `uncompleted`.
 
-The claim is atomic, so only one concurrent request with a given ID runs the mutation. Each mutation transaction watches the lease key and checks its owner token and deadline; Room room/user-state changes, `processing` → `completed`, and lease deletion are committed together. A process crash after claiming leaves `processing` until the 30-second lease expires; the next request can take over, provided the reservation key has not expired. Completed requests are rejected; Room does not store or replay the first response. Gateway generates a fresh ID for each new HTTP request, so retrying the HTTP request is not deduplicated by this mechanism. Gateway does not automatically retry Room mutations.
+The claim is atomic, so only one concurrent request with a given ID runs the mutation. Each mutation transaction watches the lease key and checks its owner token and deadline; Room room/user-state changes, `processing` → `completed`, lease deletion and a `message_result:<uuid>` response value are committed together. A process crash after claiming leaves `processing` until the 30-second lease expires; the next request can take over, provided the reservation key has not expired. A repeated completed MessageID returns the stored response for 24 hours. HTTP clients can recover the original mutation response after a Gateway crash by retrying with the same `Idempotency-Key`; the Gateway reuses the original MessageID. This does not claim distributed exactly-once execution across Redis and MySQL.
 
 ### MySQL
 
-The `users` table stores an auto-increment ID, unique account ID and BCrypt password hash. The `messages` table stores a unique Message ID and its creation time for registration/login transaction tracking. `MessageService` has a method to delete records older than one day, but the current code does not schedule or call it automatically. JPA currently uses `ddl-auto: update` for development; production should use managed schema migrations. UserData uses `MYSQL_DATABASE`, `MYSQL_USER` and `MYSQL_PASSWORD` from Compose.
+The `users` table stores an auto-increment ID, unique account ID and BCrypt password hash. The `messages` table stores a unique Message ID and the operation type/result needed to replay registration and login outcomes. It does not store session IDs. UserData deletes Message rows older than 31 days in a daily 03:00 cleanup. JPA currently uses `ddl-auto: update` for development; production should use managed schema migrations. UserData uses `MYSQL_DATABASE`, `MYSQL_USER` and `MYSQL_PASSWORD` from Compose.
 
 ## MySQL pool and query timeouts
 
@@ -551,7 +563,7 @@ go test ./test/integration_test -count=1 \
 go tool cover -func=/tmp/room-integration.cover
 ```
 
-Room unit and integration tests use an in-process Redis emulator by default and need no Redis daemon. Room integration tests also exercise the gRPC handlers through an in-memory transport, including lifecycle calls, leave-room cleanup, message replay rejection, failed-operation retry state, and disconnect room lookup. The emulator does not replace validation against a real Redis server. To do that, set `RESILIENCE_REDIS_ADDR` to an isolated test Redis; tests use unique keys and clean them up. The coverage commands are scoped to the Room service, operation, and function packages, not the whole Room module. Do not point tests at production or a shared development Redis. The `gateway/test/k6/benchmark.js` script requires a k6 build that includes the `k6/x/tcp` extension. It creates persistent test accounts; use a fresh `RUN_ID` for each run and clean only the generated test data afterward.
+Room unit and integration tests use an in-process Redis emulator by default and need no Redis daemon. Room integration tests also exercise the gRPC handlers through an in-memory transport, including lifecycle calls, leave-room cleanup, message result replay, failed-operation retry state, and disconnect room lookup. The emulator does not replace validation against a real Redis server. To do that, set `RESILIENCE_REDIS_ADDR` to an isolated test Redis; tests use unique keys and clean them up. The coverage commands are scoped to the Room service, operation, and function packages, not the whole Room module. Do not point tests at production or a shared development Redis. The `gateway/test/k6/benchmark.js` script requires a k6 build that includes the `k6/x/tcp` extension. It creates persistent test accounts; use a fresh `RUN_ID` for each run and clean only the generated test data afterward.
 
 The heartbeat black-box script is:
 

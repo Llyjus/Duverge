@@ -240,6 +240,8 @@ http://127.0.0.1:26526
 Content-Type: application/json
 ```
 
+状态变更请求可以携带 `Idempotency-Key`（1–200 个字符，首尾不能有空格）。同一个逻辑请求重试时复用原 key；新请求使用新 key。Gateway 对规范化请求计算 HMAC，同 key 不同请求体返回 `409 Conflict`，已完成请求重放原 HTTP 状态码和响应体。登录 key 按操作类型和账号隔离；已认证变更按 Gateway 从 session 解析出的 UserID 隔离。密码和 session token 不写入 Redis 幂等 key 或 payload hash；已完成的登录响应（含 session ID）只在 Redis 保留配置的登录 TTL。未提供 header 时保留旧行为，不去重重试。
+
 ### `GET /health`
 
 服务存活检查，不依赖认证。
@@ -318,6 +320,8 @@ ok
 | `500` | 其他 UserData、Redis 或 session 创建错误 |
 
 登录成功后，Gateway 会在 Redis 创建两个 7 天 TTL 的 session key，并创建一个 30 秒 TTL 的用户状态 key（详见 [Redis 数据字典](#redis-数据字典)）。
+
+可为登录或注册请求增加 `Idempotency-Key`，以便在响应丢失后重放结果。登录 key 按 `type` 和 `accountId` 隔离；登录和注册使用相同 key 不会冲突。默认登录记录保留 15 分钟，注册记录保留 30 天。相同 key 搭配不同账号、密码或操作类型会返回 `409`。UserData 的 MySQL Message 只记录登录结果，不保存 session ID。若 Gateway 在 UserData 完成后、HTTP 响应缓存前崩溃，重试时 UserData 会生成新的 session ID，Gateway 会替换该账号当前 Redis session。已完成的 HTTP 登录响应在 Redis 中保留到登录记录过期。`HTTP_IDEMPOTENCY_HMAC_KEY` 用于计算请求 HMAC；本地 Compose 未配置时沿用 `MYSQL_PASSWORD`，部署环境应配置高熵密钥并限制 Redis 访问。密钥应在回放记录有效期间保持稳定，轮换会导致 payload HMAC 不匹配。
 
 ### `POST /login_session`
 
@@ -473,6 +477,8 @@ ok
 ```
 
 约束：用户必须在房间内，房间必须处于 `waiting`。重复设置 `true` 是幂等的；设置 `false` 会取消准备。
+
+创建、加入、离开、开始游戏和设置准备状态等变更支持 `Idempotency-Key`。key 按 session 验证后解析出的 UserID 隔离；session token 不参与 payload hash。完成记录默认保留 24 小时。相同 key 用于不同操作或业务参数会返回 `409 Conflict`。`getRoomInfo`、`/login_session` 和内部回调 `/room/endGame` 不在此客户端幂等范围内；缺少 header 时继续使用旧行为。
 
 ### `POST /room/endGame`
 
@@ -714,6 +720,10 @@ TCP 连接分别设置认证前等待、空闲读取、单次操作和写入超�
 | 环境变量 | 默认值 | 作用 |
 |---|---:|---|
 | `GATEWAY_REQUEST_TIMEOUT` | `10s` | 每个 HTTP 请求的总预算 |
+| `HTTP_IDEMPOTENCY_LOGIN_TTL` | `15m` | 登录 HTTP 完成记录保留时间 |
+| `HTTP_IDEMPOTENCY_REGISTER_TTL` | `720h` | 注册 HTTP 完成记录保留时间 |
+| `HTTP_IDEMPOTENCY_MUTATION_TTL` | `24h` | 已认证变更 HTTP 完成记录保留时间 |
+| `HTTP_IDEMPOTENCY_HMAC_KEY` | Compose 中默认使用 `MYSQL_PASSWORD` | 对规范化请求计算 HMAC，校验同 key 的请求内容 |
 | `GATEWAY_GRPC_RETRY_MAX_ATTEMPTS` | `3` | 可安全重试的下游 gRPC 调用总尝试次数，包含第一次 |
 | `GATEWAY_GRPC_RETRY_INTERVAL` | `200ms` | 可安全重试的下游调用之间的等待间隔 |
 | `GATEWAY_TCP_UNAUTHENTICATED_TIMEOUT` | `10s` | TCP 建连后完成认证的最长时间 |
@@ -739,7 +749,7 @@ GATEWAY_TCP_WRITE_TIMEOUT=5s
 docker compose up -d --build gateway
 ```
 
-Gateway 对 UserData 登录和 Room 信息查询遇到 `UNAVAILABLE` 时重试；这两种操作可以安全重复。默认间隔为 200ms，最多尝试 3 次（包含首次调用），并受原请求的 context deadline 限制。注册和房间状态变更不会自动重试。Room 变更请求带有 Message ID 状态校验，但每个新的 HTTP 请求都会生成新 ID，因此不能去重 HTTP 客户端重试。`DEADLINE_EXCEEDED` 和其他状态码不会触发重试。
+Gateway 对 UserData 登录和 Room 信息查询遇到 `UNAVAILABLE` 时重试；这两种操作可以安全重复。默认间隔为 200ms，最多尝试 3 次（包含首次调用），并受原请求的 context deadline 限制。gRPC 重试策略不会自动重试注册和房间变更。HTTP 客户端使用相同 `Idempotency-Key` 重试时，Gateway 会复用原 MessageID 并重放或恢复原响应；未携带该 header 时继续旧行为，不去重重试。`DEADLINE_EXCEEDED` 和其他状态码不会触发自动重试。
 
 ## HTTP 路由与依赖注入
 
@@ -906,10 +916,12 @@ Room 使用 Redis `WATCH`/事务更新 `room:<roomId>` 和相关 `user_status:<u
 | `room:<roomId>` | JSON String | 永久 | Room | Gateway/Room |
 | `message_id:<uuid>` | String（`uncompleted` / `processing` / `completed`；UserData/Room 执行期间原子抢占为 `processing`） | 1 小时；processing 期间保留原 TTL，完成时重置为 1 小时 | Gateway 创建、UserData/Room 更新 | UserData/Room |
 | `message_id_lease:<uuid>` | UserData 或 Room 的 owner token 与 `lease_until` 时间戳 | 与预留 key 同时过期；租约为 30 秒 | UserData/Room | UserData/Room |
+| `idempotency:<sha256(scope, key)>` | HTTP 幂等 JSON 记录；不含原始 key 或密码 | `PROCESSING` 不过期；完成后按端点策略过期 | Gateway | Gateway |
+| `message_result:<uuid>` | Room 变更操作的原始响应值 | 24 小时 | Room | Room |
 
 ### UserData Message ID 状态与事务流程
 
-Gateway 收到注册或登录请求后，为这次 gRPC 操作生成 UUID，并用 Redis `SET NX` 原子预留：
+带 `Idempotency-Key` 的请求由 Gateway 原子创建 HTTP 幂等记录并预留内部 UUID MessageID。没有 header 的请求保留旧流程，为每次 gRPC 操作生成 UUID 并用 Redis `SET NX` 原子预留：
 
 ```text
 key:   message_id:<uuid>
@@ -917,13 +929,13 @@ value: uncompleted
 TTL:   1 小时
 ```
 
-Gateway 把同一个 ID 放进 UserData 的 gRPC 请求。请求到达后，`UserService` 先查询 MySQL 是否已有该 ID 的完成记录；若有，则修复 Redis 为 `completed` 并拒绝重复请求。若没有，则原子抢占 Redis key，再查询用户或执行 BCrypt：
+Gateway 把同一个 ID 放进 UserData 的 gRPC 请求。请求到达后，`UserService` 先查询 MySQL 是否已有该 ID 的完成记录；若有，则重放已持久化的注册/登录结果并修复 Redis 为 `completed`，不会重复执行用户操作。若没有，则原子抢占 Redis key，再查询用户或执行 BCrypt：
 
 | Redis 状态 | UserData 行为 | gRPC 结果 |
 |---|---|---|
 | `uncompleted` | 原子改为 `processing` 后继续处理 | 处理后返回正常响应；例如密码错误仍可能是 `result=false` |
 | `processing` | 拒绝同 ID 的并发请求 | `ABORTED` |
-| `completed` | 拒绝重复处理 | `ALREADY_EXISTS` |
+| `completed` 且结果仍保留 | 返回已保存的操作结果 | 正常 RPC 响应 |
 | key 不存在、ID 为空或其他状态 | 拒绝无效状态 | `FAILED_PRECONDITION` |
 
 注册流程：
@@ -944,11 +956,11 @@ Gateway 把同一个 ID 放进 UserData 的 gRPC 请求。请求到达后，`Use
 
 MySQL 中业务操作与 `messages` 完成记录先一起提交，随后才把 Redis 改为 `completed`。Message ID 缺失或 Redis 状态不合法时，请求会在用户查询和 BCrypt 前失败。BCrypt、数据库操作或事务提交失败时，UserData 会把自己抢占的 Redis 状态释放回 `uncompleted`，并保留剩余 TTL；事务回滚时，`users`/`messages` 写入也会一起回滚。
 
-Redis 通过 `uncompleted → processing` 原子抢占并发请求，MySQL 不负责抢占，只保存已完成记录；`uk_messages_id` 仍作为数据完整性保护。如果 MySQL 已提交、随后 Redis 更新失败，Redis 保持 `processing`。重试会先查到 MySQL 完成记录，将 Redis 修复为 `completed`，然后以 `ALREADY_EXISTS` 拒绝，不会重复执行业务。UserData 另存租约 key，包含 owner token 和绝对 `lease_until` 时间戳；运行期间每 10 秒续租 30 秒。若进程崩溃，租约到期后另一个 UserData 请求可原子接管，并在 MySQL 确认没有完成记录后继续执行。
+Redis 通过 `uncompleted → processing` 原子抢占并发请求，MySQL 不负责抢占，只保存已完成记录；`uk_messages_id` 仍作为数据完整性保护。如果 MySQL 已提交、随后 Redis 更新失败，Redis 保持 `processing`。重试会先查到 MySQL 完成记录，重放数据库中保存的操作结果，并将 Redis 修复为 `completed`，不会重复执行业务。UserData 另存租约 key，包含 owner token 和绝对 `lease_until` 时间戳；运行期间每 10 秒续租 30 秒。若进程崩溃，租约到期后另一个 UserData 请求可原子接管，并在 MySQL 确认没有完成记录后继续执行。
 
-当前 `messages` 表只保存唯一 Message ID 和创建时间，不保存业务响应或登录 session。因此 `completed` 的重复请求会返回 gRPC `ALREADY_EXISTS`，不会返回第一次的结果；这提供了重复执行保护，还不是完整的响应重放式幂等。Gateway 对 UserData 登录的 `UNAVAILABLE` 会用同一个 Message ID 重试；若第一次其实已经提交、只是响应丢失，重试会遇到 `ALREADY_EXISTS`。Gateway 当前没有为 `ALREADY_EXISTS` 或 `FAILED_PRECONDITION` 设置专门的 HTTP 映射，会走通用错误响应。
+`messages` 表保存操作类型和结果，不保存 session ID。MySQL 完成记录是 UserData 的恢复依据；如果记录已被清理，就无法从该 MessageID 重建结果。重放成功登录时 UserData 会生成新 session ID，Gateway 将其写为账号当前的 Redis session。Gateway 已完成的 HTTP 幂等记录会按端点策略缓存原 HTTP 状态码和响应体。注册/登录仍是 MySQL 与 Redis 的分步提交，不构成跨 Redis/MySQL 的分布式事务。
 
-Gateway 创建 Message ID 时设置 1 小时 TTL；UserData 或 Room 将状态设为 `processing` 时保留原 TTL，设为 `completed` 时把 TTL 重置为 1 小时。只要预留 key 仍存在，UserData 和 Room 都能接管已过期的租约。未完成 ID 从 Gateway 创建起一小时后过期，已完成 ID 从完成时起一小时后过期。MySQL 的一天前 Message 清理方法不控制 Redis key 的过期时间。
+Gateway 创建 Message ID 时设置 1 小时 TTL；UserData 或 Room 将状态设为 `processing` 时保留原 TTL，设为 `completed` 时把 TTL 重置为 1 小时。只要预留 key 仍存在，UserData 和 Room 都能接管已过期的租约。未完成 ID 从 Gateway 创建起一小时后过期，已完成 ID 从完成时起一小时后过期。UserData 每天 03:00 清理超过 31 天的 MySQL Message 记录；这不会改变 Redis key 的 TTL。
 
 ### Room Message ID 状态流程
 
@@ -961,13 +973,13 @@ Room service 层的 `IdempotencyService` 使用 `WATCH` 同时监视状态 key �
 | `uncompleted` | 原子改为 `processing` 并写入 30 秒租约后执行变更；成功后改为 `completed` 并删除租约 | 正常 RPC 响应 |
 | `processing` 且租约已过期 | 原子替换 owner token 和 `lease_until` 后执行变更 | 正常 RPC 响应 |
 | `processing` | 拒绝相同 ID 的并发请求，不执行变更 | `ABORTED` |
-| `completed` | 拒绝重复 ID | `ALREADY_EXISTS` |
+| `completed` 且结果仍保留 | 返回已保存的操作结果 | 正常 RPC 响应 |
 | key 不存在、ID 为空或其他状态 | 不执行变更 | `FAILED_PRECONDITION` |
 | Redis 不可用 | 不执行变更，或报告抢占/完成状态写入失败 | `UNAVAILABLE` |
 
 该流程覆盖创建房间、加入、离开、设置准备状态、开始游戏和结束游戏。`GetRoomInfo` 是只读操作，不使用 Message ID。Room 业务操作返回错误时，会原子释放抢占并恢复为 `uncompleted`。
 
-相同 ID 的并发请求通过租约抢占保证只有一个会执行 Room 变更。每个变更事务都会监视租约 key 并校验 owner token 与截止时间；房间/用户状态变更、`processing` → `completed` 和删除租约会一起提交。若进程在抢占后崩溃，`processing` 会保留到 30 秒租约过期；只要预留 key 仍存在，后续请求即可接管。Room 不保存或重放第一次的响应。Gateway 每次收到新的 HTTP 请求都会生成新的 ID，因此 HTTP 客户端重试不会被这个机制去重。Gateway 当前也不会自动重试 Room 变更 RPC。
+相同 ID 的并发请求通过租约抢占保证只有一个会执行 Room 变更。每个变更事务都会监视租约 key 并校验 owner token 与截止时间；房间/用户状态变更、`processing` → `completed`、删除租约和写入 `message_result:<uuid>` 会一起提交。若进程在抢占后崩溃，`processing` 会保留到 30 秒租约过期；只要预留 key 仍存在，后续请求即可接管。完成结果保留 24 小时，Room 对重复 MessageID 返回原结果。HTTP 客户端使用相同 Idempotency-Key 重试时，Gateway 会复用原 MessageID，从而可在 Gateway 崩溃后恢复结果。该机制不代表 Redis 与 MySQL 之间具备分布式 exactly-once 保证。
 
 ## MySQL 数据字典
 
@@ -994,8 +1006,10 @@ Room service 层的 `IdempotencyService` 使用 `WATCH` 同时监视状态 key �
 | `id` | BIGINT，自增，主键 | JPA `IDENTITY` 主键 |
 | `message_id` | VARCHAR，唯一约束 `uk_messages_id` | Gateway 为每个注册/登录 gRPC 请求生成的 UUID |
 | `created_at` | DATETIME | 该请求 Message 记录的创建时间 |
+| `operation_type` | VARCHAR，可空 | 可重放结果所属的 `login` 或 `register` 操作 |
+| `operation_result` | BOOLEAN，可空 | 原始登录/注册布尔结果 |
 
-`MessageService` 提供删除一天前记录的方法，但当前代码没有自动调度或调用该清理方法。当前 UserData 只通过 gRPC 暴露注册和登录，不提供用户查询、修改密码或删除用户的公开 API。
+`MessageService` 每天 03:00 清理 31 天前的 Message 记录，覆盖默认 30 天注册回放期限。当前 UserData 只通过 gRPC 暴露注册和登录，不提供用户查询、修改密码或删除用户的公开 API。
 
 ## MySQL 连接池与查询超时
 
