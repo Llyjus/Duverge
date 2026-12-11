@@ -2,7 +2,7 @@
 
 [English](README.md) | [中文](README_ch.md)
 
-Duverge is an experimental multiplayer game backend. It contains a Go Gateway, a Go Room service, a Java/Spring UserData service, Redis and MySQL. Prometheus and Grafana are included in Docker Compose for service and load-test monitoring.
+Duverge is an experimental multiplayer game backend. It contains a Go Gateway, a Go Room service, an initial Go Game gRPC server, a Java/Spring UserData service, Redis and MySQL. Prometheus and Grafana are included in Docker Compose for service and load-test monitoring.
 
 > This project is under active development. The API, storage format and operational behavior documented here describe the current code, not a stable production contract.
 
@@ -35,10 +35,13 @@ Prometheus ──scrapes──> Gateway :9091, Room :9091, UserData :9091
 Grafana ──────────────> Prometheus
 ```
 
+Game runs as a standalone gRPC server on `:50051`; its Gateway connection is planned but not implemented yet.
+
 | Compose service | Technology | Ports | Responsibility |
 |---|---|---|---|
 | `gateway` | Go | HTTP `26526`, TCP `26527`, metrics `9091` (internal) | External API, sessions, TCP auth/chat/heartbeat, room HTTP routes |
 | `room` | Go | gRPC `26528`, metrics `9091` (internal) | Room membership, ready state and game state |
+| `game` | Go | gRPC `50051` (standalone; not in Compose) | Minimal `GameService.Connect` stream receiver; no game logic yet |
 | `userdata` | Java 25 / Spring Boot | gRPC `26529`, metrics `9091` (host-bound to `127.0.0.1`) | Registration, BCrypt password verification and database access |
 | `redis` | Redis | `6379` | Sessions, online user status and room state |
 | `mysql` | MySQL 8.4 | `3306` | User records |
@@ -47,7 +50,7 @@ Grafana ──────────────> Prometheus
 | `adminer` | Adminer | `8080` | Development database UI |
 | `redisinsight` | RedisInsight | `5540` | Development Redis UI |
 
-Services use Compose DNS names internally: `gateway`, `room`, `userdata`, `redis`, and `mysql`. The optional `game` service is not enabled; TCP `game` messages remain a placeholder.
+Services use Compose DNS names internally: `gateway`, `room`, `userdata`, `redis`, and `mysql`. The Game gRPC server can be run standalone, but is not enabled in Compose or connected to Gateway yet; Gateway TCP `game` messages remain a placeholder.
 
 ## Quick start
 
@@ -347,6 +350,17 @@ Gateway connects to UserData at `userdata:26529` and Room at `room:26528` inside
 
 UserData RPCs are `UserRegistration` and `UserLogin`, defined in [`proto/user_info/login.proto`](proto/user_info/login.proto). Room RPCs are `GetRoomInfo`, `CreateRoom`, `JoinRoom`, `LeaveRoom`, `SetPreparation`, `StartGame` and `EndGame`, defined in [`proto/room/room_4_gateway.proto`](proto/room/room_4_gateway.proto).
 
+### Game server (standalone)
+
+The Game module currently provides a minimal gRPC server with the bidirectional `GameService.Connect` stream. It accepts Gateway messages and logs their IDs at Debug level; it does not send business responses or implement game logic. The server is not yet wired to the Gateway or enabled in Compose.
+
+```bash
+cd game
+go run ./cmd/game
+```
+
+By default it reads [`game/config/config.yaml`](game/config/config.yaml) and listens on `0.0.0.0:50051`. Set `GAME_CONFIG` to use another YAML config path. The server supports graceful shutdown on SIGINT/SIGTERM. Build it with `cd game && go build ./...`. The stream contract and message definitions are documented in [`game/proto/README.md`](game/proto/README.md).
+
 ## Storage
 
 ### Redis
@@ -438,7 +452,7 @@ Run black-box and load tests only against an isolated development stack. The K6 
 - `/room/endGame` has no internal authentication.
 - TCP connection state is held in one Gateway process's memory and is not shared across replicas.
 - Chat is not persisted.
-- The `game` service is disabled and its TCP message is a placeholder.
+- The Game gRPC server is available as a standalone skeleton but is not enabled in Compose or connected to Gateway; the Gateway TCP `game` message remains a placeholder.
 - Add request size and field validation, rate limiting, session revocation and fine-grained authorization before production use.
 - Metrics and dashboards are configured for local development/load testing. cAdvisor/container throttling metrics are not currently scraped.
 

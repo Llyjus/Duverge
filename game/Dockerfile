@@ -8,7 +8,7 @@ RUN go mod download
 
 RUN go build \
 -o game \
-./cmd/main.go
+./cmd/game
 
 CMD ["./game"]
 

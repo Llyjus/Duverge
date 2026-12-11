@@ -2,7 +2,7 @@
 
 [English](README.md) | 中文
 
-Duverge 是一个面向多人游戏场景的后端实验项目。项目采用 Gateway、Room、UserData 分层服务，使用 HTTP、TCP、gRPC、Redis 和 MySQL 实现用户认证、会话管理、房间管理、准备状态、游戏状态和聊天，并通过 Prometheus 与 Grafana 监测服务和压测指标。
+Duverge 是一个面向多人游戏场景的后端实验项目。项目包含 Go Gateway、Go Room、初始版 Go Game gRPC Server、Java/Spring UserData，以及 Redis 和 MySQL，使用 HTTP、TCP、gRPC 实现用户认证、会话管理、房间管理、准备状态和聊天，并通过 Prometheus 与 Grafana 监测服务和压测指标。
 
 > 当前项目仍在开发中。本文档描述的是仓库当前代码中的实际接口和数据结构，不代表已经稳定的生产协议。接口、字段和 Redis key 可能继续变化。
 
@@ -27,19 +27,10 @@ Duverge 是一个面向多人游戏场景的后端实验项目。项目采用 Ga
 ## 架构与服务
 
 ```text
-Client
-  ├── HTTP :26526 ───────┐
-  └── TCP  :26527         │
-                         ▼
-                    Gateway (Go)
-                  ┌──────┴──────┐
-                  │             │
-          gRPC :26529     gRPC :26528
-                  │             │
-              UserData       Room (Go)
-             (Java)           │
-                  │             │
-                MySQL ◄──── Redis :6379
+Client ──HTTP/TCP──> Gateway (Go)
+                       ├──gRPC──> UserData (Java) ──> MySQL
+                       └──gRPC──> Room (Go) ──> Redis :6379
+Game (Go) 独立监听 gRPC :50051；Gateway 连接尚未接入
 ```
 
 | 服务 | 语言 | 容器/端口 | 职责 |
@@ -53,7 +44,7 @@ Client
 | `grafana` | Grafana | `127.0.0.1:3000` | 查询 Prometheus 并展示仪表盘 |
 | `adminer` | Adminer | `8080` | 开发环境数据库管理界面 |
 | `redisinsight` | RedisInsight | `5540` | 开发环境 Redis 管理界面 |
-| `game` | 未启用 | - | Compose 中暂时注释，TCP `game` 消息目前没有业务实现 |
+| `game` | Go 1.26 | gRPC `50051`（独立启动，尚未加入 Compose） | 接受 Gateway `Connect` 双向流并记录收到的消息；暂不处理业务 |
 
 Gateway 使用 Docker Compose 网络中的服务名访问依赖：
 
@@ -63,6 +54,8 @@ userdata:26529
 room:26528
 mysql:3306
 ```
+
+Game Server 当前可独立启动，但尚未加入 Compose，也未与 Gateway 建立实际连接。Gateway TCP `game` 消息仍是占位实现。
 
 ## 项目结构
 
@@ -79,6 +72,13 @@ Duverge/
 │   ├── proto/                   # Gateway 生成的 gRPC 代码
 │   └── test/                    # Gateway 韧性测试和 K6 脚本
 ├── room/                        # Room gRPC 服务，Go
+├── game/                        # Game gRPC Server 骨架，Go
+│   ├── cmd/game/main.go
+│   ├── config/config.yaml
+│   ├── internal/config/         # 配置加载
+│   ├── internal/server/         # 依赖组装与生命周期
+│   ├── internal/transport/grpc/ # gRPC Server 和 Connect Handler
+│   └── proto/gateway/gen/       # Game 侧生成代码
 ├── userData/userdata/           # UserData gRPC 服务，Java
 ├── proto/                       # gRPC/Protobuf 源文件
 ├── mysql/data/                  # 开发环境 MySQL 持久化目录
@@ -643,7 +643,16 @@ Gateway 会读取 `room:<roomId>` 的 `userIds`，向当前在线成员发送：
 
 ### `game`
 
-`game` 消息类型已经保留，但当前 Gateway 只记录日志，没有业务响应或游戏逻辑。
+Gateway 的 `game` TCP 消息类型已经保留，但尚未接入 Game Server。Game 模块目前提供独立运行的 gRPC Server 骨架，支持 `GameService.Connect` 双向流：接收 Gateway 消息并以 Debug 级别记录 message/request ID，不返回业务消息，也不包含游戏逻辑。
+
+启动 Game Server：
+
+```bash
+cd game
+go run ./cmd/game
+```
+
+默认读取 `game/config/config.yaml`，监听 `0.0.0.0:50051`。可通过 `GAME_CONFIG` 指定其他 YAML 配置文件。收到 SIGINT 或 SIGTERM 后会尝试优雅关闭；构建检查可运行 `go build ./...`。协议定义及消息说明见 [`game/proto/README.md`](game/proto/README.md)。
 
 ### TCP 错误码
 
@@ -761,6 +770,18 @@ Proto：[`proto/room/room_4_gateway.proto`](proto/room/room_4_gateway.proto)
 | `SetPreparation` | 设置/取消准备 |
 | `StartGame` | 房主在所有成员准备后开始游戏 |
 | `EndGame` | 结束游戏并恢复 waiting 状态 |
+
+### Game：`GameService`
+
+Proto：[`proto/game/game_4_game.proto`](proto/game/game_4_game.proto)（Gateway 侧副本：[`proto/game/game_4_gateway.proto`](proto/game/game_4_gateway.proto)）
+
+服务地址：默认 `0.0.0.0:50051`，通过 `game/config/config.yaml` 配置。
+
+| RPC | 作用 |
+|---|---|
+| `Connect` | Gateway 与 Game Server 建立长期双向流；当前服务端只接收并记录消息，不处理业务或返回业务消息 |
+
+Game Server 目前需要在 `game/` 目录独立运行，尚未纳入 Compose，也没有 Gateway 客户端连接实现。双向流消息设计见 [`game/proto/README.md`](game/proto/README.md)。
 
 ## Redis 数据字典
 
@@ -984,7 +1005,7 @@ go run scripts/heartbeat_blackbox.go
 - UserData 使用 `ddl-auto: update`，生产环境应使用正式 migration；
 - 应增加请求体大小、字段长度、账号格式和速率限制；
 - 应考虑 session 撤销、重放防护和更细粒度的授权；
-- `game` 服务尚未启用，TCP `game` 消息目前只是占位；
+- Game gRPC Server 目前只有独立运行的通信骨架，尚未加入 Compose 或连接 Gateway；TCP `game` 消息仍是占位实现；
 - 当前若客户端正常关闭 TCP，服务端会记录 EOF 日志，这是连接生命周期日志，不等同于业务失败。
 
 ## License
