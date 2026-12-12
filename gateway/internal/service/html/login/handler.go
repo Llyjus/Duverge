@@ -26,7 +26,7 @@ type TokenIssuer interface {
 }
 
 type RefreshTokenIssuer interface {
-	Issue(context.Context, string) (auth.RefreshCredential, error)
+	IssueSession(context.Context, string, string, auth.IssuedToken) (auth.RefreshCredential, error)
 }
 
 type Handler struct {
@@ -67,6 +67,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Type     string `json:"type"`
 		Username string `json:"accountId"`
 		Password string `json:"password"`
+		DeviceID string `json:"deviceId"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		httpidempotency.Write(w, textResponse(http.StatusBadRequest, "Invalid request body"))
@@ -78,13 +79,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	operation = req.Type
 	if req.Type == "login" {
-		h.handleLogin(w, r, req.Username, req.Password)
+		h.handleLogin(w, r, req.Username, req.Password, req.DeviceID)
 		return
 	}
 	h.handleRegister(w, r, req.Username, req.Password)
 }
 
-func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request, accountID, password string) {
+func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request, accountID, password, deviceID string) {
 	if accountID == "" || password == "" {
 		httpidempotency.Write(w, textResponse(http.StatusBadRequest, "Account and password are required"))
 		return
@@ -124,7 +125,7 @@ func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request, accountID,
 		httpidempotency.Write(w, textResponse(http.StatusServiceUnavailable, "Authentication service unavailable"))
 		return
 	}
-	refresh, err := h.refresh.Issue(r.Context(), accountID)
+	refresh, err := h.refresh.IssueSession(r.Context(), accountID, deviceID, issued)
 	if err != nil {
 		httpidempotency.Write(w, textResponse(http.StatusServiceUnavailable, "Authentication service unavailable"))
 		return
@@ -132,7 +133,7 @@ func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request, accountID,
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Pragma", "no-cache")
 	httpidempotency.Write(w, httpidempotency.JSONResponse(http.StatusOK, serverresponse.LoginResponse{
-		Success: true, AccessToken: issued.Value, SessionID: issued.Value, RefreshToken: refresh.Token,
+		Success: true, AccessToken: issued.Value, SessionID: issued.Value, LoginSessionID: refresh.SessionID, RefreshToken: refresh.Token,
 		TokenType: "Bearer", ExpiresAt: issued.ExpiresAt, ExpiresIn: int64(issued.ExpiresIn.Seconds()),
 	}))
 }

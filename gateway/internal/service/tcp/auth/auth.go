@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 
@@ -13,6 +14,12 @@ import (
 	protocol "gateway/internal/service/tcp/protocol"
 )
 
+type LoginSessionResolver interface {
+	GetSession(context.Context, string, string) (authservice.LoginSession, error)
+	GetSessionByAccessToken(context.Context, string) (authservice.LoginSession, error)
+	HasAccessToken(context.Context, string, string) (bool, error)
+}
+
 func Authenticate(
 	session *connection.Session,
 	manager *connection.ConnectionManager,
@@ -20,6 +27,7 @@ func Authenticate(
 	ctx context.Context,
 	data json.RawMessage,
 	tokens *authservice.JWTService,
+	sessionResolvers ...LoginSessionResolver,
 ) error {
 	// Decode authentication data
 	var authMsg AuthMessage
@@ -44,6 +52,31 @@ func Authenticate(
 	if userID == "" {
 		return fmt.Errorf("%w: empty user ID", protocol.ErrAuthenticationFailed)
 	}
+	var loginSession authservice.LoginSession
+	if authMsg.LoginSessionID != "" {
+		if len(sessionResolvers) == 0 || sessionResolvers[0] == nil {
+			return fmt.Errorf("%w: login session verification is unavailable", protocol.ErrAuthenticationFailed)
+		}
+		loginSession, err = sessionResolvers[0].GetSession(ctx, authMsg.LoginSessionID, userID)
+		if err != nil {
+			return fmt.Errorf("%w: login session is invalid", protocol.ErrAuthenticationFailed)
+		}
+		bound, bindErr := sessionResolvers[0].HasAccessToken(ctx, loginSession.SessionID, claims.ID)
+		if bindErr != nil || !bound {
+			return fmt.Errorf("%w: access token is not associated with the login session", protocol.ErrAuthenticationFailed)
+		}
+	} else if len(sessionResolvers) > 0 && sessionResolvers[0] != nil {
+		resolved, resolveErr := sessionResolvers[0].GetSessionByAccessToken(ctx, claims.ID)
+		if resolveErr == nil {
+			loginSession = resolved
+		} else if errors.Is(resolveErr, authservice.ErrLoginSessionInactive) {
+			return fmt.Errorf("%w: login session is inactive", protocol.ErrAuthenticationFailed)
+		} else if !errors.Is(resolveErr, authservice.ErrRefreshTokenInvalid) {
+			// Access Token validation remains stateless. If the optional session
+			// index is unavailable, authenticate the JWT without session metadata;
+			// session-scoped logout cannot target this connection until it reconnects.
+		}
+	}
 
 	// Create user status in Redis
 	if err := authservice.UserStatusCreation(
@@ -58,10 +91,11 @@ func Authenticate(
 
 	// Bind the verified JWT identity and register the authenticated connection.
 	session.UserID = userID
-	// Keep only the non-secret JWT ID for disconnect notifications.
-	session.SessionID = claims.ID
+	session.SessionID = loginSession.SessionID
+	session.DeviceID = loginSession.DeviceID
+	session.JWTID = claims.ID
 	session.AuthStatus = true
-	manager.Add(session)
+	manager.Replace(session)
 
 	return nil
 }

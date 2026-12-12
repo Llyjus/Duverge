@@ -358,7 +358,7 @@ func TestSuccessfulLoginResponseIsValidJSON(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
 		t.Fatalf("response is not valid JSON: %v", err)
 	}
-	if body["success"] != true || body["accessToken"] == "" || body["refreshToken"] == "" || body["sessionId"] != body["accessToken"] || body["tokenType"] != "Bearer" {
+	if body["success"] != true || body["accessToken"] == "" || body["refreshToken"] == "" || body["sessionId"] != body["accessToken"] || body["loginSessionId"] == "" || body["loginSessionId"] == body["sessionId"] || body["tokenType"] != "Bearer" {
 		t.Fatalf("unexpected login response: %#v", body)
 	}
 	refreshValue := body["refreshToken"].(string)
@@ -369,5 +369,55 @@ func TestSuccessfulLoginResponseIsValidJSON(t *testing.T) {
 	claims, err := tokens.Validate(body["accessToken"].(string))
 	if err != nil || claims.Subject != "account" {
 		t.Fatalf("token claims = (%+v, %v), want subject account", claims, err)
+	}
+}
+
+func TestDifferentDeviceLoginsCreateIndependentRefreshSessions(t *testing.T) {
+	userDataAddr := startGRPCServer(t, func(server *grpc.Server) {
+		userdatapb.RegisterUserDataServiceServer(server, successfulHTTPUserData{})
+	})
+	userDataClient, err := userdataclient.NewClient(userDataAddr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(userDataClient.Close)
+	redisClient := newTestRedisClient(startTestRedis(t))
+	t.Cleanup(func() { _ = redisClient.Close() })
+	tokens := testJWTService(t)
+	refreshTokens, _ := testRefreshManager(t, tokens)
+	handler := loginhandler.NewHandler(userDataClient, redisstore.NewHTTPStore(redisClient), tokens, refreshTokens)
+	loginDevice := func(deviceID string) map[string]any {
+		t.Helper()
+		body := `{"type":"login","accountId":"account","password":"password","deviceId":"` + deviceID + `"}`
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(body)))
+		if response.Code != http.StatusOK {
+			t.Fatalf("login %s status=%d body=%s", deviceID, response.Code, response.Body.String())
+		}
+		var responseBody map[string]any
+		if err := json.Unmarshal(response.Body.Bytes(), &responseBody); err != nil {
+			t.Fatal(err)
+		}
+		return responseBody
+	}
+	deviceA := loginDevice("device-a")
+	deviceB := loginDevice("device-b")
+	if deviceA["loginSessionId"] == "" || deviceB["loginSessionId"] == "" || deviceA["loginSessionId"] == deviceB["loginSessionId"] {
+		t.Fatalf("login session IDs must be unique per device: A=%v B=%v", deviceA["loginSessionId"], deviceB["loginSessionId"])
+	}
+	pairA, err := refreshTokens.Rotate(context.Background(), deviceA["refreshToken"].(string))
+	if err != nil || pairA.SessionID != deviceA["loginSessionId"] {
+		t.Fatalf("device A refresh pair=%+v err=%v", pairA, err)
+	}
+	pairB, err := refreshTokens.Rotate(context.Background(), deviceB["refreshToken"].(string))
+	if err != nil || pairB.SessionID != deviceB["loginSessionId"] {
+		t.Fatalf("device B refresh pair=%+v err=%v", pairB, err)
+	}
+	revoked, err := refreshTokens.Revoke(context.Background(), pairA.RefreshToken.Token)
+	if err != nil || revoked.SessionID != deviceA["loginSessionId"] {
+		t.Fatalf("device A logout=(%+v,%v)", revoked, err)
+	}
+	if _, err := refreshTokens.Rotate(context.Background(), pairB.RefreshToken.Token); err != nil {
+		t.Fatalf("logging out device A invalidated device B: %v", err)
 	}
 }

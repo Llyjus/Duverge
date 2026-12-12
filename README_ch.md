@@ -321,7 +321,7 @@ ok
 }
 ```
 
-Gateway 仅在 UserData 返回 `result=true` 后签发 Token；旧 `session_id` 响应字段不会作为身份凭据使用。优先在后续 HTTP 请求中使用 `Authorization: Bearer <accessToken>`。为兼容旧客户端，受保护的房间路由暂时也接受 JSON `sessionId` 字段，但其值必须是 JWT，旧 Redis Session ID 不再有效。`/login` 本身不依赖 Redis Session。
+Gateway 仅在 UserData 返回 `result=true` 后签发 Token；旧 `session_id` 响应字段不会作为身份凭据使用。登录可选传入 `deviceId`，响应新增独立的 `loginSessionId`；为兼容旧客户端，`sessionId` 仍是 Access Token 的别名。优先在后续 HTTP 请求中使用 `Authorization: Bearer <accessToken>`。为兼容旧客户端，受保护的房间路由暂时也接受 JSON `sessionId` 字段，但其值必须是 JWT，旧 Redis Session ID 不再有效。`/login` 本身不依赖 Redis Session。
 
 错误：
 
@@ -582,7 +582,9 @@ Gateway TCP 地址：
 3. 以 best-effort 方式创建/覆盖 `user_status:<userId>`；Redis 在线状态不可用不改变已验证的身份；
 4. 允许 heartbeat、chat、game 消息。
 
-认证失败不会绑定连接身份；已认证连接不能再次执行 auth 来切换 User ID。断线时连接管理器按预期 Session 清理旧连接。TCP 客户端继续使用既有 `data.token` 字段传 JWT，因此外层消息结构保持兼容。
+认证失败不会绑定连接身份；已认证连接不能再次执行 auth 来切换 User ID。TCP 客户端继续使用既有 `data.token` 字段传 JWT，可选携带 `loginSessionId`。新 Access Token 的 JWT `jti` 会在 Redis 中映射到登录会话，因此迁移客户端时也可省略该字段；未在 Redis 登记的历史 JWT 仍可按旧方式认证。
+
+同一 Gateway 进程内，每个账户最多保留一个活动 TCP 游戏连接。新连接认证成功后会原子替换并关闭旧连接，但不会撤销任一设备的 Refresh Token 会话。登出只撤销对应登录会话，且仅当当前连接所有者正是该会话时才断开连接。旧连接迟到的断线清理会检查连接代次，不会移除新连接。当前连接所有权保存在单个 Gateway 进程内（Compose 仅配置一个 Gateway）；多 Gateway 部署需增加共享所有权注册表和跨节点关闭通知。
 
 ### Heartbeat：`heartbeat`
 

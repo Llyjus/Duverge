@@ -26,9 +26,12 @@ func (f *credentialRefresherFake) Rotate(context.Context, string) (auth.Credenti
 	f.rotateCall++
 	return f.pair, f.rotateErr
 }
-func (f *credentialRefresherFake) Revoke(context.Context, string) (string, error) {
+func (f *credentialRefresherFake) Revoke(context.Context, string) (auth.RevokedLoginSession, error) {
 	f.revokeCall++
-	return f.accountID, f.revokeErr
+	if f.accountID == "" {
+		return auth.RevokedLoginSession{}, f.revokeErr
+	}
+	return auth.RevokedLoginSession{AccountID: f.accountID, SessionID: "session-1"}, f.revokeErr
 }
 
 func TestRefreshHTTPHandlerCoversMethodPayloadAndServiceErrors(t *testing.T) {
@@ -76,9 +79,12 @@ func TestRefreshHTTPHandlerCoversMethodPayloadAndServiceErrors(t *testing.T) {
 	}
 }
 
-type disconnectFake struct{ userIDs []string }
+type disconnectFake struct{ identities []auth.RevokedLoginSession }
 
-func (d *disconnectFake) DisconnectUser(userID string) { d.userIDs = append(d.userIDs, userID) }
+func (d *disconnectFake) DisconnectSession(userID, sessionID string) bool {
+	d.identities = append(d.identities, auth.RevokedLoginSession{AccountID: userID, SessionID: sessionID})
+	return true
+}
 
 func TestLogoutHTTPHandlerRevokesAndDisconnectsOnlyKnownIdentity(t *testing.T) {
 	body := `{"refreshToken":"` + strings.Repeat("A", 43) + `","accountId":"untrusted"}`
@@ -112,11 +118,11 @@ func TestLogoutHTTPHandlerRevokesAndDisconnectsOnlyKnownIdentity(t *testing.T) {
 			if test.refresher != nil && (test.method != http.MethodPost || test.want == http.StatusBadRequest) && test.refresher.revokeCall != 0 {
 				t.Errorf("Revoke called %d times for rejected request", test.refresher.revokeCall)
 			}
-			if test.name == "known token closes account session" && (len(disconnects.userIDs) != 1 || disconnects.userIDs[0] != "trusted") {
-				t.Errorf("disconnected identities=%v, want [trusted]", disconnects.userIDs)
+			if test.name == "known token closes account session" && (len(disconnects.identities) != 1 || disconnects.identities[0] != (auth.RevokedLoginSession{AccountID: "trusted", SessionID: "session-1"})) {
+				t.Errorf("disconnected identities=%v, want trusted/session-1", disconnects.identities)
 			}
-			if test.name != "known token closes account session" && len(disconnects.userIDs) != 0 {
-				t.Errorf("unexpected disconnect identities=%v", disconnects.userIDs)
+			if test.name != "known token closes account session" && len(disconnects.identities) != 0 {
+				t.Errorf("unexpected disconnect identities=%v", disconnects.identities)
 			}
 		})
 	}

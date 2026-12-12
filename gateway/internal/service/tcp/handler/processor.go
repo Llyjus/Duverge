@@ -6,6 +6,7 @@ import (
 	"log"
 	"time"
 
+	"gateway/internal/adapter/redisstore"
 	"github.com/redis/go-redis/v9"
 
 	authservice "gateway/internal/service/auth"
@@ -156,7 +157,7 @@ type tcpAuthenticator struct {
 }
 
 func (a tcpAuthenticator) Authenticate(ctx context.Context, session *connection.Session, data []byte) error {
-	return auth.Authenticate(session, a.manager, a.redisClient, ctx, data, a.tokens)
+	return auth.Authenticate(session, a.manager, a.redisClient, ctx, data, a.tokens, redisstore.NewRefreshTokenStore(a.redisClient))
 }
 
 type tcpDispatcher struct {

@@ -39,6 +39,7 @@ type JWTClaims struct {
 
 type IssuedToken struct {
 	Value     string
+	ID        string
 	ExpiresAt time.Time
 	ExpiresIn time.Duration
 }
@@ -129,7 +130,7 @@ func (s *JWTService) Issue(userID string) (IssuedToken, error) {
 	if err != nil {
 		return IssuedToken{}, fmt.Errorf("sign access token: %w", err)
 	}
-	return IssuedToken{Value: value, ExpiresAt: expiresAt, ExpiresIn: s.ttl}, nil
+	return IssuedToken{Value: value, ID: claims.ID, ExpiresAt: expiresAt, ExpiresIn: s.ttl}, nil
 }
 
 func (s *JWTService) Validate(raw string) (*JWTClaims, error) {

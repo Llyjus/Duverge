@@ -17,9 +17,10 @@ import (
 const RefreshTokenLifetime = 7 * 24 * time.Hour
 
 var (
-	ErrRefreshTokenInvalid = errors.New("refresh token is invalid")
-	ErrRefreshTokenReplay  = errors.New("refresh token replay detected")
-	ErrRefreshTokenStore   = errors.New("refresh token store failure")
+	ErrRefreshTokenInvalid  = errors.New("refresh token is invalid")
+	ErrRefreshTokenReplay   = errors.New("refresh token replay detected")
+	ErrRefreshTokenStore    = errors.New("refresh token store failure")
+	ErrLoginSessionInactive = errors.New("login session is inactive")
 )
 
 type RefreshTokenStatus string
@@ -31,12 +32,32 @@ const (
 )
 
 type RefreshTokenRecord struct {
-	Hash      string
+	Hash                 string
+	AccountID            string
+	SessionID            string
+	DeviceID             string
+	FamilyID             string
+	AccessTokenID        string
+	AccessTokenExpiresAt time.Time
+	CreatedAt            time.Time
+	ExpiresAt            time.Time
+	Status               RefreshTokenStatus
+}
+
+type LoginSession struct {
+	SessionID        string
+	AccountID        string
+	DeviceID         string
+	TokenFamilyID    string
+	RefreshTokenHash string
+	CreatedAt        time.Time
+	ExpiresAt        time.Time
+	Status           RefreshTokenStatus
+}
+
+type RevokedLoginSession struct {
 	AccountID string
-	FamilyID  string
-	CreatedAt time.Time
-	ExpiresAt time.Time
-	Status    RefreshTokenStatus
+	SessionID string
 }
 
 type RefreshRotationResult int
@@ -52,8 +73,12 @@ const (
 type RefreshTokenStore interface {
 	Create(context.Context, RefreshTokenRecord) error
 	Lookup(context.Context, string) (RefreshTokenRecord, error)
+	GetSession(context.Context, string, string) (LoginSession, error)
+	GetSessionByAccessToken(context.Context, string) (LoginSession, error)
+	HasAccessToken(context.Context, string, string) (bool, error)
+	ListSessions(context.Context, string) ([]LoginSession, error)
 	Rotate(context.Context, string, RefreshTokenRecord, time.Time) (RefreshRotationResult, error)
-	Revoke(context.Context, string, time.Time) (accountID string, found bool, err error)
+	Revoke(context.Context, string, time.Time) (RevokedLoginSession, bool, error)
 }
 
 type AccessTokenIssuer interface {
@@ -61,13 +86,16 @@ type AccessTokenIssuer interface {
 }
 
 type RefreshCredential struct {
-	Token     string
-	ExpiresAt time.Time
+	Token       string
+	SessionID   string
+	ExpiresAt   time.Time
+	AccessToken IssuedToken
 }
 
 type CredentialPair struct {
 	AccessToken  IssuedToken
 	RefreshToken RefreshCredential
+	SessionID    string
 }
 
 type RefreshTokenManager struct {
@@ -90,7 +118,19 @@ func HashRefreshToken(token string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func (m *RefreshTokenManager) Issue(ctx context.Context, accountID string) (RefreshCredential, error) {
+func (m *RefreshTokenManager) Issue(ctx context.Context, accountID string, deviceIDs ...string) (RefreshCredential, error) {
+	deviceID := ""
+	if len(deviceIDs) > 0 {
+		deviceID = deviceIDs[0]
+	}
+	access, err := m.access.Issue(accountID)
+	if err != nil {
+		return RefreshCredential{}, err
+	}
+	return m.IssueSession(ctx, accountID, deviceID, access)
+}
+
+func (m *RefreshTokenManager) IssueSession(ctx context.Context, accountID, deviceID string, access IssuedToken) (RefreshCredential, error) {
 	if strings.TrimSpace(accountID) == "" {
 		return RefreshCredential{}, fmt.Errorf("account ID is required")
 	}
@@ -99,14 +139,23 @@ func (m *RefreshTokenManager) Issue(ctx context.Context, accountID string) (Refr
 		return RefreshCredential{}, err
 	}
 	now := m.now().UTC()
+	deviceID = strings.TrimSpace(deviceID)
+	if len(deviceID) > 128 {
+		return RefreshCredential{}, fmt.Errorf("device ID must be at most 128 bytes")
+	}
+	sessionID := uuid.NewString()
 	record := RefreshTokenRecord{
-		Hash: HashRefreshToken(credential.Token), AccountID: accountID, FamilyID: uuid.NewString(),
+		Hash: HashRefreshToken(credential.Token), AccountID: accountID, SessionID: sessionID,
+		DeviceID: deviceID, FamilyID: uuid.NewString(),
+		AccessTokenID: access.ID, AccessTokenExpiresAt: access.ExpiresAt,
 		CreatedAt: now, ExpiresAt: now.Add(m.ttl), Status: RefreshTokenActive,
 	}
 	if err := m.store.Create(ctx, record); err != nil {
 		return RefreshCredential{}, fmt.Errorf("%w: create refresh token: %v", ErrRefreshTokenStore, err)
 	}
+	credential.SessionID = sessionID
 	credential.ExpiresAt = record.ExpiresAt
+	credential.AccessToken = access
 	return credential, nil
 }
 
@@ -127,13 +176,15 @@ func (m *RefreshTokenManager) Rotate(ctx context.Context, raw string) (Credentia
 		return CredentialPair{}, err
 	}
 	now := m.now().UTC()
-	next := RefreshTokenRecord{
-		Hash: HashRefreshToken(newCredential.Token), AccountID: old.AccountID, FamilyID: old.FamilyID,
-		CreatedAt: now, ExpiresAt: now.Add(m.ttl), Status: RefreshTokenActive,
-	}
 	access, err := m.access.Issue(old.AccountID)
 	if err != nil {
 		return CredentialPair{}, fmt.Errorf("issue access token: %w", err)
+	}
+	next := RefreshTokenRecord{
+		Hash: HashRefreshToken(newCredential.Token), AccountID: old.AccountID, SessionID: old.SessionID,
+		DeviceID: old.DeviceID, FamilyID: old.FamilyID,
+		AccessTokenID: access.ID, AccessTokenExpiresAt: access.ExpiresAt,
+		CreatedAt: now, ExpiresAt: now.Add(m.ttl), Status: RefreshTokenActive,
 	}
 	result, err := m.store.Rotate(ctx, oldHash, next, now)
 	if err != nil {
@@ -148,20 +199,37 @@ func (m *RefreshTokenManager) Rotate(ctx context.Context, raw string) (Credentia
 		return CredentialPair{}, ErrRefreshTokenInvalid
 	}
 	newCredential.ExpiresAt = next.ExpiresAt
-	return CredentialPair{AccessToken: access, RefreshToken: newCredential}, nil
+	newCredential.SessionID = old.SessionID
+	newCredential.AccessToken = access
+	return CredentialPair{AccessToken: access, RefreshToken: newCredential, SessionID: old.SessionID}, nil
+}
+
+func (m *RefreshTokenManager) ResolveLoginSession(ctx context.Context, accountID, sessionID string) (LoginSession, error) {
+	session, err := m.store.GetSession(ctx, sessionID, accountID)
+	if err != nil {
+		if errors.Is(err, ErrRefreshTokenInvalid) {
+			return LoginSession{}, ErrRefreshTokenInvalid
+		}
+		return LoginSession{}, fmt.Errorf("%w: look up login session: %v", ErrRefreshTokenStore, err)
+	}
+	return session, nil
+}
+
+func (m *RefreshTokenManager) ListSessions(ctx context.Context, accountID string) ([]LoginSession, error) {
+	return m.store.ListSessions(ctx, accountID)
 }
 
 // Revoke invalidates the refresh-token family and returns its server-validated
 // account ID when the token was known. Callers must not use client-supplied IDs.
-func (m *RefreshTokenManager) Revoke(ctx context.Context, raw string) (string, error) {
+func (m *RefreshTokenManager) Revoke(ctx context.Context, raw string) (RevokedLoginSession, error) {
 	if !validRefreshTokenShape(raw) {
-		return "", nil
+		return RevokedLoginSession{}, nil
 	}
-	accountID, _, err := m.store.Revoke(ctx, HashRefreshToken(raw), m.now().UTC())
+	session, _, err := m.store.Revoke(ctx, HashRefreshToken(raw), m.now().UTC())
 	if err != nil {
-		return "", fmt.Errorf("%w: revoke refresh token: %v", ErrRefreshTokenStore, err)
+		return RevokedLoginSession{}, fmt.Errorf("%w: revoke refresh token: %v", ErrRefreshTokenStore, err)
 	}
-	return accountID, nil
+	return session, nil
 }
 
 func (m *RefreshTokenManager) newCredential() (RefreshCredential, error) {

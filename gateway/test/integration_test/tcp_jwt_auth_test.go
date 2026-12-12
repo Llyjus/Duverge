@@ -50,8 +50,8 @@ func TestTCPAuthenticationBindsVerifiedJWTIdentityAndDisconnectCleansUp(t *testi
 	if err := json.Unmarshal(response, &packet); err != nil || !packet.Success {
 		t.Fatalf("TCP auth packet = (%+v,%v), want success", packet, err)
 	}
-	if !session.AuthStatus || session.UserID != "jwt-user" || session.SessionID == "" || session.SessionID == issued.Value {
-		t.Fatalf("session identity = (authenticated=%v, user=%q, session=%q), want verified subject and non-secret JTI", session.AuthStatus, session.UserID, session.SessionID)
+	if !session.AuthStatus || session.UserID != "jwt-user" || session.JWTID == "" || session.JWTID == issued.Value || session.SessionID != "" {
+		t.Fatalf("session identity = (authenticated=%v, user=%q, loginSession=%q, jti=%q), want verified subject, separate JTI and legacy sessionless auth", session.AuthStatus, session.UserID, session.SessionID, session.JWTID)
 	}
 	if registered, ok := manager.Get("jwt-user"); !ok || registered != session {
 		t.Fatal("authenticated session was not registered under verified JWT subject")

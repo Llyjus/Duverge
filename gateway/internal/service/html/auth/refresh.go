@@ -16,7 +16,7 @@ const maxTokenRequestBytes = 8 << 10
 
 type CredentialRefresher interface {
 	Rotate(context.Context, string) (auth.CredentialPair, error)
-	Revoke(context.Context, string) (string, error)
+	Revoke(context.Context, string) (auth.RevokedLoginSession, error)
 }
 
 type RefreshHandler struct{ tokens CredentialRefresher }
@@ -61,10 +61,10 @@ func (h *RefreshHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 type LogoutHandler struct {
 	tokens      CredentialRefresher
-	connections interface{ DisconnectUser(string) }
+	connections interface{ DisconnectSession(string, string) bool }
 }
 
-func NewLogoutHandler(tokens CredentialRefresher, connections interface{ DisconnectUser(string) }) *LogoutHandler {
+func NewLogoutHandler(tokens CredentialRefresher, connections interface{ DisconnectSession(string, string) bool }) *LogoutHandler {
 	return &LogoutHandler{tokens: tokens, connections: connections}
 }
 
@@ -86,13 +86,13 @@ func (h *LogoutHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Authentication service unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	accountID, err := h.tokens.Revoke(r.Context(), request.RefreshToken)
+	loginSession, err := h.tokens.Revoke(r.Context(), request.RefreshToken)
 	if err != nil {
 		http.Error(w, "Authentication service unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	if accountID != "" && h.connections != nil {
-		h.connections.DisconnectUser(accountID)
+	if loginSession.AccountID != "" && loginSession.SessionID != "" && h.connections != nil {
+		h.connections.DisconnectSession(loginSession.AccountID, loginSession.SessionID)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -115,7 +115,7 @@ func writeCredentials(w http.ResponseWriter, pair auth.CredentialPair) {
 	setNoStore(w)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(serverresponse.LoginResponse{
-		Success: true, AccessToken: pair.AccessToken.Value, SessionID: pair.AccessToken.Value,
+		Success: true, AccessToken: pair.AccessToken.Value, SessionID: pair.AccessToken.Value, LoginSessionID: pair.SessionID,
 		RefreshToken: pair.RefreshToken.Token, TokenType: "Bearer",
 		ExpiresAt: pair.AccessToken.ExpiresAt, ExpiresIn: int64(pair.AccessToken.ExpiresIn.Seconds()),
 	})

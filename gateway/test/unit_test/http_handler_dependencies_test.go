@@ -117,11 +117,11 @@ func (f tokenIssuerFake) Issue(userID string) (auth.IssuedToken, error) {
 
 type refreshIssuerFake struct{ err error }
 
-func (f refreshIssuerFake) Issue(context.Context, string) (auth.RefreshCredential, error) {
+func (f refreshIssuerFake) IssueSession(_ context.Context, _ string, _ string, access auth.IssuedToken) (auth.RefreshCredential, error) {
 	if f.err != nil {
 		return auth.RefreshCredential{}, f.err
 	}
-	return auth.RefreshCredential{Token: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", ExpiresAt: time.Now().Add(auth.RefreshTokenLifetime)}, nil
+	return auth.RefreshCredential{Token: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", SessionID: "login-session", ExpiresAt: time.Now().Add(auth.RefreshTokenLifetime), AccessToken: access}, nil
 }
 func (s *userDataFake) UserRegistration(ctx context.Context, req *userdatapb.UserRegistrationRequest) (*userdatapb.UserRegistrationResponse, error) {
 	s.registrationCalls++

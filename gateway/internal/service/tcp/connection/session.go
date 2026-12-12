@@ -2,8 +2,11 @@ package connection
 
 import (
 	"net"
+	"os"
 	"sync"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 type Timeouts struct {
@@ -14,10 +17,16 @@ type Timeouts struct {
 }
 
 type Session struct {
-	Conn       net.Conn
-	UserID     string
-	SessionID  string
-	AuthStatus bool
+	Conn             net.Conn
+	UserID           string
+	SessionID        string
+	JWTID            string
+	DeviceID         string
+	GatewayID        string
+	ConnectionID     string
+	ConnectedAt      time.Time
+	OwnershipVersion uint64
+	AuthStatus       bool
 
 	// Add a mutex to prevent concurrent writes to the connection
 	// and ensure thread safety.
@@ -33,6 +42,9 @@ func NewSession(conn net.Conn, writeTimeout time.Duration) *Session {
 	return &Session{
 		Conn:         conn,
 		writeTimeout: writeTimeout,
+		ConnectionID: uuid.NewString(),
+		ConnectedAt:  time.Now().UTC(),
+		GatewayID:    os.Getenv("GATEWAY_ID"),
 	}
 }
 

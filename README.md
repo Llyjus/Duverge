@@ -311,10 +311,10 @@ This callback has no service authentication and should not be exposed to untrust
 
 Gateway listens on `127.0.0.1:26527`. Each message is framed as `[4-byte big-endian body length][JSON body]`; body size must be from 1 byte through 64 KiB. Protocol version is `"1.0"`.
 
-Authenticate first with the JWT Access Token:
+Authenticate first with the JWT Access Token. Login may include an optional `deviceId`; successful login returns `loginSessionId` alongside the existing `sessionId` alias (which still contains the Access Token). TCP auth accepts the existing `data.token` and an optional `loginSessionId`; new Access Tokens are also mapped to their login session by JWT `jti`, so clients can omit the new field during migration.
 
 ```json
-{"version":"1.0","request_id":"auth-001","type":"auth","data":{"token":"<signed-jwt>"}}
+{"version":"1.0","request_id":"auth-001","type":"auth","data":{"token":"<signed-jwt>","loginSessionId":"<login-session-id>"}}
 ```
 
 Heartbeat:
@@ -345,7 +345,7 @@ Authentication failure and version mismatch still send their existing error pack
 
 ## TCP disconnect handling
 
-When Gateway detects EOF, connection reset, read deadline expiration or another unrecoverable read error, its disconnect handler runs once for that connection. It removes the connection from the local manager and closes the socket. Gateway does not currently configure a Room disconnect RPC, so the cleanup is local. The JWT `jti` is retained as a non-secret connection generation identifier; enabling Room notifications requires migrating Room away from its Redis Session mapping first.
+Each account has at most one active TCP game connection within a Gateway process. Authenticating a new connection atomically replaces and closes the old socket; this does not revoke either device's refresh-token session. Logout revokes only the matching login session and disconnects the current owner only when its session ID matches. Disconnect cleanup checks the connection generation, so a late disconnect from a replaced socket cannot remove its successor. TCP ownership is currently process-local (the supplied Compose configuration has one Gateway); multi-Gateway deployments need a shared ownership registry and cross-node close notification. Gateway disconnect cleanup remains local and does not currently call Room.
 
 Disconnect behavior follows the user's current room/game state:
 

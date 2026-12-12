@@ -138,14 +138,15 @@ func TestConcurrentRefreshRequestsCannotBothSucceed(t *testing.T) {
 }
 
 type disconnectRecorder struct {
-	mu  sync.Mutex
-	ids []string
+	mu         sync.Mutex
+	identities []auth.RevokedLoginSession
 }
 
-func (r *disconnectRecorder) DisconnectUser(id string) {
+func (r *disconnectRecorder) DisconnectSession(accountID, sessionID string) bool {
 	r.mu.Lock()
-	r.ids = append(r.ids, id)
+	r.identities = append(r.identities, auth.RevokedLoginSession{AccountID: accountID, SessionID: sessionID})
 	r.mu.Unlock()
+	return true
 }
 
 func TestLogoutRevokesFamilyAndDisconnectsValidatedAccount(t *testing.T) {
@@ -162,8 +163,8 @@ func TestLogoutRevokesFamilyAndDisconnectsValidatedAccount(t *testing.T) {
 	if response.Code != http.StatusNoContent {
 		t.Fatalf("logout status=%d body=%s", response.Code, response.Body.String())
 	}
-	if len(disconnects.ids) != 1 || disconnects.ids[0] != "trusted-account" {
-		t.Fatalf("disconnect IDs=%v, want only server-validated account", disconnects.ids)
+	if len(disconnects.identities) != 1 || disconnects.identities[0].AccountID != "trusted-account" || disconnects.identities[0].SessionID != credential.SessionID {
+		t.Fatalf("disconnect identities=%v, want server-validated account/session", disconnects.identities)
 	}
 	if _, err := manager.Rotate(context.Background(), credential.Token); err != auth.ErrRefreshTokenInvalid {
 		t.Fatalf("refresh after logout error=%v, want invalid", err)
