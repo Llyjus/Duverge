@@ -82,10 +82,6 @@ func (i *GameInstance) Stop() error {
 	if i.state == StateStopped {
 		return nil
 	}
-	if i.state == StateFailed {
-		i.cancel()
-		return nil
-	}
 	i.state = StateDraining
 	i.updatedAt = time.Now().UTC()
 	i.cancel()
