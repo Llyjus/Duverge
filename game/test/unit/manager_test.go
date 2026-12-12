@@ -5,10 +5,18 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	gameinstance "game/internal/instance"
 )
+
+type completionNotifierFunc func(context.Context, gameinstance.Completion) (bool, error)
+
+func (f completionNotifierFunc) NotifyGameCompleted(ctx context.Context, completion gameinstance.Completion) (bool, error) {
+	return f(ctx, completion)
+}
 
 func TestManagerCreateGetRemove(t *testing.T) {
 	manager := gameinstance.NewManager()
@@ -216,6 +224,94 @@ func TestManagerConcurrentCreateAndStopAll(t *testing.T) {
 		if instance.GetState() != gameinstance.StateStopped {
 			t.Errorf("created instance %q remained in state %v after StopAll", instance.GetID(), instance.GetState())
 		}
+	}
+}
+
+func TestManagerCompletionRetriesNotificationBeforeCleanup(t *testing.T) {
+	manager := gameinstance.NewManager()
+	instance, err := manager.CreateInstanceForRoom("game-1", "room-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	notifier := completionNotifierFunc(func(_ context.Context, completion gameinstance.Completion) (bool, error) {
+		if completion.RoomID != "room-1" || completion.InstanceID != "game-1" || completion.CompletionID == "" {
+			t.Fatalf("bad completion: %+v", completion)
+		}
+		if calls.Add(1) == 1 {
+			return false, errors.New("Room unavailable")
+		}
+		return true, nil
+	})
+	first, accepted, err := manager.CompleteInstance(context.Background(), "game-1", notifier)
+	if err == nil || accepted {
+		t.Fatalf("first completion=(%+v,%v,%v), want notification failure", first, accepted, err)
+	}
+	if instance.GetState() != gameinstance.StateFinishing || manager.GetInstanceCount() != 1 {
+		t.Fatal("instance was cleaned before Room acknowledged completion")
+	}
+	second, accepted, err := manager.CompleteInstance(context.Background(), "game-1", notifier)
+	if err != nil || !accepted || second.CompletionID != first.CompletionID || calls.Load() != 2 {
+		t.Fatalf("retry=(%+v,%v,%v), calls=%d", second, accepted, err, calls.Load())
+	}
+	if instance.GetState() != gameinstance.StateFinished || !errors.Is(instance.Context().Err(), context.Canceled) || manager.GetInstanceCount() != 0 {
+		t.Fatalf("cleanup state=%v context=%v count=%d", instance.GetState(), instance.Context().Err(), manager.GetInstanceCount())
+	}
+	if _, _, err := manager.CompleteInstance(context.Background(), "game-1", notifier); !errors.Is(err, gameinstance.ErrInstanceNotFound) {
+		t.Fatalf("completion after cleanup error=%v", err)
+	}
+}
+
+func TestManagerConcurrentCompletionOnlyNotifiesOnce(t *testing.T) {
+	manager := gameinstance.NewManager()
+	if _, err := manager.CreateInstanceForRoom("parallel-game", "parallel-room"); err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	notifier := completionNotifierFunc(func(context.Context, gameinstance.Completion) (bool, error) {
+		calls.Add(1)
+		time.Sleep(20 * time.Millisecond)
+		return true, nil
+	})
+	const callers = 16
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for range callers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			if _, _, err := manager.CompleteInstance(context.Background(), "parallel-game", notifier); err != nil && !errors.Is(err, gameinstance.ErrInstanceNotFound) {
+				t.Errorf("CompleteInstance() error=%v", err)
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	if calls.Load() != 1 || manager.GetInstanceCount() != 0 {
+		t.Fatalf("notify calls=%d remaining instances=%d", calls.Load(), manager.GetInstanceCount())
+	}
+}
+
+func TestManagerCleansUpAfterRoomAcknowledgesStaleInstance(t *testing.T) {
+	manager := gameinstance.NewManager()
+	instance, err := manager.CreateInstanceForRoom("old-instance", "room-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	completion, accepted, err := manager.CompleteInstance(context.Background(), instance.GetID(), completionNotifierFunc(
+		func(_ context.Context, event gameinstance.Completion) (bool, error) {
+			if event.InstanceID != "old-instance" || event.RoomID != "room-1" {
+				t.Fatalf("completion=%+v", event)
+			}
+			return false, nil // Room confirmed this completion is stale.
+		},
+	))
+	if err != nil || accepted {
+		t.Fatalf("CompleteInstance()=(%+v,%v,%v), want acknowledged stale event", completion, accepted, err)
+	}
+	if instance.GetState() != gameinstance.StateFinished || manager.GetInstanceCount() != 0 {
+		t.Fatal("stale GameInstance was retained after Room definitively rejected its ownership")
 	}
 }
 

@@ -22,9 +22,9 @@ type Server struct {
 	logger  *slog.Logger
 }
 
-func NewServer(cfg config.GRPCConfig, logger *slog.Logger) *Server {
+func NewServer(cfg config.GRPCConfig, logger *slog.Logger, completions *CompletionStreams) *Server {
 	server := grpcserver.NewServer()
-	gamev1.RegisterGameServiceServer(server, NewGameHandler(logger))
+	gamev1.RegisterGameServiceServer(server, NewGameHandler(logger, completions))
 	return &Server{
 		server:  server,
 		address: net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)),

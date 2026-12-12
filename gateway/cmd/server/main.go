@@ -3,7 +3,15 @@ package main
 import (
 	"context"
 	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
 	"gateway/internal/adapter/redisstore"
+	gameclient "gateway/internal/client/game"
 	"gateway/internal/client/redis_client"
 	"gateway/internal/client/retry"
 	"gateway/internal/client/room"
@@ -11,12 +19,6 @@ import (
 	"gateway/internal/server"
 	"gateway/internal/service/auth"
 	"gateway/internal/service/tcp/connection"
-	"os"
-	"os/signal"
-	"syscall"
-
-	"net/http"
-	"time"
 
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
@@ -96,6 +98,27 @@ func main() {
 	}
 	defer roomClient.Close()
 
+	var gameStream *gameclient.Client
+	var cancelGame context.CancelFunc
+	var gameDone chan struct{}
+	gameAddress := os.Getenv("GATEWAY_GAME_GRPC_ADDR")
+	if gameAddress != "" {
+		gameStream, err = gameclient.NewClient(gameAddress, os.Getenv("GATEWAY_ID"), roomClient, slog.Default())
+		if err != nil {
+			fmt.Println("Error creating Game stream client:", err)
+			return
+		}
+		gameContext, stopGame := context.WithCancel(context.Background())
+		cancelGame = stopGame
+		gameDone = make(chan struct{})
+		go func() {
+			defer close(gameDone)
+			if err := gameStream.Run(gameContext); err != nil {
+				fmt.Println("Game stream stopped:", err)
+			}
+		}()
+	}
+
 	// Start the HTTP server
 	manager := connection.NewConnectionManager()
 	server.HttpServer(userDataClient, redisClient, roomClient, requestTimeout, tokenService, refreshTokens, manager)
@@ -108,6 +131,17 @@ func main() {
 
 	<-quit
 	fmt.Println("Shutting down server...")
+	if cancelGame != nil {
+		cancelGame()
+	}
+	if gameStream != nil {
+		_ = gameStream.Close()
+		select {
+		case <-gameDone:
+		case <-time.After(2 * time.Second):
+			fmt.Println("Timed out waiting for Game stream shutdown")
+		}
+	}
 }
 
 func loadTCPTimeouts() (connection.Timeouts, error) {

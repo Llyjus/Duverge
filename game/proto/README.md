@@ -16,7 +16,7 @@ flowchart LR
   GW <-->|Connect bidirectional stream\nmultiple players and instances| GS[Game Server node]
   GS --> GI[Game Instance adapter / logic]
   GI -. internal commands and events .-> GS
-  R[Room Service] -. outside this protocol .-> GW
+  GW -->|RoomService.EndGame| R[Room Service]
 ```
 
 Gateway 根据 `instance_id` 定位 Game Server 节点，并基于 `user_id` 将 Game 返回的玩家目标映射到仍然有效的客户端会话。`game_server_id` 标识发送端节点；多 Gateway/多 Game 节点下的注册、租约、负载均衡与故障转移由服务发现/调度层预留，不由 Proto 决定。
@@ -68,11 +68,19 @@ Proto3 未设置的标量会取默认值；接收端仍须校验必填语义字�
 | `GameStateUpdate` | `instance_id`, `sequence`, Instance 级状态快照/增量字节；Gateway 可按房间/订阅范围转发。 |
 | `Broadcast` | `instance_id`, `target_user_ids`, `to_all_players`, `topic`, `payload`。定向玩家列表或全体范围；接收端应要求 `to_all_players` 与目标列表语义不冲突。 |
 | `GameEvent` | `instance_id`, `event_type`, 可选 `target_user_ids`, `payload`，表达业务事件通知。 |
-| `InstanceStatus` | `instance_id`, `state` (`InstanceState`), `detail`，通知启动、运行、排空、停止或失败。 |
+| `InstanceStatus` | `instance_id`, `state` (`InstanceState`), `detail`，通知启动、运行、排空、结束处理中、已结束、停止或失败。 |
 | `HeartbeatResponse` | 回显 `nonce` 并给出 `lease_seconds`；仅确认通信活性，不代表业务健康的完整诊断。 |
 | `ErrorResponse` | `code`, `message`, `retryable`。用于不能对应单个已知业务响应的协议/处理错误；可包含原 `request_id`。 |
 
 `ErrorCode` 是应用层错误分类，不替代 gRPC status。连接级不可恢复错误使用 gRPC status 结束流；单条消息的可恢复业务错误使用对应响应或 `ErrorResponse`。`LeaveReason` 和 `ControlAction` 的 `*_UNSPECIFIED` 值不可作为有效操作。
+
+## 4.1 Game completion routed through Gateway
+
+Completion is carried on the existing `GameService.Connect` bidi stream; Game does not connect to Room. Once authoritative game logic decides an instance is complete, it calls `Server.CompleteInstance`. Game moves the instance to `FINISHING` and sends a `GameCompleted` event containing stable `completion_id`, `instance_id`, `room_id`, and completion time. Any connected Gateway stream can receive it. Gateway calls the existing Room `RoomService.EndGame` RPC with the same completion ID as `message_id`, then sends a correlated `GameCompletionAck` on that same stream. `handled=true, room_updated=false` means Room safely rejected an obsolete/missing instance association, so Game can still clean up the finished instance.
+
+The Room RPC client retries `UNAVAILABLE` failures up to the configured number of attempts. Each RPC attempt has a bounded deadline; a deadline expiry is returned immediately rather than replayed under the expired context. Retries reuse the completion ID; Room's Redis completion marker makes duplicate requests safe. Gateway also reconnects its long-lived Game stream with bounded exponential backoff and sends heartbeat messages. If Gateway/Room handling ultimately fails or the stream closes before ACK, Game retains the instance in `FINISHING`; a caller can invoke `CompleteInstance` again, reusing the stable completion ID. Completion state is currently in memory, so automatic replay after a Game process crash requires a durable outbox and remains future work.
+
+Room creates a unique `game_instance_id` when `StartGame` succeeds, stores it with the room, and returns it in `StartGameResponse`. Game logic associates its local instance with that ID and the room ID. Room validates the active association and atomically updates room/player state with a `game_completion:<message_id>` deduplication marker (24-hour retention). An old instance cannot mutate a newer game. No automatic completion rule, winner, or score is defined here; the completion hook is invoked only by future game logic after its own authoritative check.
 
 ## 5. Communication flows
 
@@ -84,6 +92,7 @@ sequenceDiagram
   participant GW as Gateway
   participant G as Game node
   participant I as Game Instance
+  participant R as Room Service
   C->>GW: TCP join request
   GW->>G: PlayerJoin (message_id, request_id, user_id, instance_id)
   G->>I: join command (internal adapter)
@@ -97,6 +106,11 @@ sequenceDiagram
   G-->>GW: ActionResponse (same request_id and sequence)
   G-->>GW: Broadcast / GameEvent (unsolicited, request_id may be empty)
   GW-->>C: route to targeted session(s)
+  I->>G: explicit completion
+  G->>GW: GameCompleted (stable completion_id)
+  GW->>R: EndGame (same completion_id)
+  R-->>GW: result
+  GW->>G: GameCompletionAck
 ```
 
 ### Heartbeat
@@ -174,7 +188,7 @@ game/proto/gateway/gen/game_4_game.pb.go
 game/proto/gateway/gen/game_4_game_grpc.pb.go
 ```
 
-The Gateway module already depends on gRPC and protobuf. `game/go.mod` defines the isolated Game protocol module with the same library versions so its generated package is independently buildable; this does not add a Game server implementation.
+The Gateway module already depends on gRPC and protobuf. `game/go.mod` defines the isolated Game module with the same library versions; the generated package is used by the Game server transport and can also be built independently.
 
 ## 9. Usage examples
 

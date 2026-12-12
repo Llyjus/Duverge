@@ -3,12 +3,15 @@ package operation
 import (
 	"context"
 	"encoding/json"
+	"errors"
 
 	"room/internal/entity"
 	"room/internal/message"
 
 	redis "github.com/redis/go-redis/v9"
 )
+
+var ErrGameInstanceMismatch = errors.New("game instance does not own the room")
 
 func GetRoom(
 	client *redis.Client,
@@ -75,11 +78,35 @@ func EndGame(
 	roomID string,
 	messageIDs ...string,
 ) error {
+	gameInstanceID := ""
+	if len(messageIDs) > 3 {
+		gameInstanceID = messageIDs[3]
+	}
+	return endGame(client, roomID, messageIDs, gameInstanceID, "")
+}
+
+// CompleteGame atomically deduplicates a Game Server completion event and
+// applies the existing room cleanup only if that instance still owns the room.
+func CompleteGame(client *redis.Client, roomID, gameInstanceID, completionID string) error {
+	if roomID == "" || gameInstanceID == "" || completionID == "" {
+		return errors.New("room ID, GameInstance ID, and completion ID are required")
+	}
+	return endGame(client, roomID, nil, gameInstanceID, completionID)
+}
+
+func endGame(client *redis.Client, roomID string, messageIDs []string, gameInstanceID, completionID string) error {
 	ctx := context.Background()
 	messageKey := messageKeyFromIDs(messageIDs)
+	completionKey := ""
+	if completionID != "" {
+		completionKey = "game_completion:" + completionID
+	}
 	roomSnapshot, err := GetRoom(client, roomID)
 	if err != nil {
 		return err
+	}
+	if completionID == "" && gameInstanceID != "" && (roomSnapshot == nil || roomSnapshot.GameInstanceID != gameInstanceID) {
+		return ErrGameInstanceMismatch
 	}
 
 	roomKey := "room:" + roomID
@@ -92,13 +119,26 @@ func EndGame(
 	if messageKey != "" {
 		watchKeys = append(watchKeys, messageKey, message.LeaseKey(messageKey))
 	}
+	if completionKey != "" {
+		watchKeys = append(watchKeys, completionKey)
+	}
 
 	return client.Watch(ctx, func(tx *redis.Tx) error {
+		if completionKey != "" {
+			if _, err := tx.Get(ctx, completionKey).Result(); err == nil {
+				return nil
+			} else if err != redis.Nil {
+				return err
+			}
+		}
 		if err := message.EnsureProcessing(ctx, tx, messageKey, message.OwnerTokenFromIDs(messageIDs)); err != nil {
 			return err
 		}
 		roomJSON, err := tx.Get(ctx, roomKey).Result()
 		if err == redis.Nil {
+			if gameInstanceID != "" {
+				return ErrGameInstanceMismatch
+			}
 			_, err := tx.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
 				message.QueueCompletion(ctx, pipe, messageKey, message.ResponseFromIDs(messageIDs))
 				return nil
@@ -115,7 +155,13 @@ func EndGame(
 		if roomSnapshot == nil || !sameIDs(roomSnapshot.UserIDs, room.UserIDs) || !sameIDs(roomSnapshot.DisconnectedUserIDs, room.DisconnectedUserIDs) {
 			return redis.TxFailedErr
 		}
+		if gameInstanceID != "" && room.GameInstanceID != gameInstanceID {
+			return ErrGameInstanceMismatch
+		}
 		if room.Status != entity.RoomStatusInGame && room.Status != entity.RoomStatusFinished {
+			if completionKey != "" {
+				return ErrGameInstanceMismatch
+			}
 			_, err := tx.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
 				message.QueueCompletion(ctx, pipe, messageKey, message.ResponseFromIDs(messageIDs))
 				return nil
@@ -156,6 +202,7 @@ func EndGame(
 		room.UserIDs = remainingUsers
 		room.DisconnectedUserIDs = nil
 		room.Status = entity.RoomStatusWaiting
+		room.GameInstanceID = ""
 		room.Prepared = []string{}
 		if len(room.UserIDs) > 0 && !containsID(room.UserIDs, room.HosterID) {
 			var updatedRoom *entity.Room
@@ -183,6 +230,9 @@ func EndGame(
 				pipe.Del(ctx, "user_status:"+userID)
 			}
 			message.QueueCompletion(ctx, pipe, messageKey, message.ResponseFromIDs(messageIDs))
+			if completionKey != "" {
+				pipe.Set(ctx, completionKey, "completed", message.ResultTTL)
+			}
 			return nil
 		})
 		return err

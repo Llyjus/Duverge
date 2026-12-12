@@ -49,7 +49,7 @@ func Load(path string) (Config, error) {
 				if name != "server" {
 					return Config{}, fmt.Errorf("config %q:%d: unknown section %q", path, lineNo, name)
 				}
-				section = "server"
+				section = name
 			case 2:
 				if section != "server" || name != "grpc" {
 					return Config{}, fmt.Errorf("config %q:%d: expected server.grpc section", path, lineNo)

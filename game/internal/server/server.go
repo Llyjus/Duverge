@@ -12,18 +12,32 @@ import (
 )
 
 type Server struct {
-	grpc      *transportgrpc.Server
-	instances *instance.Manager
-	logger    *slog.Logger
-	config    config.Config
+	grpc       *transportgrpc.Server
+	instances  *instance.Manager
+	logger     *slog.Logger
+	config               config.Config
+	completionNotifier   instance.CompletionNotifier
 }
 
 func New(cfg config.Config, logger *slog.Logger) *Server {
+	streams := transportgrpc.NewCompletionStreams()
 	return &Server{
-		grpc:      transportgrpc.NewServer(cfg.Server.GRPC, logger),
+		grpc: transportgrpc.NewServer(cfg.Server.GRPC, logger, streams),
 		instances: instance.NewManager(),
-		logger:    logger,
-		config:    cfg,
+		logger: logger,
+		config: cfg,
+		completionNotifier: streams,
+	}
+}
+
+func NewWithCompletionNotifier(cfg config.Config, logger *slog.Logger, notifier instance.CompletionNotifier) *Server {
+	streams := transportgrpc.NewCompletionStreams()
+	return &Server{
+		grpc: transportgrpc.NewServer(cfg.Server.GRPC, logger, streams),
+		instances: instance.NewManager(),
+		logger: logger,
+		config: cfg,
+		completionNotifier: notifier,
 	}
 }
 
@@ -41,3 +55,33 @@ func (s *Server) Run(ctx context.Context) (runErr error) {
 }
 
 func (s *Server) InstanceManager() *instance.Manager { return s.instances }
+
+// CompleteInstance is the explicit handoff used by game logic after it has
+// determined, from authoritative state, that this instance is complete.
+func (s *Server) CompleteInstance(ctx context.Context, instanceID string) error {
+	gameInstance, err := s.instances.GetInstance(instanceID)
+	if err != nil {
+		return err
+	}
+	completion, started, err := gameInstance.Complete()
+	if err != nil {
+		return err
+	}
+	if started && s.logger != nil {
+		s.logger.Info("game completion condition detected", "game_instance_id", completion.InstanceID, "room_id", completion.RoomID)
+		s.logger.Info("game instance entered finishing state", "game_instance_id", completion.InstanceID, "room_id", completion.RoomID)
+		s.logger.Info("game completion event generated", "game_instance_id", completion.InstanceID, "room_id", completion.RoomID, "completion_id", completion.CompletionID)
+	}
+	_, roomUpdated, err := s.instances.CompleteInstance(ctx, instanceID, s.completionNotifier)
+	if err != nil {
+		if s.logger != nil {
+			s.logger.Error("game completion notification or cleanup failed", "game_instance_id", instanceID, "room_id", completion.RoomID, "completion_id", completion.CompletionID, "error", err)
+		}
+		return err
+	}
+	if s.logger != nil {
+		s.logger.Info("Gateway acknowledged game completion", "game_instance_id", completion.InstanceID, "room_id", completion.RoomID, "completion_id", completion.CompletionID, "room_updated", roomUpdated)
+		s.logger.Info("game instance cleanup completed", "game_instance_id", completion.InstanceID, "room_id", completion.RoomID)
+	}
+	return nil
+}

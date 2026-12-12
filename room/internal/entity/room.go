@@ -9,6 +9,7 @@ type Room struct {
 	HosterID            string   `json:"hosterId"`
 	Prepared            []string `json:"prepared"`
 	Status              string   `json:"status"`
+	GameInstanceID      string   `json:"gameInstanceId,omitempty"`
 }
 
 // game can be started when all users are prepared

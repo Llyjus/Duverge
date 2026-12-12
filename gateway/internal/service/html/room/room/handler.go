@@ -95,10 +95,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if callErr != nil {
 				return coreidempotency.Response{}, callErr
 			}
-			if !result {
+			if result == nil || !result.GetResult() {
 				return textResponse(http.StatusUnauthorized, "Failed to start game"), nil
 			}
-			return coreidempotency.JSONResponse(http.StatusOK, serverresponse.StartGameResponse{Result: true}), nil
+			return coreidempotency.JSONResponse(http.StatusOK, serverresponse.StartGameResponse{Result: true, GameInstanceID: result.GetGameInstanceId()}), nil
 		}, "Error occurred while starting game")
 	default:
 		writeText(w, http.StatusBadRequest, "Invalid request type")

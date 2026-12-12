@@ -47,7 +47,7 @@ Game (Go) 独立监听 gRPC :50051；Gateway 连接尚未接入
 | `grafana` | Grafana | `127.0.0.1:3000` | 查询 Prometheus 并展示仪表盘 |
 | `adminer` | Adminer | `8080` | 开发环境数据库管理界面 |
 | `redisinsight` | RedisInsight | `5540` | 开发环境 Redis 管理界面 |
-| `game` | Go 1.26 | gRPC `50051`（独立启动，尚未加入 Compose） | 接受 Gateway `Connect` 双向流并记录收到的消息；暂不处理业务 |
+| `game` | Go 1.26 | gRPC `50051`（Compose 内部） | 接受 Gateway `Connect` 双向流；通过 Gateway 中转实例完成通知 |
 
 Gateway 使用 Docker Compose 网络中的服务名访问依赖：
 
@@ -58,7 +58,7 @@ room:26528
 mysql:3306
 ```
 
-Game Server 当前可独立启动，但尚未加入 Compose，也未与 Gateway 建立实际连接。Gateway TCP `game` 消息仍是占位实现。
+Gateway 通过 Compose DNS `game:50051` 建立双向流连接。Gateway TCP `game` 消息仍是占位实现。
 
 ## 项目结构
 
@@ -671,7 +671,7 @@ Gateway 会读取 `room:<roomId>` 的 `userIds`，向当前在线成员发送：
 
 ### `game`
 
-Gateway 的 `game` TCP 消息类型已经保留，但尚未接入 Game Server。Game 模块目前提供独立运行的 gRPC Server 骨架，支持 `GameService.Connect` 双向流：接收 Gateway 消息并以 Debug 级别记录 message/request ID，不返回业务消息，也不包含游戏逻辑。
+Game 和 Gateway 通过现有的 `GameService.Connect` 双向流传递实例完成通知。Game 发送 `GameCompleted`，Gateway 调用 Room 的 `RoomService.EndGame`，再通过同一条流返回 `GameCompletionAck`。Gateway 会使用相同幂等 ID 对 `UNAVAILABLE` 错误进行有限次重试，并在 Stream 断开后退避重连；单次 RPC 超时会直接返回，由 Game 保留 `FINISHING` 状态供调用方用相同 ID 再次通知。目前尚无游戏玩法或自动结束规则；未来游戏逻辑在权威状态确认结束后显式调用 `Server.CompleteInstance`。Room 在开始游戏时返回 `game_instance_id`，Game 将其与 room ID 关联。完成状态暂存在内存中，Game 进程崩溃后的持久化恢复仍待实现。
 
 启动 Game Server：
 
@@ -680,7 +680,9 @@ cd game
 go run ./cmd/game
 ```
 
-默认读取 `game/config/config.yaml`，监听 `0.0.0.0:50051`。可通过 `GAME_CONFIG` 指定其他 YAML 配置文件。收到 SIGINT 或 SIGTERM 后会尝试优雅关闭；构建检查可运行 `go build ./...`。协议定义及消息说明见 [`game/proto/README.md`](game/proto/README.md)。
+默认读取 `game/config/config.yaml` 并监听 `0.0.0.0:50051`。Game 不直接连接 Room；实例完成后通过 `GameService.Connect` 双向流通知 Gateway，由 Gateway 调用 Room `EndGame`。可通过 `GAME_CONFIG` 指定其他 YAML 配置文件。收到 SIGINT 或 SIGTERM 后会尝试优雅关闭；构建检查可运行 `go build ./...`。协议及完成通知流程见 [`game/proto/README.md`](game/proto/README.md)。
+
+在 Compose 外单独运行 Gateway 时，将 `GATEWAY_GAME_GRPC_ADDR` 设置为可访问的 Game gRPC 地址，例如 `127.0.0.1:50051`。
 
 ### TCP 错误码
 
@@ -837,8 +839,8 @@ Proto：[`proto/room/room_4_gateway.proto`](proto/room/room_4_gateway.proto)
 | `JoinRoom` | 加入 waiting 且未满的房间 |
 | `LeaveRoom` | 离开房间，空房间删除 |
 | `SetPreparation` | 设置/取消准备 |
-| `StartGame` | 房主在所有成员准备后开始游戏 |
-| `EndGame` | 结束游戏并恢复 waiting 状态 |
+| `StartGame` | 所有成员准备后开始游戏，在 `room:<roomId>` 中记录新 `game_instance_id` 并返回该 ID |
+| `EndGame` | 结束并清理房间；Game 完成通知携带当前 instance ID 和稳定的完成事件 ID |
 
 除只读的 `GetRoomInfo` 外，所有变更 RPC 请求都带有 `message_id`，并按 Redis 中的 `uncompleted`/`completed` 状态校验。详细流程和当前限制见 [Room Message ID 状态流程](#room-message-id-状态流程)。
 
@@ -850,9 +852,9 @@ Proto：[`proto/game/game_4_game.proto`](proto/game/game_4_game.proto)（Gateway
 
 | RPC | 作用 |
 |---|---|
-| `Connect` | Gateway 与 Game Server 建立长期双向流；当前服务端只接收并记录消息，不处理业务或返回业务消息 |
+| `Connect` | Gateway 与 Game Server 建立长期双向流，承载多玩家/多实例消息、心跳和 Game 完成事件 ACK |
 
-Game Server 目前需要在 `game/` 目录独立运行，尚未纳入 Compose，也没有 Gateway 客户端连接实现。双向流消息设计见 [`game/proto/README.md`](game/proto/README.md)。
+Game Server 通过已有的 `GameService.Connect` 双向流连接 Gateway，Compose 已配置 Gateway 连接 Game 的地址。Game 将完成事件发给 Gateway，Gateway 调用 Room 的 `EndGame` 并在同一条流 ACK；遇到 `UNAVAILABLE` 会以稳定 completion ID 有限次重试，Stream 断开时 Gateway 会退避重连。Game 当前没有游戏逻辑或自动完成规则；未来游戏逻辑在权威状态判断完成后显式调用 `Server.CompleteInstance`。通知失败时实例保留在 `FINISHING`。完成状态目前只保存在内存，进程崩溃后的持久化恢复仍需后续实现。双向流协议见 [`game/proto/README.md`](game/proto/README.md)。
 
 ## Redis 数据字典
 
@@ -1176,7 +1178,7 @@ go test -coverpkg=./internal/server \
 go tool cover -func=/tmp/game-integration-coverage.out
 ```
 
-当前单元测试对 `internal/instance` 的语句覆盖率为 **96.6%**，其中 `GameInstance` 所有方法均为 **100%**；Main Server 集成测试对 `internal/server` 的覆盖率为 **70%**。Manager 尚未覆盖的语句是当前实现无法触发的防御性错误处理分支。更多测试说明见 [`game/test/README.md`](game/test/README.md)。
+当前 Game 单元测试对 `internal/instance` 的语句覆盖率为 **94.2%**；Game Server 与 gRPC Stream Transport 集成测试合计覆盖率为 **62.7%**。更多测试说明见 [`game/test/README.md`](game/test/README.md)。
 
 仓库里的 K6 生命周期脚本位于 `gateway/test/k6/benchmark.js`，需要包含 `k6/x/tcp` 扩展的 k6 构建。脚本会创建并持久化测试账号，每轮使用新的 `RUN_ID`，不要直接在生产数据上运行。默认场景按 10、25、50 VU 分阶段启动；压测记录和结果解释见 [`gateway/test/k6/baseline.md`](gateway/test/k6/baseline.md)。
 
@@ -1202,7 +1204,7 @@ go run scripts/heartbeat_blackbox.go
 - UserData 使用 `ddl-auto: update`，生产环境应使用正式 migration；
 - 应增加请求体大小、字段长度、账号格式和速率限制；
 - 无状态 Access Token 在过期前不能即时撤销；若需要强制注销，应另行设计短 TTL、密钥轮换或撤销机制；
-- Game gRPC Server 目前只有独立运行的通信骨架，尚未加入 Compose 或连接 Gateway；TCP `game` 消息仍是占位实现；
+- Game 已加入 Compose，并通过 `GameService.Connect` 与 Gateway 建立双向流；完成事件由 Gateway 转发到 Room，Game 仍没有游戏规则或自动完成检测，TCP `game` 消息仍未接入实际逻辑；
 - 当前若客户端正常关闭 TCP，服务端会记录 EOF 日志，这是连接生命周期日志，不等同于业务失败。
 
 ## License

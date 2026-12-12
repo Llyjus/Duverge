@@ -87,9 +87,7 @@ func startGame(
 	roomID string,
 	userID string,
 	messageID string,
-) (
-	bool,
-	error) {
+) (*gen.StartGameResponse, error) {
 	req := &gen.StartGameRequest{
 		RoomId:    roomID,
 		UserId:    userID,
@@ -102,8 +100,8 @@ func startGame(
 	)
 
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 
-	return res.Result, nil
+	return res, nil
 }

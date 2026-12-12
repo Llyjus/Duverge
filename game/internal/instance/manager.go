@@ -36,8 +36,12 @@ func NewManager() *Manager {
 // CreateInstance starts and registers an instance. Startup is completed before
 // registration; the manager lock is held only for the final uniqueness check.
 func (m *Manager) CreateInstance(id string) (*GameInstance, error) {
+	return m.CreateInstanceForRoom(id, "")
+}
+
+func (m *Manager) CreateInstanceForRoom(id, roomID string) (*GameInstance, error) {
 	id = strings.TrimSpace(id)
-	instance, err := NewGameInstance(id)
+	instance, err := NewGameInstanceForRoom(id, roomID)
 	if err != nil {
 		return nil, err
 	}
@@ -60,6 +64,39 @@ func (m *Manager) CreateInstance(id string) (*GameInstance, error) {
 	m.instances[id] = instance
 	m.mu.Unlock()
 	return instance, nil
+}
+
+// CompleteInstance records the game's explicit completion decision, delivers
+// it to Room, and only then marks and removes the instance. A failed delivery
+// leaves the instance in Finishing so callers can retry with the same event ID.
+func (m *Manager) CompleteInstance(ctx context.Context, id string, notifier CompletionNotifier) (Completion, bool, error) {
+	instance, err := m.GetInstance(id)
+	if err != nil {
+		return Completion{}, false, err
+	}
+	completion, _, err := instance.Complete()
+	if err != nil {
+		return Completion{}, false, err
+	}
+	instance.completionMu.Lock()
+	defer instance.completionMu.Unlock()
+	if instance.GetState() == StateFinished {
+		return completion, true, nil
+	}
+	if notifier == nil {
+		return completion, false, errors.New("game completion notifier is not configured")
+	}
+	accepted, err := notifier.NotifyGameCompleted(ctx, completion)
+	if err != nil {
+		return completion, false, fmt.Errorf("notify Room of completion %q: %w", completion.CompletionID, err)
+	}
+	if err := instance.markFinished(); err != nil {
+		return completion, false, fmt.Errorf("mark instance %q finished: %w", id, err)
+	}
+	if err := m.RemoveInstance(id); err != nil {
+		return completion, false, fmt.Errorf("remove completed instance %q: %w", id, err)
+	}
+	return completion, accepted, nil
 }
 
 func (m *Manager) GetInstance(id string) (*GameInstance, error) {

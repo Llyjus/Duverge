@@ -60,6 +60,52 @@ func TestNewGameInstanceRejectsEmptyID(t *testing.T) {
 	}
 }
 
+func TestGameInstanceExplicitCompletionIsIdempotentAndDoesNotInventRules(t *testing.T) {
+	instance, err := gameinstance.NewGameInstanceForRoom("match-complete", "room-42")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := instance.Complete(); !errors.Is(err, gameinstance.ErrInvalidState) {
+		t.Fatalf("Complete() before Start error=%v, want invalid state", err)
+	}
+	if err := instance.Start(); err != nil {
+		t.Fatal(err)
+	}
+	completion, first, err := instance.Complete()
+	if err != nil || !first {
+		t.Fatalf("Complete()=(%+v,%v,%v)", completion, first, err)
+	}
+	if completion.InstanceID != "match-complete" || completion.RoomID != "room-42" || completion.CompletionID == "" || completion.CompletedAt.IsZero() {
+		t.Fatalf("completion metadata incomplete: %+v", completion)
+	}
+	if instance.GetState() != gameinstance.StateFinishing {
+		t.Fatalf("state=%v, want Finishing", instance.GetState())
+	}
+	if err := instance.Stop(); !errors.Is(err, gameinstance.ErrCompletionPending) {
+		t.Fatalf("Stop while finishing error=%v", err)
+	}
+	retry, first, err := instance.Complete()
+	if err != nil || first || retry.CompletionID != completion.CompletionID || !retry.CompletedAt.Equal(completion.CompletedAt) {
+		t.Fatalf("repeated Complete()=(%+v,%v,%v), want original event", retry, first, err)
+	}
+}
+
+func TestGameInstanceCompletionRequiresRoomAssociation(t *testing.T) {
+	instance, err := gameinstance.NewGameInstance("no-room")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := instance.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := instance.Complete(); !errors.Is(err, gameinstance.ErrInvalidCompletionTarget) {
+		t.Fatalf("Complete() error=%v, want missing room association", err)
+	}
+	if instance.GetState() != gameinstance.StateRunning {
+		t.Fatal("failed completion changed instance state")
+	}
+}
+
 func TestGameInstanceConcurrentStartStopAndRead(t *testing.T) {
 	instance, err := gameinstance.NewGameInstance("concurrent")
 	if err != nil {

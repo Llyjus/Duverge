@@ -2,8 +2,8 @@
 
 Tests are split by scope:
 
-- `unit/` tests `GameInstance` and `GameInstanceManager` through their public APIs. They cover lifecycle transitions, validation, create/get/remove/list/count/stop-all behavior, closure rules and concurrent access.
-- `integration/` tests Main Server wiring, including instance cleanup when the gRPC listener fails to start.
+- `unit/` tests GameInstance completion transitions, missing room association, manager retry behavior, cleanup ordering and concurrent notification deduplication, in addition to the existing lifecycle and manager APIs.
+- `integration/` tests Main Server shutdown and completion notification wiring through the Gateway bidirectional stream.
 
 Run each scope or the complete suite from `game/`:
 
@@ -21,7 +21,7 @@ go test -coverpkg=./internal/instance \
   -coverprofile=/tmp/game-unit-coverage.out ./test/unit/...
 go tool cover -func=/tmp/game-unit-coverage.out
 
-go test -coverpkg=./internal/server \
+go test -coverpkg=./internal/server,./internal/transport/grpc \
   -coverprofile=/tmp/game-integration-coverage.out ./test/integration/...
 go tool cover -func=/tmp/game-integration-coverage.out
 ```

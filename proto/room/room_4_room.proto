@@ -72,11 +72,14 @@ message StartGameRequest {
 
 message StartGameResponse {
   bool result = 1;
+  string game_instance_id = 2;
 }
 
 message EndGameRequest {
   string room_id = 1;
   string message_id = 2;
+  string game_instance_id = 3;
+  int64 completed_at_unix_millis = 4;
 }
 
 message EndGameResponse {

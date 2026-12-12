@@ -25,19 +25,44 @@ const (
 	StateDraining    = gamev1.InstanceState_INSTANCE_STATE_DRAINING
 	StateStopped     = gamev1.InstanceState_INSTANCE_STATE_STOPPED
 	StateFailed      = gamev1.InstanceState_INSTANCE_STATE_FAILED
+	StateFinishing   = gamev1.InstanceState_INSTANCE_STATE_FINISHING
+	StateFinished    = gamev1.InstanceState_INSTANCE_STATE_FINISHED
 )
 
+var (
+	ErrCompletionPending       = errors.New("game completion notification is pending")
+	ErrInvalidCompletionTarget = errors.New("game instance has no room association")
+)
+
+type Completion struct {
+	CompletionID string
+	InstanceID   string
+	RoomID       string
+	CompletedAt  time.Time
+}
+
+type CompletionNotifier interface {
+	NotifyGameCompleted(context.Context, Completion) (bool, error)
+}
+
 type GameInstance struct {
-	mu        sync.RWMutex
-	id        string
-	state     State
-	createdAt time.Time
-	updatedAt time.Time
-	ctx       context.Context
-	cancel    context.CancelFunc
+	mu           sync.RWMutex
+	completionMu sync.Mutex
+	id           string
+	roomID       string
+	state        State
+	createdAt    time.Time
+	updatedAt    time.Time
+	ctx          context.Context
+	cancel       context.CancelFunc
+	completion   Completion
 }
 
 func NewGameInstance(id string) (*GameInstance, error) {
+	return NewGameInstanceForRoom(id, "")
+}
+
+func NewGameInstanceForRoom(id, roomID string) (*GameInstance, error) {
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return nil, ErrInvalidInstanceID
@@ -47,6 +72,7 @@ func NewGameInstance(id string) (*GameInstance, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &GameInstance{
 		id:        id,
+		roomID:    strings.TrimSpace(roomID),
 		state:     StateStarting,
 		createdAt: now,
 		updatedAt: now,
@@ -79,14 +105,58 @@ func (i *GameInstance) Stop() error {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 
-	if i.state == StateStopped {
+	if i.state == StateStopped || i.state == StateFinished {
 		return nil
+	}
+	if i.state == StateFinishing {
+		return ErrCompletionPending
 	}
 	i.state = StateDraining
 	i.updatedAt = time.Now().UTC()
 	i.cancel()
 	i.state = StateStopped
 	i.updatedAt = time.Now().UTC()
+	return nil
+}
+
+// Complete records an explicit completion decision from game logic. This
+// method never evaluates game rules itself.
+func (i *GameInstance) Complete() (Completion, bool, error) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.state == StateFinishing || i.state == StateFinished {
+		return i.completion, false, nil
+	}
+	if i.state != StateRunning {
+		return Completion{}, false, ErrInvalidState
+	}
+	if i.roomID == "" {
+		return Completion{}, false, ErrInvalidCompletionTarget
+	}
+	now := time.Now().UTC()
+	i.completion = Completion{
+		CompletionID: "game-completion:" + i.id,
+		InstanceID:   i.id,
+		RoomID:       i.roomID,
+		CompletedAt:  now,
+	}
+	i.state = StateFinishing
+	i.updatedAt = now
+	return i.completion, true, nil
+}
+
+func (i *GameInstance) markFinished() error {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.state == StateFinished {
+		return nil
+	}
+	if i.state != StateFinishing {
+		return ErrInvalidState
+	}
+	i.state = StateFinished
+	i.updatedAt = time.Now().UTC()
+	i.cancel()
 	return nil
 }
 

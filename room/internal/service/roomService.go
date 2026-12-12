@@ -148,3 +148,14 @@ func EndRoomGame(
 
 	return err
 }
+
+func CompleteRoomGame(client *redis.Client, roomID, gameInstanceID, completionID string) error {
+	var err error
+	for attempt := 0; attempt < 3; attempt++ {
+		err = operation.CompleteGame(client, roomID, gameInstanceID, completionID)
+		if err == nil || !errors.Is(err, redis.TxFailedErr) {
+			return err
+		}
+	}
+	return err
+}

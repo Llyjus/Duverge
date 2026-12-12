@@ -66,6 +66,11 @@ func StartGame(
 
 		// Update room status
 		room.Status = entity.RoomStatusInGame
+		// RPC callers append the generated GameInstance ID after the existing
+		// message-id idempotency tuple. Internal legacy callers may omit it.
+		if len(messageIDs) > 3 {
+			room.GameInstanceID = messageIDs[3]
+		}
 
 		newRoomJSON, err := json.Marshal(room)
 		if err != nil {

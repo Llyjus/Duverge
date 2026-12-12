@@ -69,7 +69,9 @@ func (c *Client) StartGame(ctx context.Context, request *gen.StartGameRequest) (
 }
 
 func (c *Client) EndGame(ctx context.Context, request *gen.EndGameRequest) (*gen.EndGameResponse, error) {
-	return c.client.EndGame(ctx, request)
+	return retry.Do(ctx, c.retryPolicy, func(ctx context.Context) (*gen.EndGameResponse, error) {
+		return c.client.EndGame(ctx, request)
+	})
 }
 
 func (c *Client) Close() {

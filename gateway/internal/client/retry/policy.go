@@ -41,8 +41,8 @@ func PolicyFromEnv() (Policy, error) {
 	return policy, nil
 }
 
-// Do repeats only UNAVAILABLE calls and only while the caller's context has
-// time remaining. Callers must use this for operations safe to repeat.
+// Do repeats UNAVAILABLE failures while the caller's context has time
+// remaining. Callers must use this for operations safe to repeat.
 func Do[T any](ctx context.Context, policy Policy, call func(context.Context) (T, error)) (T, error) {
 	var zero T
 	if policy.MaxAttempts < 1 || policy.Interval <= 0 {

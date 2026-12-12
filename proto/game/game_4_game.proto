@@ -30,6 +30,8 @@ enum InstanceState {
   INSTANCE_STATE_DRAINING = 3;
   INSTANCE_STATE_STOPPED = 4;
   INSTANCE_STATE_FAILED = 5;
+  INSTANCE_STATE_FINISHING = 6;
+  INSTANCE_STATE_FINISHED = 7;
 }
 
 message GatewayMessage {
@@ -47,6 +49,7 @@ message GatewayMessage {
     PlayerReconnect player_reconnect = 13;
     GameControl game_control = 14;
     Heartbeat heartbeat = 15;
+    GameCompletionAck game_completion_ack = 16;
   }
 }
 
@@ -67,6 +70,7 @@ message GameMessage {
     InstanceStatus instance_status = 16;
     HeartbeatResponse heartbeat_response = 17;
     ErrorResponse error_response = 18;
+    GameCompleted game_completed = 19;
   }
 }
 
@@ -185,6 +189,24 @@ message InstanceStatus {
 message HeartbeatResponse {
   string nonce = 1;
   uint32 lease_seconds = 2;
+}
+
+// Explicit completion decision from Game. Gateway forwards it to Room and
+// returns GameCompletionAck on the same bidirectional stream.
+message GameCompleted {
+  string completion_id = 1;
+  string instance_id = 2;
+  string room_id = 3;
+  int64 completed_at_unix_millis = 4;
+}
+
+message GameCompletionAck {
+  string completion_id = 1;
+  bool handled = 2;
+  bool room_updated = 3;
+  bool retryable = 4;
+  ErrorCode error_code = 5;
+  string error_message = 6;
 }
 
 message ErrorResponse {

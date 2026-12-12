@@ -38,13 +38,13 @@ Prometheus ──scrapes──> Gateway :9091, Room :9091, UserData :9091
 Grafana ──────────────> Prometheus
 ```
 
-Game runs as a standalone gRPC server on `:50051`; its Gateway connection is planned but not implemented yet.
+Game runs as a gRPC server on `:50051` in Compose. Gateway maintains one bidirectional `Connect` stream to the Game service.
 
 | Compose service | Technology | Ports | Responsibility |
 |---|---|---|---|
 | `gateway` | Go | HTTP `26526`, TCP `26527`, metrics `9091` (internal) | External API, JWT auth, TCP auth/chat/heartbeat, room HTTP routes |
 | `room` | Go | gRPC `26528`, metrics `9091` (internal) | Room membership, ready state and game state |
-| `game` | Go | gRPC `50051` (standalone; not in Compose) | Minimal `GameService.Connect` stream receiver; no game logic yet |
+| `game` | Go | gRPC `50051` (internal Compose network) | Game instance lifecycle and completion events over the Gateway stream |
 | `userdata` | Java 25 / Spring Boot | gRPC `26529`, metrics `9091` (host-bound to `127.0.0.1`) | Registration, BCrypt password verification and database access |
 | `redis` | Redis | `6379` | Online user status, room state and business idempotency; Gateway JWT validation is stateless |
 | `mysql` | MySQL 8.4 | `3306` | User records |
@@ -53,7 +53,7 @@ Game runs as a standalone gRPC server on `:50051`; its Gateway connection is pla
 | `adminer` | Adminer | `8080` | Development database UI |
 | `redisinsight` | RedisInsight | `5540` | Development Redis UI |
 
-Services use Compose DNS names internally: `gateway`, `room`, `userdata`, `redis`, and `mysql`. The Game gRPC server can be run standalone, but is not enabled in Compose or connected to Gateway yet; Gateway TCP `game` messages remain a placeholder.
+Services use Compose DNS names internally: `gateway`, `game`, `room`, `userdata`, `redis`, and `mysql`. Gateway connects to Game at `game:50051`; Game completion events are forwarded by Gateway to Room. Gateway TCP `game` messages remain a placeholder.
 
 ## Quick start
 
@@ -410,9 +410,9 @@ Gateway connects to UserData at `userdata:26529` and Room at `room:26528` inside
 
 UserData RPCs are `UserRegistration` and `UserLogin`, defined in [`proto/user_info/login.proto`](proto/user_info/login.proto). Room RPCs are `GetRoomInfo`, `CreateRoom`, `JoinRoom`, `LeaveRoom`, `SetPreparation`, `StartGame` and `EndGame`, defined in [`proto/room/room_4_gateway.proto`](proto/room/room_4_gateway.proto).
 
-### Game server (standalone)
+### Game server
 
-The Game module currently provides a minimal gRPC server with the bidirectional `GameService.Connect` stream. It accepts Gateway messages and logs their IDs at Debug level; it does not send business responses or implement game logic. The server is not yet wired to the Gateway or enabled in Compose.
+Game and Gateway use the existing bidirectional `GameService.Connect` stream for completion handoff. Game sends `GameCompleted`; Gateway calls Room's existing `RoomService.EndGame` RPC and returns `GameCompletionAck` on the same stream. Gateway retries `UNAVAILABLE` Room failures with the same idempotency ID and reconnects the Game stream with bounded backoff. There is no game logic or automatic completion rule yet: future game logic invokes `Server.CompleteInstance` after its authoritative completion check. Room returns a `game_instance_id` at start, which Game associates with the room. On eventual notification failure, the instance remains in `FINISHING` and may be retried with the same completion ID. State is in memory, so replay after a Game process crash remains future work. Compose starts Game and configures Gateway's Game stream address.
 
 ```bash
 cd game
@@ -420,6 +420,8 @@ go run ./cmd/game
 ```
 
 By default it reads [`game/config/config.yaml`](game/config/config.yaml) and listens on `0.0.0.0:50051`. Set `GAME_CONFIG` to use another YAML config path. The server supports graceful shutdown on SIGINT/SIGTERM. Build it with `cd game && go build ./...`. The stream contract and message definitions are documented in [`game/proto/README.md`](game/proto/README.md).
+
+When running Gateway outside Compose, set `GATEWAY_GAME_GRPC_ADDR` to the reachable Game gRPC address (for example, `127.0.0.1:50051`).
 
 ## Storage
 
@@ -599,7 +601,7 @@ Run black-box and load tests only against an isolated development stack. The K6 
 - `/room/endGame` has no internal authentication.
 - TCP connection state is held in one Gateway process's memory and is not shared across replicas.
 - Chat is not persisted.
-- The Game gRPC server is available as a standalone skeleton but is not enabled in Compose or connected to Gateway; the Gateway TCP `game` message remains a placeholder.
+- Game completion is handed to Gateway over the bidirectional `GameService.Connect` stream; Gateway forwards it to Room's `EndGame` RPC and retries transient failures. Game has no automatic completion rule, and completion replay is not durable across a Game process crash; see the Game Server section above.
 - Add request size and field validation, rate limiting, immediate JWT revocation and fine-grained authorization before production use.
 - Metrics and dashboards are configured for local development/load testing. cAdvisor/container throttling metrics are not currently scraped.
 
