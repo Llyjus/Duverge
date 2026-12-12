@@ -1,0 +1,97 @@
+package config
+
+import (
+	"bufio"
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+)
+
+type Config struct {
+	Server ServerConfig
+}
+
+type ServerConfig struct {
+	GRPC GRPCConfig
+}
+
+type GRPCConfig struct {
+	Host string
+	Port int
+}
+
+// Load reads the small YAML subset used by the Game server configuration.
+// Keeping this parser limited to the known scalar fields avoids adding a
+// configuration dependency for this single-file configuration.
+func Load(path string) (Config, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return Config{}, fmt.Errorf("open config %q: %w", path, err)
+	}
+	defer file.Close()
+
+	var cfg Config
+	section := ""
+	seen := make(map[string]bool)
+	scanner := bufio.NewScanner(file)
+	for lineNo := 1; scanner.Scan(); lineNo++ {
+		line := scanner.Text()
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		indent := len(line) - len(strings.TrimLeft(line, " \t"))
+		if strings.HasSuffix(trimmed, ":") {
+			name := strings.TrimSuffix(trimmed, ":")
+			switch indent {
+			case 0:
+				if name != "server" {
+					return Config{}, fmt.Errorf("config %q:%d: unknown section %q", path, lineNo, name)
+				}
+				section = "server"
+			case 2:
+				if section != "server" || name != "grpc" {
+					return Config{}, fmt.Errorf("config %q:%d: expected server.grpc section", path, lineNo)
+				}
+				section = "grpc"
+			default:
+				return Config{}, fmt.Errorf("config %q:%d: invalid section indentation", path, lineNo)
+			}
+			continue
+		}
+		parts := strings.SplitN(trimmed, ":", 2)
+		if len(parts) != 2 || indent != 4 || section != "grpc" {
+			return Config{}, fmt.Errorf("config %q:%d: expected a server.grpc setting", path, lineNo)
+		}
+		key := strings.TrimSpace(parts[0])
+		value := strings.TrimSpace(parts[1])
+		if value == "" {
+			return Config{}, fmt.Errorf("config %q:%d: %s must have a value", path, lineNo, key)
+		}
+		if seen[key] {
+			return Config{}, fmt.Errorf("config %q:%d: duplicate setting %q", path, lineNo, key)
+		}
+		seen[key] = true
+		value = strings.Trim(value, "\"'")
+		switch key {
+		case "host":
+			cfg.Server.GRPC.Host = value
+		case "port":
+			port, err := strconv.Atoi(value)
+			if err != nil || port < 1 || port > 65535 {
+				return Config{}, fmt.Errorf("config %q:%d: port must be an integer from 1 to 65535", path, lineNo)
+			}
+			cfg.Server.GRPC.Port = port
+		default:
+			return Config{}, fmt.Errorf("config %q:%d: unknown setting %q", path, lineNo, key)
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return Config{}, fmt.Errorf("read config %q: %w", path, err)
+	}
+	if cfg.Server.GRPC.Host == "" || cfg.Server.GRPC.Port == 0 {
+		return Config{}, fmt.Errorf("config %q: server.grpc.host and server.grpc.port are required", path)
+	}
+	return cfg, nil
+}

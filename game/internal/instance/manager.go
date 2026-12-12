@@ -1,0 +1,148 @@
+package instance
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+var (
+	ErrInstanceExists   = errors.New("instance already exists")
+	ErrInstanceNotFound = errors.New("instance not found")
+	ErrManagerClosed    = errors.New("instance manager is closed")
+)
+
+type Manager struct {
+	mu        sync.RWMutex
+	instances map[string]*GameInstance
+	closed    bool
+}
+
+type Snapshot struct {
+	ID        string
+	State     State
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+func NewManager() *Manager {
+	return &Manager{instances: make(map[string]*GameInstance)}
+}
+
+// CreateInstance starts and registers an instance. Startup is completed before
+// registration; the manager lock is held only for the final uniqueness check.
+func (m *Manager) CreateInstance(id string) (*GameInstance, error) {
+	id = strings.TrimSpace(id)
+	instance, err := NewGameInstance(id)
+	if err != nil {
+		return nil, err
+	}
+	if err := instance.Start(); err != nil {
+		_ = instance.Stop()
+		return nil, fmt.Errorf("start instance %q: %w", id, err)
+	}
+
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		_ = instance.Stop()
+		return nil, ErrManagerClosed
+	}
+	if _, exists := m.instances[id]; exists {
+		m.mu.Unlock()
+		_ = instance.Stop()
+		return nil, fmt.Errorf("%w: %s", ErrInstanceExists, id)
+	}
+	m.instances[id] = instance
+	m.mu.Unlock()
+	return instance, nil
+}
+
+func (m *Manager) GetInstance(id string) (*GameInstance, error) {
+	id = strings.TrimSpace(id)
+	m.mu.RLock()
+	instance, exists := m.instances[id]
+	m.mu.RUnlock()
+	if !exists {
+		return nil, fmt.Errorf("%w: %s", ErrInstanceNotFound, id)
+	}
+	return instance, nil
+}
+
+func (m *Manager) RemoveInstance(id string) error {
+	id = strings.TrimSpace(id)
+	m.mu.RLock()
+	instance, exists := m.instances[id]
+	m.mu.RUnlock()
+	if !exists {
+		return fmt.Errorf("%w: %s", ErrInstanceNotFound, id)
+	}
+
+	if err := instance.Stop(); err != nil {
+		return fmt.Errorf("stop instance %q: %w", id, err)
+	}
+
+	m.mu.Lock()
+	if current, exists := m.instances[id]; exists && current == instance {
+		delete(m.instances, id)
+	}
+	m.mu.Unlock()
+	return nil
+}
+
+func (m *Manager) ListInstances() []Snapshot {
+	m.mu.RLock()
+	instances := make([]*GameInstance, 0, len(m.instances))
+	for _, instance := range m.instances {
+		instances = append(instances, instance)
+	}
+	m.mu.RUnlock()
+
+	snapshots := make([]Snapshot, 0, len(instances))
+	for _, instance := range instances {
+		snapshots = append(snapshots, instance.snapshot())
+	}
+	sort.Slice(snapshots, func(i, j int) bool { return snapshots[i].ID < snapshots[j].ID })
+	return snapshots
+}
+
+func (i *GameInstance) snapshot() Snapshot {
+	i.mu.RLock()
+	defer i.mu.RUnlock()
+	return Snapshot{ID: i.id, State: i.state, CreatedAt: i.createdAt, UpdatedAt: i.updatedAt}
+}
+
+func (m *Manager) GetInstanceCount() int {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return len(m.instances)
+}
+
+// StopAll permanently closes the manager and stops a snapshot of all current
+// instances without holding the manager lock during lifecycle operations.
+// Instance stops are currently local and non-blocking, so the context bounds
+// future stop work while still ensuring every current instance receives Stop.
+func (m *Manager) StopAll(ctx context.Context) error {
+	m.mu.Lock()
+	m.closed = true
+	instances := make([]*GameInstance, 0, len(m.instances))
+	for _, instance := range m.instances {
+		instances = append(instances, instance)
+	}
+	m.mu.Unlock()
+
+	var stopErrors []error
+	for _, instance := range instances {
+		if err := instance.Stop(); err != nil {
+			stopErrors = append(stopErrors, fmt.Errorf("stop instance %q: %w", instance.GetID(), err))
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		stopErrors = append(stopErrors, err)
+	}
+	return errors.Join(stopErrors...)
+}
