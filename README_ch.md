@@ -2,7 +2,7 @@
 
 [English](README.md) | 中文
 
-Duverge 是一个面向多人游戏场景的后端实验项目。项目包含 Go Gateway、Go Room、初始版 Go Game gRPC Server、Java/Spring UserData，以及 Redis 和 MySQL，使用 HTTP、TCP、gRPC 实现用户认证、会话管理、房间管理、准备状态和聊天，并通过 Prometheus 与 Grafana 监测服务和压测指标。
+Duverge 是一个面向多人游戏场景的后端实验项目。项目包含 Go Gateway、Go Room、初始版 Go Game gRPC Server、Java/Spring UserData，以及 Redis 和 MySQL，使用 HTTP、TCP、gRPC 实现 JWT 身份认证、房间管理、准备状态和聊天，并通过 Prometheus 与 Grafana 监测服务和压测指标。
 
 > 当前项目仍在开发中。本文档描述的是仓库当前代码中的实际接口和数据结构，不代表已经稳定的生产协议。接口、字段和 Redis key 可能继续变化。
 
@@ -38,10 +38,10 @@ Game (Go) 独立监听 gRPC :50051；Gateway 连接尚未接入
 
 | 服务 | 语言 | 容器/端口 | 职责 |
 |---|---|---|---|
-| `gateway` | Go 1.26 | `26526` HTTP、`26527` TCP、`9091` metrics（仅内部） | 对外入口、会话、TCP 认证、heartbeat、聊天、HTTP 房间 API |
-| `userdata` | Java 25 / Spring Boot | `26529` gRPC、`127.0.0.1:9091` metrics | 用户注册、BCrypt 密码校验、生成登录 session |
+| `gateway` | Go 1.26 | `26526` HTTP、`26527` TCP、`9091` metrics（仅内部） | 对外入口、JWT 身份认证、TCP 认证、heartbeat、聊天、HTTP 房间 API |
+| `userdata` | Java 25 / Spring Boot | `26529` gRPC、`127.0.0.1:9091` metrics | 用户注册、BCrypt 密码校验与登录凭据验证 |
 | `room` | Go 1.26 | `26528` gRPC、`9091` metrics（仅内部） | 房间、成员、准备状态、开始/结束游戏 |
-| `redis` | Redis | `6379` | session、用户状态、房间状态 |
+| `redis` | Redis | `6379` | 用户在线状态、房间状态与业务幂等记录；Gateway JWT 身份验证不依赖 Redis |
 | `mysql` | MySQL 8.4 | `3306` | UserData 用户持久化 |
 | `prometheus` | Prometheus | `127.0.0.1:9090` | 抓取并保存各服务指标 |
 | `grafana` | Grafana | `127.0.0.1:3000` | 查询 Prometheus 并展示仪表盘 |
@@ -70,7 +70,7 @@ Duverge/
 │   ├── cmd/server/main.go
 │   ├── internal/router/         # HTTP 路由
 │   ├── internal/middleware/     # HTTP 请求中间件
-│   ├── internal/adapter/        # HTTP 使用的 Redis session/Message ID 适配器
+│   ├── internal/adapter/        # Redis Message ID/幂等记录适配器
 │   ├── internal/server/         # HTTP/TCP 服务
 │   ├── internal/service/html/   # HTTP handlers 和依赖接口
 │   ├── internal/service/tcp/    # TCP 协议、认证、heartbeat、聊天
@@ -114,9 +114,11 @@ MYSQL_ROOT_PASSWORD=root
 MYSQL_DATABASE=user_data
 MYSQL_USER=rin
 MYSQL_PASSWORD=change-me
+JWT_SECRET=替换为至少 32 字节的随机密钥
 ```
 
-不要在源码或提交中保存真实密码。`MYSQL_DATABASE`、`MYSQL_USER` 和 `MYSQL_PASSWORD` 会传给 `userdata` 与 `mysql`。
+可使用 `openssl rand -base64 48` 生成 `JWT_SECRET`。不要在源码或提交中保存真实密码或 JWT 密钥。`MYSQL_DATABASE`、`MYSQL_USER` 和 `MYSQL_PASSWORD` 会传给 `userdata` 与 `mysql`。
+可选配置 `JWT_ISSUER`（默认 `gateway`）、`JWT_AUDIENCE`（默认 `game-server`）、`JWT_ACCESS_TOKEN_TTL`（默认 `15m`）和 `JWT_SIGNING_ALGORITHM`（当前仅支持 `HS256`）。
 
 ### 启动、查看和停止
 
@@ -244,7 +246,7 @@ http://127.0.0.1:26526
 Content-Type: application/json
 ```
 
-状态变更请求可以携带 `Idempotency-Key`（1–200 个字符，首尾不能有空格）。同一个逻辑请求重试时复用原 key；新请求使用新 key。Gateway 对规范化请求计算 HMAC，同 key 不同请求体返回 `409 Conflict`，已完成请求重放原 HTTP 状态码和响应体。登录 key 按操作类型和账号隔离；已认证变更按 Gateway 从 session 解析出的 UserID 隔离。密码和 session token 不写入 Redis 幂等 key 或 payload hash；已完成的登录响应（含 session ID）只在 Redis 保留配置的登录 TTL。未提供 header 时保留旧行为，不去重重试。
+状态变更请求可以携带 `Idempotency-Key`（1–200 个字符，首尾不能有空格）。同一个逻辑请求重试时复用原 key；新请求使用新 key。Gateway 对规范化请求计算 HMAC，同 key 不同请求体返回 `409 Conflict`，已完成请求重放原 HTTP 状态码和响应体。登录每次都会向 UserData 验证凭据并签发新的 JWT，不缓存登录响应；注册和已认证变更仍使用 HTTP 幂等记录，已认证变更按 JWT `sub` 隔离。密码和 Token 不写入 Redis 幂等 key 或 payload hash。未提供 header 时不去重重试。
 
 ### `GET /health`
 
@@ -310,9 +312,15 @@ ok
 ```json
 {
   "success": true,
-  "sessionId": "<opaque-session-id>"
+  "accessToken": "<signed-jwt>",
+  "tokenType": "Bearer",
+  "expiresAt": "<RFC3339 timestamp>",
+  "expiresIn": 900,
+  "sessionId": "<same JWT; legacy response alias>"
 }
 ```
+
+Gateway 仅在 UserData 返回 `result=true` 后签发 Token；旧 `session_id` 响应字段不会作为身份凭据使用。优先在后续 HTTP 请求中使用 `Authorization: Bearer <accessToken>`。为兼容旧客户端，受保护的房间路由暂时也接受 JSON `sessionId` 字段，但其值必须是 JWT，旧 Redis Session ID 不再有效。`/login` 本身不依赖 Redis Session。
 
 错误：
 
@@ -321,21 +329,19 @@ ok
 | `400` | JSON 非法或 `type` 不支持 |
 | `401` | 用户名或密码错误 |
 | `503` | 收到可识别的 deadline 错误（`Request timed out`）或 UserData gRPC 服务不可用（`UserData service unavailable`）；超时中间件本身不会自动返回此状态 |
-| `500` | 其他 UserData、Redis 或 session 创建错误 |
+| `500` | 其他 UserData 错误或 JWT 签发错误 |
 
-登录成功后，Gateway 会在 Redis 创建两个 7 天 TTL 的 session key，并创建一个 30 秒 TTL 的用户状态 key（详见 [Redis 数据字典](#redis-数据字典)）。
-
-可为登录或注册请求增加 `Idempotency-Key`，以便在响应丢失后重放结果。登录 key 按 `type` 和 `accountId` 隔离；登录和注册使用相同 key 不会冲突。默认登录记录保留 15 分钟，注册记录保留 30 天。相同 key 搭配不同账号、密码或操作类型会返回 `409`。UserData 的 MySQL Message 只记录登录结果，不保存 session ID。若 Gateway 在 UserData 完成后、HTTP 响应缓存前崩溃，重试时 UserData 会生成新的 session ID，Gateway 会替换该账号当前 Redis session。已完成的 HTTP 登录响应在 Redis 中保留到登录记录过期。`HTTP_IDEMPOTENCY_HMAC_KEY` 用于计算请求 HMAC；本地 Compose 未配置时沿用 `MYSQL_PASSWORD`，部署环境应配置高熵密钥并限制 Redis 访问。密钥应在回放记录有效期间保持稳定，轮换会导致 payload HMAC 不匹配。
+登录不写入 Redis Session，也不把 JWT 写入 Redis。Gateway 仍会为 UserData 的独立业务幂等契约预留 Redis Message ID；预留失败时登录返回 `503`，但已签发 JWT 的校验不访问 Redis。Gateway 从 `JWT_SECRET` 获取 HS256 密钥，缺少密钥时拒绝启动。登录重试会重新验证 UserData 并签发新的 Token，不使用登录响应缓存。注册仍可使用 `Idempotency-Key`；`HTTP_IDEMPOTENCY_HMAC_KEY` 用于业务幂等请求 HMAC，部署环境应配置高熵密钥。
 
 ### `POST /login_session`
 
-校验 Gateway 创建的 session。
+兼容性 Token 校验端点。通过 Bearer JWT 认证成功时返回成功；JSON `sessionId` 仅作为旧客户端携带 JWT 的过渡方式。
 
 请求：
 
 ```json
 {
-  "sessionId": "<opaque-session-id>"
+  "sessionId": "<signed-jwt>"
 }
 ```
 
@@ -352,8 +358,8 @@ ok
 | 状态码 | 条件 |
 |---|---|
 | `400` | JSON 非法 |
-| `401` | session 不存在、为空或已过期 |
-| `503` | Redis/session 存储不可用，服务暂时无法校验 session |
+| `401` | Token 缺失、格式错误、签名无效、过期或 Claims 不匹配 |
+| `503` | 当前端点无法提供认证服务 |
 
 ### `POST /room/user`
 
@@ -366,7 +372,7 @@ ok
 ```json
 {
   "type": "createRoom",
-  "sessionId": "<session-id>"
+  "sessionId": "<signed-jwt; prefer Authorization: Bearer>"
 }
 ```
 
@@ -385,7 +391,8 @@ ok
 | 状态码 | 条件 |
 |---|---|
 | `400` | JSON 非法或 type 不支持 |
-| `500` | session 查询或 Room gRPC 调用失败 |
+| `401` | 缺少或无效的 JWT |
+| `500` | Room gRPC 调用失败 |
 
 ### `POST /room/room`
 
@@ -394,7 +401,7 @@ ok
 ```json
 {
   "type": "<operation>",
-  "sessionId": "<session-id>",
+  "sessionId": "<signed-jwt; prefer Authorization: Bearer>",
   "roomId": "<room-id>"
 }
 ```
@@ -453,7 +460,8 @@ ok
 | 状态码 | 条件 |
 |---|---|
 | `400` | JSON 非法或 type 不支持 |
-| `500` | session 查询、Redis 或 Room gRPC 错误 |
+| `401` | 缺少或无效的 JWT |
+| `500` | Redis 或 Room gRPC 错误 |
 
 当前 HTTP handler 对 Room 业务错误多数统一返回 `500`，未细分为 `404/409/403`。
 
@@ -466,7 +474,7 @@ ok
 ```json
 {
   "type": "setPreparation",
-  "sessionId": "<session-id>",
+  "sessionId": "<signed-jwt; prefer Authorization: Bearer>",
   "roomId": "12345",
   "targetStatus": true
 }
@@ -482,7 +490,7 @@ ok
 
 约束：用户必须在房间内，房间必须处于 `waiting`。重复设置 `true` 是幂等的；设置 `false` 会取消准备。
 
-创建、加入、离开、开始游戏和设置准备状态等变更支持 `Idempotency-Key`。key 按 session 验证后解析出的 UserID 隔离；session token 不参与 payload hash。完成记录默认保留 24 小时。相同 key 用于不同操作或业务参数会返回 `409 Conflict`。`getRoomInfo`、`/login_session` 和内部回调 `/room/endGame` 不在此客户端幂等范围内；缺少 header 时继续使用旧行为。
+创建、加入、离开、开始游戏和设置准备状态等变更支持 `Idempotency-Key`。key 按 JWT 验证后解析出的 UserID 隔离；Token 不参与 payload hash。完成记录默认保留 24 小时。相同 key 用于不同操作或业务参数会返回 `409 Conflict`。`getRoomInfo`、`/login_session` 和内部回调 `/room/endGame` 不在此客户端幂等范围内；缺少 header 时继续使用旧行为。
 
 ### `POST /room/endGame`
 
@@ -551,7 +559,7 @@ Gateway TCP 地址：
   "request_id": "auth-001",
   "type": "auth",
   "data": {
-    "token": "<session-id>"
+    "token": "<signed-jwt>"
   }
 }
 ```
@@ -568,10 +576,12 @@ Gateway TCP 地址：
 
 认证成功后 Gateway 会：
 
-1. 校验 `session:<sessionId>`；
-2. 将当前 TCP 连接注册到内存连接管理器；
-3. 创建/覆盖 `user_status:<userId>`；
+1. 使用 Gateway Auth JWT Service 校验签名、算法、Issuer、Audience、`exp` 和必要 Claims；
+2. 从验证后的 JWT `sub` 取得 User ID，并将 TCP 连接注册到内存连接管理器；
+3. 以 best-effort 方式创建/覆盖 `user_status:<userId>`；Redis 在线状态不可用不改变已验证的身份；
 4. 允许 heartbeat、chat、game 消息。
+
+认证失败不会绑定连接身份；已认证连接不能再次执行 auth 来切换 User ID。断线时连接管理器按预期 Session 清理旧连接。TCP 客户端继续使用既有 `data.token` 字段传 JWT，因此外层消息结构保持兼容。
 
 ### Heartbeat：`heartbeat`
 
@@ -686,7 +696,7 @@ go run ./cmd/game
 |---|---|---|
 | `INVALID_MESSAGE` | 消息格式错误 | 非法 JSON、未知 type、chat 字段缺失 |
 | `UNAUTHENTICATED` | 未认证 | 未认证连接发送非 auth |
-| `AUTHENTICATION_FAILED` | 认证失败 | session 不存在、过期或没有用户 |
+| `AUTHENTICATION_FAILED` | 认证失败 | JWT 缺失、签名无效、过期或 Claims 不匹配 |
 | `FORBIDDEN` | 禁止操作 | 已认证连接重复 auth |
 | `NOT_FOUND` | 资源不存在 | 房间不存在、私聊目标不在线 |
 | `VERSION_MISMATCH` | 协议版本不支持 | version 不是 `1.0` |
@@ -703,17 +713,17 @@ go run ./cmd/game
 
 - `DecodeMessage` 调用 `connection.ReadMessage` 读取一个长度前缀帧，再将 JSON 解码为 `protocol.Message`。它保留现有由 `io.ReadFull` 支持的分帧读取行为，因此 TCP 分段到达时也能正常读取。帧读取成功但 JSON 非法时可以继续处理后续帧：发送 `INVALID_MESSAGE` 后继续循环。
 - `ValidateMessage` 检查协议版本并返回结构化的 `ProtocolError`。认证和 chat handler 继续校验各自的 payload 字段；本次重构没有新增 wire 协议约束。
-- `Processor` 为单个 Session 协调版本校验、认证状态和请求分发。`Authenticator` 与 `RequestDispatcher` 接口支持单元测试使用 fake。现有 TCP auth 服务仍负责校验 session，并在将该 Session 加入 `ConnectionManager` 前写入认证身份。
+- `Processor` 为单个 Session 协调版本校验、认证状态和请求分发。`Authenticator` 与 `RequestDispatcher` 接口支持单元测试使用 fake。TCP auth 服务通过统一 Auth JWT Service 校验 Token，并只从已验证的 `sub` 写入身份后再将 Session 加入 `ConnectionManager`。
 - 请求分发器把 chat 和 heartbeat 交给现有业务 handler；保留 `game` 暂无响应的占位行为；未知消息类型仍返回现有错误响应。
 - 响应 writer 使用现有协议响应编码器和 `Session.WriteMessage`，保留 JSON 格式、长度前缀帧、写入 deadline 和串行写入行为。
 
-认证失败和版本不匹配仍发送原有错误包后关闭对应连接；普通消息错误仍保持连接。用户身份保存在各自的 `connection.Session` 中，不同连接的 Processor 不共享状态。`DisconnectHandler` 继续负责一次性本地清理和尽力通知 Room。
+认证失败和版本不匹配仍发送原有错误包后关闭对应连接；普通消息错误仍保持连接。用户身份保存在各自的 `connection.Session` 中，不同连接的 Processor 不共享状态。`DisconnectHandler` 负责一次性本地清理；Room 通知接口仍是可选预留，目前组合入口未配置。
 
 ## TCP 断线处理
 
-Gateway 的 TCP Read Loop 检测到 EOF、连接重置、读取 deadline 超时或其他不可恢复的读取错误时，会统一进入 Disconnect handler。同一连接只处理一次：从本地 ConnectionManager 移除并关闭 socket。未认证连接只做 Gateway 本地清理；已认证连接会通知 Room，`UserDisconnected` gRPC 请求包含 `user_id`、`session_id` 和 `message_id`。
+Gateway 的 TCP Read Loop 检测到 EOF、连接重置、读取 deadline 超时或其他不可恢复的读取错误时，会统一进入 Disconnect handler。同一连接只处理一次：从本地 ConnectionManager 移除并关闭 socket。Gateway 当前未配置 Room 断线通知 RPC，因此断线清理只更新 Gateway 本地连接映射。
 
-Room 会将请求中的 Session 与 Redis 当前的 `session_account:<user_id>` 映射比较。旧 Session 的迟到断线通知会被忽略，不会把新连接标记为断线。Room 修改状态时还会在 Redis `WATCH` 事务中监视 Session 映射、房间和用户状态，避免检查与清理之间发生 Session 替换。
+JWT 的 `jti` 可作为未来 Room 断线通知的连接代次标识；启用该通知前，Room 现有基于 Redis Session 映射的检查需要同步迁移。
 
 断线后的处理取决于用户所在状态：
 
@@ -722,11 +732,11 @@ Room 会将请求中的 Session 与 Redis 当前的 `session_account:<user_id>` 
 - 用户正在游戏时，保留房间成员关系和游戏状态，将用户标记为 `disconnected`，并让状态持续到游戏结束。
 - 游戏结束时，移除断线成员及其用户状态；在线成员回到等待状态。重复执行结束清理不会改变已完成的状态。
 
-断线 RPC 使用 Room 现有的 Message ID 幂等服务。Redis 读写失败会作为错误返回，不会报告清理成功。Room 集成测试覆盖房间外通知、等待房间清理、游戏中断线、游戏结束清理、重复通知、旧 Session 和 Redis 错误。
+Room 断线 RPC 使用其现有 Message ID 幂等服务；Gateway 当前没有配置该 RPC。Room 集成测试覆盖该服务自身的断线清理流程。
 
 ## Gateway 超时设置
 
-Gateway 的所有 HTTP 路由都通过统一注册函数应用集中定义的路由策略。`GET /health` 不额外设置超时；其他 HTTP 路由使用 `GATEWAY_REQUEST_TIMEOUT`（默认 `10s`），派生后的请求 context 会传给下游 gRPC 和 Redis 调用。超时中间件在 deadline 到期时取消 context；取消是协作式的，不会强制终止 handler，也不会自动生成 HTTP `503`。例如，`/login` 收到下游 deadline 错误时会映射为 `503 Request timed out`；其他 handler 仍按其现有错误映射响应。因此实际 HTTP 响应取决于 handler 和下游操作是否观察并报告取消。Redis/session 存储自身不可用时，`POST /login_session` 返回 HTTP `503`、`Session service unavailable`；无效或过期 session 仍返回 HTTP `401`。
+Gateway 的所有 HTTP 路由都通过统一注册函数应用集中定义的路由策略。`GET /health` 不额外设置超时；其他 HTTP 路由使用 `GATEWAY_REQUEST_TIMEOUT`（默认 `10s`），派生后的请求 context 会传给下游 gRPC 和 Redis 调用。超时中间件在 deadline 到期时取消 context；取消是协作式的，不会强制终止 handler，也不会自动生成 HTTP `503`。例如，`/login` 收到下游 deadline 错误时会映射为 `503 Request timed out`；其他 handler 仍按其现有错误映射响应。因此实际 HTTP 响应取决于 handler 和下游操作是否观察并报告取消。JWT 校验本身不访问 Redis；Redis 不可用不会阻止有效 JWT 的 HTTP 身份验证。
 
 TCP 连接分别设置认证前等待、空闲读取、单次操作和写入超时。超时配置必须是正数 Go duration（例如 `3s`、`1m`）；无效配置会阻止 Gateway 启动。
 
@@ -768,9 +778,9 @@ Gateway 对 UserData 登录和 Room 信息查询遇到 `UNAVAILABLE` 时重试�
 
 `router.NewHTTPRouter` 是 Gateway HTTP 的组合入口：所有现有路径都经由 `RegisterRoute` 注册，并在这里集中应用每条路由的 `RoutePolicy` 和创建 handler。具体客户端在 `cmd/server/main.go` 创建，经 `server.HttpServer` 传入 router。
 
-HTTP handler 依赖靠近消费方定义的窄接口。登录 handler 使用 UserData 服务接口，以及自己需要的 session/Message ID 操作；session 登录和每个 Room handler 只接收该路由实际使用的 session 与 Room 操作。handler 不再导入具体 Redis、UserData 或 Room client。
+HTTP handler 依赖靠近消费方定义的窄接口。登录 handler 使用 UserData、Message ID 与 JWT 服务；Room handler 从统一 JWT 中间件注入的请求 Context 读取 User ID。handler 不再导入具体 Redis、UserData 或 Room client。
 
-`adapter/redisstore.HTTPStore` 实现 session 和 Message ID 接口，并委托给现有 Redis auth 与 ID 生成逻辑。现有 UserData client 直接满足登录接口。Room client 为 HTTP handler 使用的 RPC 提供直接方法，handler 不再通过 `GetClient()` 访问生成的 gRPC client。这样具体实现由组合入口选择，handler 可以在不启动 Redis 或 gRPC 服务的情况下用 fake 单测。
+`adapter/redisstore.HTTPStore` 实现 Message ID 与 HTTP 幂等接口，并委托给 Redis 业务记录逻辑。现有 UserData client 直接满足登录接口。Room client 为 HTTP handler 使用的 RPC 提供直接方法，handler 不再通过 `GetClient()` 访问生成的 gRPC client。这样具体实现由组合入口选择，handler 可以在不启动 Redis 或 gRPC 服务的情况下用 fake 单测。
 
 ## 密码哈希并发限制
 
@@ -807,9 +817,9 @@ Proto：[`proto/user_info/login.proto`](proto/user_info/login.proto)
 | RPC | 请求 | 响应 | 作用 |
 |---|---|---|---|
 | `UserRegistration` | `account_id`, `password` | `result` | 创建用户，账号重复时 `result=false` |
-| `UserLogin` | `account_id`, `password` | `result`, `session_id` | BCrypt 校验密码；成功生成 32 字节随机 Base64URL session |
+| `UserLogin` | `account_id`, `password` | `result`, 旧版 `session_id`（可忽略） | BCrypt 校验密码；Gateway 仅使用 `result`，以 `account_id` 作为已验证用户 ID 并自行签发 JWT |
 
-UserData 负责用户凭据和密码哈希；Gateway 负责将 UserData 返回的 session 写入 Redis。
+UserData 负责用户凭据和密码哈希，不生成或校验 JWT。当前 Gateway 将已成功认证的 `account_id` 映射为 JWT `sub`；如果未来用户主键与 account ID 分离，应在 UserData 登录响应中增加明确的 user ID 字段并同步生成代码。
 
 ### Room：`RoomService`
 
@@ -844,32 +854,6 @@ Game Server 目前需要在 `game/` 目录独立运行，尚未纳入 Compose，
 ## Redis 数据字典
 
 Redis 默认无密码，开发环境地址为 `redis:6379`。下面的 key 是当前代码实际使用的格式。
-
-### Session 双向索引
-
-#### `session:<sessionId>`
-
-类型：String
-TTL：`7 days`
-值：
-
-```text
-session_account:<accountId>
-```
-
-用途：由 TCP auth、`/login_session` 和 Gateway 房间 HTTP API 反查账号。
-
-#### `session_account:<accountId>`
-
-类型：String
-TTL：`7 days`
-值：
-
-```text
-session:<sessionId>
-```
-
-用途：保证同一账号只有一个当前 session。重新登录时 Gateway 会删除旧的双向索引。
 
 ### 用户在线/房间状态
 
@@ -935,8 +919,6 @@ Room 使用 Redis `WATCH`/事务更新 `room:<roomId>` 和相关 `user_status:<u
 
 | Pattern | 类型 | TTL | 写入者 | 读取者 |
 |---|---|---:|---|---|
-| `session:<sessionId>` | String | 7 天 | Gateway | Gateway |
-| `session_account:<accountId>` | String | 7 天 | Gateway | Gateway |
 | `user_status:<userId>` | JSON String | 创建时 30 秒；Room 更新后通常永久 | Gateway/Room | Gateway/Room |
 | `room:<roomId>` | JSON String | 永久 | Room | Gateway/Room |
 | `message_id:<uuid>` | String（`uncompleted` / `processing` / `completed`；UserData/Room 执行期间原子抢占为 `processing`） | 1 小时；processing 期间保留原 TTL，完成时重置为 1 小时 | Gateway 创建、UserData/Room 更新 | UserData/Room |
@@ -977,13 +959,13 @@ Gateway 把同一个 ID 放进 UserData 的 gRPC 请求。请求到达后，`Use
 1. 在 MySQL 未找到完成记录后，先将 Redis 中的 Message ID 从 `uncompleted` 原子抢占为 `processing`，再查询账号并执行 BCrypt。
 2. 无论密码正确、密码错误还是账号不存在，只要校验流程正常完成，UserData 都会在 MySQL 事务中记录该 Message ID。
 3. MySQL 提交成功后，将 Redis 状态更新为 `completed`。
-4. 只有登录成功时，UserData 才生成 session ID；Gateway 收到响应后再单独写入 session Redis key。
+4. 登录成功后，Gateway 使用 account ID 作为 `sub` 签发 JWT。UserData 响应中的旧版 `session_id` 不参与身份验证，Gateway 不创建 Session Redis key。
 
 MySQL 中业务操作与 `messages` 完成记录先一起提交，随后才把 Redis 改为 `completed`。Message ID 缺失或 Redis 状态不合法时，请求会在用户查询和 BCrypt 前失败。BCrypt、数据库操作或事务提交失败时，UserData 会把自己抢占的 Redis 状态释放回 `uncompleted`，并保留剩余 TTL；事务回滚时，`users`/`messages` 写入也会一起回滚。
 
 Redis 通过 `uncompleted → processing` 原子抢占并发请求，MySQL 不负责抢占，只保存已完成记录；`uk_messages_id` 仍作为数据完整性保护。如果 MySQL 已提交、随后 Redis 更新失败，Redis 保持 `processing`。重试会先查到 MySQL 完成记录，重放数据库中保存的操作结果，并将 Redis 修复为 `completed`，不会重复执行业务。UserData 另存租约 key，包含 owner token 和绝对 `lease_until` 时间戳；运行期间每 10 秒续租 30 秒。若进程崩溃，租约到期后另一个 UserData 请求可原子接管，并在 MySQL 确认没有完成记录后继续执行。
 
-`messages` 表保存操作类型和结果，不保存 session ID。MySQL 完成记录是 UserData 的恢复依据；如果记录已被清理，就无法从该 MessageID 重建结果。重放成功登录时 UserData 会生成新 session ID，Gateway 将其写为账号当前的 Redis session。Gateway 已完成的 HTTP 幂等记录会按端点策略缓存原 HTTP 状态码和响应体。注册/登录仍是 MySQL 与 Redis 的分步提交，不构成跨 Redis/MySQL 的分布式事务。
+`messages` 表保存操作类型和结果，不保存 session ID。MySQL 完成记录是 UserData 的恢复依据；如果记录已被清理，就无法从该 MessageID 重建结果。登录重放仍由 Gateway 再次向 UserData 校验，并在成功后签发新的 JWT；JWT 不写入 Redis。Gateway 已完成的 HTTP 幂等记录会按端点策略缓存原 HTTP 状态码和响应体。注册/登录仍是 MySQL 与 Redis 的分步提交，不构成跨 Redis/MySQL 的分布式事务。
 
 Gateway 创建 Message ID 时设置 1 小时 TTL；UserData 或 Room 将状态设为 `processing` 时保留原 TTL，设为 `completed` 时把 TTL 重置为 1 小时。只要预留 key 仍存在，UserData 和 Room 都能接管已过期的租约。未完成 ID 从 Gateway 创建起一小时后过期，已完成 ID 从完成时起一小时后过期。UserData 每天 03:00 清理超过 31 天的 MySQL Message 记录；这不会改变 Redis key 的 TTL。
 
@@ -1116,7 +1098,19 @@ cd gateway && go test ./...
 cd ../room && go test ./...
 ```
 
-Gateway 单元测试位于 `gateway/test/unit_test`，覆盖重试策略、错误分类、TCP 帧读写、TCP handler 解码/校验/认证/分发和连接状态、HTTP 路由注册/超时 context 行为，以及使用 fake 验证 HTTP handler 的依赖注入。TCP 和 HTTP handler 单测不启动 Redis 或 gRPC 服务。读取超时及断线清理的既有测试位于 `gateway/test/tcp_disconnect_test.go`。HTTP handler、UserData/Room gRPC 行为和 Redis 会话流程等集成测试位于 `gateway/test/integration_test`。Gateway 集成测试使用本地测试服务和轻量级 Redis 协议 stub，不需要单独启动 Redis。以上测试都会由 `go test ./...` 运行。
+Gateway 单元测试位于 `gateway/test/unit_test`，覆盖重试策略、错误分类、TCP 帧读写、TCP handler 解码/校验/认证/分发和连接状态、HTTP 路由注册/超时 context 行为、HTTP handler 依赖注入，以及 JWT 签发与验证、共享 middleware 包中的 JWT HTTP 中间件，以及登录失败分支。TCP 和 HTTP handler 单测不启动 Redis 或 gRPC 服务。读取超时及断线清理测试也位于 `gateway/test/unit_test`。HTTP Store 的单元测试位于 `gateway/test/unit_test`；HTTP handler、UserData/Room gRPC 行为、JWT HTTP/TCP 认证和 Redis 业务状态流程集成测试位于 `gateway/test/integration_test`。Gateway 集成测试使用本地测试服务和轻量级 Redis 协议 stub，不需要单独启动 Redis。以上测试都会由 `go test ./...` 运行。
+
+JWT 签发与校验（`gateway/internal/service/auth/jwt.go`）及 HTTP 鉴权中间件（`gateway/internal/middleware/jwt.go`）合并覆盖率为 95.4%；Auth 相关业务在单元与集成测试合并后的覆盖率为 94.0%。Gateway 全模块覆盖率不包含在 Auth 覆盖率目标内。
+
+```bash
+cd gateway
+go test -count=1 -coverpkg=./internal/service/auth \
+  -coverprofile=/tmp/gateway-auth-core.cover ./test/unit_test
+go test -count=1 \
+  -coverpkg=./internal/service/auth,./internal/service/html/login,./internal/service/html/sessionLogin,./internal/service/tcp/auth \
+  -coverprofile=/tmp/gateway-auth-related.cover ./test/unit_test ./test/integration_test
+go tool cover -func=/tmp/gateway-auth-related.cover
+```
 
 在仓库根目录仅运行某一类 Gateway 测试：
 
@@ -1199,7 +1193,7 @@ go run scripts/heartbeat_blackbox.go
 - Room key 永久保存，只有空房间会删除；
 - UserData 使用 `ddl-auto: update`，生产环境应使用正式 migration；
 - 应增加请求体大小、字段长度、账号格式和速率限制；
-- 应考虑 session 撤销、重放防护和更细粒度的授权；
+- 无状态 Access Token 在过期前不能即时撤销；若需要强制注销，应另行设计短 TTL、密钥轮换或撤销机制；
 - Game gRPC Server 目前只有独立运行的通信骨架，尚未加入 Compose 或连接 Gateway；TCP `game` 消息仍是占位实现；
 - 当前若客户端正常关闭 TCP，服务端会记录 EOF 日志，这是连接生命周期日志，不等同于业务失败。
 

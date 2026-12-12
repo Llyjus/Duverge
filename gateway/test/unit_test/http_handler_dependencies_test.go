@@ -3,6 +3,7 @@ package unittest
 import (
 	"context"
 	"errors"
+	"gateway/internal/middleware"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	internalerrors "gateway/internal/errors"
+	"gateway/internal/service/auth"
 	"gateway/internal/service/html/login"
 	endgame "gateway/internal/service/html/room/endGame"
 	roomhandler "gateway/internal/service/html/room/room"
@@ -24,10 +26,6 @@ import (
 
 type httpStoreFake struct {
 	generateErr    error
-	authID         string
-	userID         string
-	createdID      string
-	createCalls    int
 	ctxValue       any
 	messageIDCalls int
 	idemMu         sync.Mutex
@@ -73,25 +71,25 @@ func (s *httpStoreFake) Complete(_ context.Context, record *coreidempotency.Reco
 	s.idemRecords[record.RedisKey] = &completed
 	return &completed, nil
 }
-func (s *httpStoreFake) CreateSession(ctx context.Context, sessionID, accountID string) (string, error) {
-	s.createCalls++
-	s.ctxValue = ctx.Value(contextKey{})
-	s.createdID = sessionID + ":" + accountID
-	return sessionID, nil
-}
-func (s *httpStoreFake) AuthenticateSession(ctx context.Context, _ string) (string, error) {
-	s.ctxValue = ctx.Value(contextKey{})
-	return s.authID, nil
-}
-func (s *httpStoreFake) GetUserIDFromSessionID(ctx context.Context, _ string) (string, error) {
-	s.ctxValue = ctx.Value(contextKey{})
-	return s.userID, nil
-}
 
 type contextKey struct{}
 
+func testTokenService(t *testing.T) *auth.JWTService {
+	t.Helper()
+	service, err := auth.NewJWTService(auth.JWTConfig{
+		Secret: []byte(unitJWTSecret),
+		Issuer: "gateway-test", Audience: "game-test", TTL: time.Minute,
+		Algorithm: auth.SigningAlgorithmHS256,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return service
+}
+
 type userDataFake struct {
 	loginErr          error
+	loginRejected     bool
 	ctxValue          any
 	loginCalls        int
 	messageIDs        []string
@@ -105,7 +103,16 @@ func (s *userDataFake) UserLogin(ctx context.Context, req *userdatapb.UserLoginR
 	if s.loginErr != nil {
 		return nil, s.loginErr
 	}
-	return &userdatapb.UserLoginResponse{MessageId: req.MessageId, Result: true, SessionId: "sid"}, nil
+	return &userdatapb.UserLoginResponse{MessageId: req.MessageId, Result: !s.loginRejected}, nil
+}
+
+type tokenIssuerFake struct{ err error }
+
+func (f tokenIssuerFake) Issue(userID string) (auth.IssuedToken, error) {
+	if f.err != nil {
+		return auth.IssuedToken{}, f.err
+	}
+	return auth.IssuedToken{Value: "test-token", ExpiresAt: time.Unix(1, 0), ExpiresIn: time.Minute}, nil
 }
 func (s *userDataFake) UserRegistration(ctx context.Context, req *userdatapb.UserRegistrationRequest) (*userdatapb.UserRegistrationResponse, error) {
 	s.registrationCalls++
@@ -132,7 +139,7 @@ func (s *roomServiceFake) CreateRoom(ctx context.Context, _ *roompb.CreateRoomRe
 func TestLoginIdempotencyReplaysResponseAndRejectsPayloadReuse(t *testing.T) {
 	store := &httpStoreFake{}
 	users := &userDataFake{}
-	handler := login.NewHandler(users, store)
+	handler := login.NewHandler(users, store, testTokenService(t))
 	request := func(body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(body))
 		req.Header.Set("Idempotency-Key", "login-key-1")
@@ -142,22 +149,22 @@ func TestLoginIdempotencyReplaysResponseAndRejectsPayloadReuse(t *testing.T) {
 	}
 	first := request(`{"type":"login","accountId":"alice","password":"pw"}`)
 	second := request(`{"type":"login","accountId":"alice","password":"pw"}`)
-	if first.Code != http.StatusOK || second.Code != first.Code || second.Body.String() != first.Body.String() {
-		t.Fatalf("login responses differ: first=(%d,%q), second=(%d,%q)", first.Code, first.Body.String(), second.Code, second.Body.String())
+	if first.Code != http.StatusOK || second.Code != first.Code || first.Body.String() == second.Body.String() {
+		t.Fatalf("login should issue fresh uncached JWTs: first=(%d,%q), second=(%d,%q)", first.Code, first.Body.String(), second.Code, second.Body.String())
 	}
-	if users.loginCalls != 1 || store.messageIDCalls != 0 || len(users.messageIDs) != 1 || store.createCalls != 2 {
-		t.Fatalf("downstream calls=%d, standalone MessageID generations=%d, session writes=%d, IDs=%v; want one downstream call, two session writes and an atomically reserved ID", users.loginCalls, store.messageIDCalls, store.createCalls, users.messageIDs)
+	if users.loginCalls != 2 || store.messageIDCalls != 2 || len(users.messageIDs) != 2 {
+		t.Fatalf("downstream calls=%d, Redis ID generations=%d, IDs=%v; want one reserved ID per UserData login and no response replay", users.loginCalls, store.messageIDCalls, users.messageIDs)
 	}
 	conflict := request(`{"type":"login","accountId":"alice","password":"different"}`)
-	if conflict.Code != http.StatusConflict || users.loginCalls != 1 {
-		t.Fatalf("payload reuse response=(%d,%q), UserData calls=%d; want 409 and one call", conflict.Code, conflict.Body.String(), users.loginCalls)
+	if conflict.Code != http.StatusOK || users.loginCalls != 3 {
+		t.Fatalf("login with repeated idempotency key response=(%d,%q), UserData calls=%d; want fresh login and token", conflict.Code, conflict.Body.String(), users.loginCalls)
 	}
 }
 
 func TestPreauthScopesAndAuthenticatedUserScopesAreIsolated(t *testing.T) {
 	store := &httpStoreFake{}
 	users := &userDataFake{}
-	loginHandler := login.NewHandler(users, store)
+	loginHandler := login.NewHandler(users, store, testTokenService(t))
 	for _, body := range []string{
 		`{"type":"login","accountId":"alice","password":"pw"}`,
 		`{"type":"register","accountId":"alice","password":"pw"}`,
@@ -167,22 +174,27 @@ func TestPreauthScopesAndAuthenticatedUserScopesAreIsolated(t *testing.T) {
 		req.Header.Set("Idempotency-Key", "shared-key")
 		loginHandler.ServeHTTP(httptest.NewRecorder(), req)
 	}
-	if users.loginCalls != 2 || users.registrationCalls != 1 || len(store.idemRecords) != 3 {
-		t.Fatalf("preauth isolation calls login=%d register=%d records=%d; want 2, 1, 3", users.loginCalls, users.registrationCalls, len(store.idemRecords))
+	if users.loginCalls != 2 || users.registrationCalls != 1 || len(store.idemRecords) != 1 {
+		t.Fatalf("preauth isolation calls login=%d register=%d records=%d; want 2, 1, and only registration idempotency", users.loginCalls, users.registrationCalls, len(store.idemRecords))
 	}
 
 	rooms := &roomServiceFake{}
-	roomHandler := user.NewHandler(rooms, store)
-	call := func() {
-		req := httptest.NewRequest(http.MethodPost, "/room/user", strings.NewReader(`{"type":"createRoom","sessionId":"sid"}`))
+	tokens := testTokenService(t)
+	roomHandler := middleware.JWTWithLegacyBodyToken(tokens, user.NewHandler(rooms, store))
+	alice, _ := tokens.Issue("alice-user")
+	bob, _ := tokens.Issue("bob-user")
+	call := func(token string) {
+		req := httptest.NewRequest(http.MethodPost, "/room/user", strings.NewReader(`{"type":"createRoom","sessionId":"`+token+`"}`))
 		req.Header.Set("Idempotency-Key", "shared-key")
-		roomHandler.ServeHTTP(httptest.NewRecorder(), req)
+		response := httptest.NewRecorder()
+		roomHandler.ServeHTTP(response, req)
+		if response.Code != http.StatusOK {
+			t.Errorf("room create response=(%d,%q)", response.Code, response.Body.String())
+		}
 	}
-	store.userID = "alice-user"
-	call()
-	call()
-	store.userID = "bob-user"
-	call()
+	call(alice.Value)
+	call(alice.Value)
+	call(bob.Value)
 	if rooms.createCalls != 2 {
 		t.Fatalf("room create calls=%d, want one per authenticated user", rooms.createCalls)
 	}
@@ -220,18 +232,70 @@ func requestWithMarker(handler http.Handler, body string) (*httptest.ResponseRec
 func TestLoginHandlersUseInjectedInterfacesAndPropagateContext(t *testing.T) {
 	store := &httpStoreFake{}
 	users := &userDataFake{}
-	response, marker := requestWithMarker(login.NewHandler(users, store), `{"type":"login","accountId":"alice","password":"pw"}`)
-	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"sessionId":"sid"`) {
+	response, marker := requestWithMarker(login.NewHandler(users, store, testTokenService(t)), `{"type":"login","accountId":"alice","password":"pw"}`)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"accessToken":"`) {
 		t.Fatalf("login response = (%d, %q)", response.Code, response.Body.String())
 	}
-	if users.ctxValue != marker || store.ctxValue != marker || store.createdID != "sid:alice" {
-		t.Fatalf("context/store propagation = user:%v store:%v created:%q", users.ctxValue, store.ctxValue, store.createdID)
+	if users.ctxValue != marker || store.messageIDCalls != 1 || len(users.messageIDs) != 1 || users.messageIDs[0] == "" {
+		t.Fatalf("login context/RPC ID and Redis ID calls = context:%v IDs:%v redis:%d", users.ctxValue, users.messageIDs, store.messageIDCalls)
 	}
 
-	store.authID = "alice"
-	response, marker = requestWithMarker(sessionlogin.NewHandler(store), `{"sessionId":"sid"}`)
-	if response.Code != http.StatusOK || store.ctxValue != marker {
-		t.Fatalf("session login response = (%d, %q), context=%v", response.Code, response.Body.String(), store.ctxValue)
+	tokens := testTokenService(t)
+	issued, err := tokens.Issue("alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, marker = requestWithMarker(middleware.JWTWithLegacyBodyToken(tokens, sessionlogin.NewHandler()), `{"sessionId":"`+issued.Value+`"}`)
+	if response.Code != http.StatusOK || marker == nil {
+		t.Fatalf("legacy token validation response = (%d, %q), context=%v", response.Code, response.Body.String(), marker)
+	}
+}
+
+func TestLoginHandlerRejectsMissingInputUnavailableAuthAndInvalidCredentials(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		body       string
+		issuer     login.TokenIssuer
+		userData   *userDataFake
+		wantStatus int
+	}{
+		{name: "missing account", body: `{"type":"login","accountId":"","password":"pw"}`, issuer: testTokenService(t), userData: &userDataFake{}, wantStatus: http.StatusBadRequest},
+		{name: "missing password", body: `{"type":"login","accountId":"alice","password":""}`, issuer: testTokenService(t), userData: &userDataFake{}, wantStatus: http.StatusBadRequest},
+		{name: "auth unavailable", body: `{"type":"login","accountId":"alice","password":"pw"}`, userData: &userDataFake{}, wantStatus: http.StatusServiceUnavailable},
+		{name: "invalid credentials", body: `{"type":"login","accountId":"alice","password":"pw"}`, issuer: testTokenService(t), userData: &userDataFake{loginRejected: true}, wantStatus: http.StatusUnauthorized},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			messageIDs := &httpStoreFake{}
+			response, _ := requestWithMarker(login.NewHandler(test.userData, messageIDs, test.issuer), test.body)
+			if response.Code != test.wantStatus {
+				t.Fatalf("login response = (%d,%q), want %d", response.Code, response.Body.String(), test.wantStatus)
+			}
+			if (test.name == "missing account" || test.name == "missing password" || test.name == "auth unavailable") && test.userData.loginCalls != 0 {
+				t.Fatalf("UserData login calls=%d, want no call", test.userData.loginCalls)
+			}
+		})
+	}
+}
+
+func TestLoginHandlerMapsTokenSigningFailure(t *testing.T) {
+	users := &userDataFake{}
+	response, _ := requestWithMarker(login.NewHandler(users, &httpStoreFake{}, tokenIssuerFake{err: errors.New("signing failure")}), `{"type":"login","accountId":"alice","password":"pw"}`)
+	if response.Code != http.StatusInternalServerError || !strings.Contains(response.Body.String(), "Unable to issue access token") {
+		t.Fatalf("login response = (%d,%q), want token signing failure", response.Code, response.Body.String())
+	}
+	if users.loginCalls != 1 {
+		t.Fatalf("UserData login calls=%d, want credentials checked before signing", users.loginCalls)
+	}
+}
+
+func TestLoginHandlerRejectsMissingMessageIDGenerator(t *testing.T) {
+	users := &userDataFake{}
+	response, _ := requestWithMarker(login.NewHandler(users, nil, testTokenService(t)), `{"type":"login","accountId":"alice","password":"pw"}`)
+	if response.Code != http.StatusServiceUnavailable || !strings.Contains(response.Body.String(), "Request ID service unavailable") {
+		t.Fatalf("login response = (%d,%q), want request ID service unavailable", response.Code, response.Body.String())
+	}
+	if users.loginCalls != 0 {
+		t.Fatalf("UserData login calls=%d, want no call without reserved Message ID", users.loginCalls)
 	}
 }
 
@@ -245,11 +309,10 @@ func TestLoginHandlerPreservesInfrastructureErrorMapping(t *testing.T) {
 	}{
 		{name: "unexpected UserData failure", store: &httpStoreFake{}, users: &userDataFake{loginErr: errors.New("unexpected dependency failure")}, status: http.StatusInternalServerError},
 		{name: "UserData unavailable", store: &httpStoreFake{}, users: &userDataFake{loginErr: internalerrors.ErrUserDataUnavailable}, status: http.StatusServiceUnavailable, message: "UserData service unavailable"},
-		{name: "Redis unavailable", store: &httpStoreFake{generateErr: internalerrors.ErrRedisUnavailable}, users: &userDataFake{}, status: http.StatusServiceUnavailable, message: "Redis service unavailable"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			response, _ := requestWithMarker(login.NewHandler(test.users, test.store), `{"type":"login","accountId":"alice","password":"pw"}`)
+			response, _ := requestWithMarker(login.NewHandler(test.users, test.store, testTokenService(t)), `{"type":"login","accountId":"alice","password":"pw"}`)
 			if response.Code != test.status || (test.message != "" && !strings.Contains(response.Body.String(), test.message)) {
 				t.Fatalf("login response = (%d, %q), want status %d containing %q", response.Code, response.Body.String(), test.status, test.message)
 			}
@@ -258,17 +321,22 @@ func TestLoginHandlerPreservesInfrastructureErrorMapping(t *testing.T) {
 }
 
 func TestRoomHandlersUseInjectedInterfacesAndPropagateContext(t *testing.T) {
-	store := &httpStoreFake{userID: "alice"}
+	store := &httpStoreFake{}
 	rooms := &roomServiceFake{}
+	tokens := testTokenService(t)
+	access, err := tokens.Issue("alice")
+	if err != nil {
+		t.Fatal(err)
+	}
 	tests := []struct {
 		name    string
 		handler http.Handler
 		body    string
 	}{
-		{"create room", user.NewHandler(rooms, store), `{"type":"createRoom","sessionId":"sid"}`},
-		{"set preparation", prep.NewHandler(rooms, store), `{"type":"setPreparation","sessionId":"sid","roomId":"r","targetStatus":true}`},
+		{"create room", middleware.JWTWithLegacyBodyToken(tokens, user.NewHandler(rooms, store)), `{"type":"createRoom","sessionId":"` + access.Value + `"}`},
+		{"set preparation", middleware.JWTWithLegacyBodyToken(tokens, prep.NewHandler(rooms, store)), `{"type":"setPreparation","sessionId":"` + access.Value + `","roomId":"r","targetStatus":true}`},
 		{"end game", endgame.NewHandler(rooms, store), `{"type":"endGame","roomId":"r"}`},
-		{"room info", roomhandler.NewHandler(rooms, store), `{"type":"getRoomInfo","sessionId":"sid","roomId":"r"}`},
+		{"room info", middleware.JWTWithLegacyBodyToken(tokens, roomhandler.NewHandler(rooms, store)), `{"type":"getRoomInfo","sessionId":"` + access.Value + `","roomId":"r"}`},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

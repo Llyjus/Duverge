@@ -11,7 +11,7 @@ func login(
 	accountId string,
 	password string,
 	messageID string,
-) (string, error) {
+) (bool, error) {
 
 	req := &gen.UserLoginRequest{
 		MessageId: messageID,
@@ -24,11 +24,11 @@ func login(
 		req,
 	)
 
-	if err != nil || res == nil {
-		return "", err
+	if err != nil {
+		return false, err
 	}
-	if res.SessionId == "" {
-		return "", err
+	if res == nil || !res.GetResult() {
+		return false, nil
 	}
-	return res.SessionId, nil
+	return true, nil
 }

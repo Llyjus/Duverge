@@ -1,72 +1,56 @@
 package integrationtest
 
 import (
-	"encoding/json"
+	"gateway/internal/middleware"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
-	"gateway/internal/adapter/redisstore"
 	sessionlogin "gateway/internal/service/html/sessionLogin"
-	"github.com/redis/go-redis/v9"
+	"github.com/golang-jwt/jwt/v5"
 )
 
-func TestSessionLoginHandlerAcceptsAndRejectsSessionIDs(t *testing.T) {
-	client := newTestRedisClient(startTestRedis(t))
-	t.Cleanup(func() { _ = client.Close() })
-	if err := client.Set(t.Context(), "session:valid-session", "session_account:alice", 0).Err(); err != nil {
-		t.Fatalf("seed session: %v", err)
+func TestLegacySessionLoginRouteValidatesJWTWithoutRedis(t *testing.T) {
+	tokens := testJWTService(t)
+	issued, err := tokens.Issue("alice")
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	handler := sessionlogin.NewHandler(redisstore.NewHTTPStore(client))
+	now := time.Now().UTC()
+	expired, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.RegisteredClaims{
+		Subject: "alice", Issuer: "gateway-test", Audience: jwt.ClaimStrings{"game-test"}, ID: "expired-jti",
+		IssuedAt: jwt.NewNumericDate(now.Add(-2 * time.Hour)), ExpiresAt: jwt.NewNumericDate(now.Add(-time.Hour)),
+	}).SignedString([]byte("integration-test-secret-with-at-least-32-bytes"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := middleware.JWTWithLegacyBodyToken(tokens, sessionlogin.NewHandler())
 	tests := []struct {
 		name       string
 		body       string
+		authorize  string
 		wantStatus int
-		wantBody   string
 	}{
-		{name: "valid session", body: `{"sessionId":"valid-session"}`, wantStatus: 200, wantBody: `"success":true`},
-		{name: "unknown session", body: `{"sessionId":"missing-session"}`, wantStatus: 401, wantBody: "Invalid session ID or session expired"},
-		{name: "invalid JSON", body: `{"sessionId":`, wantStatus: 400, wantBody: "Invalid request body"},
+		{name: "legacy sessionId now carries JWT", body: `{"sessionId":"` + issued.Value + `"}`, wantStatus: http.StatusOK},
+		{name: "bearer token", body: `{}`, authorize: "Bearer " + issued.Value, wantStatus: http.StatusOK},
+		{name: "missing token", body: `{}`, wantStatus: http.StatusUnauthorized},
+		{name: "invalid token", body: `{"sessionId":"invalid"}`, wantStatus: http.StatusUnauthorized},
+		{name: "expired token", body: `{"sessionId":"` + expired + `"}`, wantStatus: http.StatusUnauthorized},
+		{name: "malformed JSON", body: `{"sessionId":`, wantStatus: http.StatusBadRequest},
 	}
-
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			response := httptest.NewRecorder()
-			handler.ServeHTTP(response, httptest.NewRequest("POST", "/login_session", strings.NewReader(test.body)))
-			if response.Code != test.wantStatus || !strings.Contains(response.Body.String(), test.wantBody) {
-				t.Fatalf("response = (%d, %q), want (%d, %q)", response.Code, response.Body.String(), test.wantStatus, test.wantBody)
+			request := httptest.NewRequest(http.MethodPost, "/login_session", strings.NewReader(test.body))
+			if test.authorize != "" {
+				request.Header.Set("Authorization", test.authorize)
 			}
-			if test.name == "valid session" {
-				var body map[string]any
-				if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
-					t.Fatalf("success response is invalid JSON: %v", err)
-				}
-				if body["success"] != true {
-					t.Fatalf("success response = %#v, want success=true", body)
-				}
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, request)
+			if response.Code != test.wantStatus {
+				t.Fatalf("response=(%d,%q), want status %d", response.Code, response.Body.String(), test.wantStatus)
 			}
 		})
-	}
-}
-
-func TestSessionLoginHandlerReturnsUnavailableWhenRedisIsDown(t *testing.T) {
-	client := redis.NewClient(&redis.Options{
-		Addr:         "127.0.0.1:1",
-		MaxRetries:   -1,
-		DialTimeout:  100_000_000,
-		ReadTimeout:  100_000_000,
-		WriteTimeout: 100_000_000,
-	})
-	t.Cleanup(func() { _ = client.Close() })
-	response := httptest.NewRecorder()
-
-	sessionlogin.NewHandler(redisstore.NewHTTPStore(client)).ServeHTTP(
-		response,
-		httptest.NewRequest("POST", "/login_session", strings.NewReader(`{"sessionId":"session-1"}`)),
-	)
-
-	if response.Code != 503 || !strings.Contains(response.Body.String(), "Session service unavailable") {
-		t.Fatalf("response = (%d, %q), want 503 Session service unavailable", response.Code, response.Body.String())
 	}
 }

@@ -6,6 +6,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
+	authservice "gateway/internal/service/auth"
 	"gateway/internal/service/tcp/connection"
 )
 
@@ -17,12 +18,17 @@ func HandleConnection(
 	redisClient *redis.Client,
 	timeouts connection.Timeouts,
 	disconnectHandler *connection.DisconnectHandler,
+	tokenServices ...*authservice.JWTService,
 ) {
 	defer disconnectHandler.Handle(session)
+	var tokens *authservice.JWTService
+	if len(tokenServices) > 0 {
+		tokens = tokenServices[0]
+	}
 
 	processor := NewProcessor(
 		session,
-		tcpAuthenticator{manager: manager, redisClient: redisClient},
+		tcpAuthenticator{manager: manager, redisClient: redisClient, tokens: tokens},
 		tcpDispatcher{manager: manager, redisClient: redisClient},
 		timeouts.Operation,
 	)

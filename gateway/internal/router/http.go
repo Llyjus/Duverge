@@ -5,6 +5,7 @@ import (
 	"gateway/internal/client/room"
 	"gateway/internal/client/userdata"
 	"gateway/internal/middleware"
+	"gateway/internal/service/auth"
 	"gateway/internal/service/html/health"
 	"gateway/internal/service/html/login"
 	"gateway/internal/service/html/room/endGame"
@@ -22,29 +23,34 @@ func NewHTTPRouter(userDataClient *userdata.Client,
 	redisClient *redis.Client,
 	roomClient *room.Client,
 	requestTimeout time.Duration,
+	tokenServices ...*auth.JWTService,
 ) http.Handler {
 	mux := http.NewServeMux()
 	sessions := redisstore.NewHTTPStore(redisClient)
+	var tokens *auth.JWTService
+	if len(tokenServices) > 0 {
+		tokens = tokenServices[0]
+	}
 
 	// Request timeout is configured centrally; health checks stay lightweight and
 	// do not need an additional request deadline.
 	policy := RoutePolicy{Timeout: requestTimeout}
-	RegisterRoute(mux, "/login", login.NewHandler(userDataClient, sessions), policy)
+	RegisterRoute(mux, "/login", login.NewHandler(userDataClient, sessions, tokens), policy)
 	RegisterRoute(mux, "/health", http.HandlerFunc(health.HandleHealth), RoutePolicy{})
 
-	RegisterRoute(mux, "/login_session", sessionLogin.NewHandler(sessions), policy)
+	RegisterRoute(mux, "/login_session", middleware.JWTWithLegacyBodyToken(tokens, sessionLogin.NewHandler()), policy)
 
 	// createRoom
-	RegisterRoute(mux, "/room/user", user.NewHandler(roomClient, sessions), policy)
+	RegisterRoute(mux, "/room/user", middleware.JWTWithLegacyBodyToken(tokens, user.NewHandler(roomClient, sessions)), policy)
 
 	// setPreparation
-	RegisterRoute(mux, "/room/userPreparation", prep.NewHandler(roomClient, sessions), policy)
+	RegisterRoute(mux, "/room/userPreparation", middleware.JWTWithLegacyBodyToken(tokens, prep.NewHandler(roomClient, sessions)), policy)
 
 	// endGame
 	RegisterRoute(mux, "/room/endGame", endGame.NewHandler(roomClient, sessions), policy)
 
 	// getRoomInfo, joinRoom, leaveRoom, startGame
-	RegisterRoute(mux, "/room/room", rm.NewHandler(roomClient, sessions), policy)
+	RegisterRoute(mux, "/room/room", middleware.JWTWithLegacyBodyToken(tokens, rm.NewHandler(roomClient, sessions)), policy)
 	return mux
 }
 

@@ -7,42 +7,40 @@ import (
 	"fmt"
 	internalerrors "gateway/internal/errors"
 	"gateway/internal/metrics"
+	"gateway/internal/service/auth"
 	"gateway/internal/service/html/port"
 	serverresponse "gateway/internal/service/html/serverResponse"
 	"gateway/internal/service/httpidempotency"
-	gen "gateway/proto/userdata/gen"
+	userdatapb "gateway/proto/userdata/gen"
 	"net/http"
 	"time"
 )
 
 type UserDataService interface {
-	UserLogin(context.Context, *gen.UserLoginRequest) (*gen.UserLoginResponse, error)
-	UserRegistration(context.Context, *gen.UserRegistrationRequest) (*gen.UserRegistrationResponse, error)
+	UserLogin(context.Context, *userdatapb.UserLoginRequest) (*userdatapb.UserLoginResponse, error)
+	UserRegistration(context.Context, *userdatapb.UserRegistrationRequest) (*userdatapb.UserRegistrationResponse, error)
+}
+
+type TokenIssuer interface {
+	Issue(userID string) (auth.IssuedToken, error)
 }
 
 type Handler struct {
-	users    UserDataService
-	sessions interface {
-		port.MessageIDGenerator
-		port.SessionCreator
-	}
+	users       UserDataService
+	messageIDs  port.MessageIDGenerator
+	tokens      TokenIssuer
 	idempotency *httpidempotency.Coordinator
 	retention   httpidempotency.Retention
 }
 
-func NewHandler(users UserDataService, sessions interface {
-	port.MessageIDGenerator
-	port.SessionCreator
-}) *Handler {
+func NewHandler(users UserDataService, messageIDs port.MessageIDGenerator, tokens TokenIssuer) *Handler {
 	var coordinator *httpidempotency.Coordinator
-	if store, ok := sessions.(httpidempotency.Store); ok {
+	if store, ok := messageIDs.(httpidempotency.Store); ok {
 		coordinator = httpidempotency.NewCoordinator(store)
 	}
 	return &Handler{
-		users:       users,
-		sessions:    sessions,
-		idempotency: coordinator,
-		retention:   httpidempotency.RetentionFromEnv(),
+		users: users, messageIDs: messageIDs, tokens: tokens,
+		idempotency: coordinator, retention: httpidempotency.RetentionFromEnv(),
 	}
 }
 
@@ -69,11 +67,61 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	operation = req.Type
+	if req.Type == "login" {
+		h.handleLogin(w, r, req.Username, req.Password)
+		return
+	}
+	h.handleRegister(w, r, req.Username, req.Password)
+}
 
-	payloadHash, err := httpidempotency.PayloadHash(r.Method, r.URL.Path, req.Type, struct {
+func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request, accountID, password string) {
+	if accountID == "" || password == "" {
+		httpidempotency.Write(w, textResponse(http.StatusBadRequest, "Account and password are required"))
+		return
+	}
+	if h.tokens == nil {
+		httpidempotency.Write(w, textResponse(http.StatusServiceUnavailable, "Authentication service unavailable"))
+		return
+	}
+	if h.messageIDs == nil {
+		httpidempotency.Write(w, textResponse(http.StatusServiceUnavailable, "Request ID service unavailable"))
+		return
+	}
+
+	// UserData requires a Gateway-reserved Message ID for its business
+	// idempotency workflow. This Redis reservation is separate from JWT
+	// authentication; tokens are never stored or validated in Redis.
+	messageID, err := h.messageIDs.GenerateMessageID(r.Context())
+	if err != nil {
+		httpidempotency.Write(w, mapUserDataError("login", err))
+		return
+	}
+	authenticated, err := login(h.users, r.Context(), accountID, password, messageID)
+	if err != nil {
+		httpidempotency.Write(w, mapUserDataError("login", err))
+		return
+	}
+	if !authenticated {
+		httpidempotency.Write(w, textResponse(http.StatusUnauthorized, "Invalid username or password"))
+		return
+	}
+
+	issued, err := h.tokens.Issue(accountID)
+	if err != nil {
+		httpidempotency.Write(w, textResponse(http.StatusInternalServerError, "Unable to issue access token"))
+		return
+	}
+	httpidempotency.Write(w, httpidempotency.JSONResponse(http.StatusOK, serverresponse.LoginResponse{
+		Success: true, AccessToken: issued.Value, SessionID: issued.Value,
+		TokenType: "Bearer", ExpiresAt: issued.ExpiresAt, ExpiresIn: int64(issued.ExpiresIn.Seconds()),
+	}))
+}
+
+func (h *Handler) handleRegister(w http.ResponseWriter, r *http.Request, accountID, password string) {
+	payloadHash, err := httpidempotency.PayloadHash(r.Method, r.URL.Path, "register", struct {
 		AccountID string `json:"accountId"`
 		Password  string `json:"password"`
-	}{req.Username, req.Password})
+	}{accountID, password})
 	if err != nil {
 		httpidempotency.Write(w, textResponse(http.StatusBadRequest, "Invalid request body"))
 		return
@@ -86,31 +134,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if coordinator == nil {
 		coordinator = httpidempotency.NewCoordinator(nil)
 	}
-	retention := h.retention.Login
-	if req.Type == "register" {
-		retention = h.retention.Registration
-	}
 	response := coordinator.Do(
-		r.Context(),
-		"preauth:"+req.Type+":"+req.Username,
-		r.Header.Get("Idempotency-Key"),
-		payloadHash,
-		retention,
-		func() (string, error) { return h.sessions.GenerateMessageID(r.Context()) },
+		r.Context(), "preauth:register:"+accountID, r.Header.Get("Idempotency-Key"), payloadHash,
+		h.retention.Registration,
+		func() (string, error) { return h.messageIDs.GenerateMessageID(r.Context()) },
 		func(messageID string) (httpidempotency.Response, error) {
-			if req.Type == "login" {
-				sessionID, callErr := login(h.users, r.Context(), req.Username, req.Password, messageID)
-				if callErr != nil {
-					return httpidempotency.Response{}, callErr
-				}
-				if sessionID == "" {
-					return textResponse(http.StatusUnauthorized, "Invalid username or password"), nil
-				}
-				return httpidempotency.JSONResponse(http.StatusOK, serverresponse.LoginResponse{
-					Success: true, SessionID: sessionID,
-				}), nil
-			}
-			created, callErr := register(h.users, r.Context(), req.Username, req.Password, messageID)
+			created, callErr := register(h.users, r.Context(), accountID, password, messageID)
 			if callErr != nil {
 				return httpidempotency.Response{}, callErr
 			}
@@ -119,16 +148,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			return httpidempotency.JSONResponse(http.StatusOK, serverresponse.RegisterResponse{Success: true}), nil
 		},
-		func(err error) httpidempotency.Response { return mapUserDataError(req.Type, err) },
+		func(err error) httpidempotency.Response { return mapUserDataError("register", err) },
 	)
-	if req.Type == "login" && response.Status == http.StatusOK {
-		var loginResponse serverresponse.LoginResponse
-		if err := json.Unmarshal(response.Body, &loginResponse); err != nil || loginResponse.SessionID == "" {
-			response = mapUserDataError("login", fmt.Errorf("%w: cached login response is invalid", internalerrors.ErrRedisUnavailable))
-		} else if sessionID, err := h.sessions.CreateSession(r.Context(), loginResponse.SessionID, req.Username); err != nil || sessionID == "" {
-			response = mapUserDataError("login", fmt.Errorf("%w: create login session: %v", internalerrors.ErrRedisUnavailable, err))
-		}
-	}
 	httpidempotency.Write(w, response)
 }
 

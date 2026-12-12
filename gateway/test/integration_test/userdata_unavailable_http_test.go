@@ -3,6 +3,8 @@ package integrationtest
 import (
 	"context"
 	"encoding/json"
+	"gateway/internal/middleware"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -43,7 +45,7 @@ func TestLoginAndRegistrationReportUserDataUnavailable(t *testing.T) {
 
 	redisClient := newTestRedisClient(redisAddr)
 	t.Cleanup(func() { _ = redisClient.Close() })
-	handler := loginhandler.NewHandler(userDataClient, redisstore.NewHTTPStore(redisClient))
+	handler := loginhandler.NewHandler(userDataClient, redisstore.NewHTTPStore(redisClient), testJWTService(t))
 
 	for _, operation := range []string{"register", "login"} {
 		t.Run(operation, func(t *testing.T) {
@@ -83,7 +85,6 @@ func (successfulHTTPUserData) UserLogin(_ context.Context, request *userdatapb.U
 	return &userdatapb.UserLoginResponse{
 		MessageId: request.GetMessageId(),
 		Result:    true,
-		SessionId: "session-123",
 	}, nil
 }
 
@@ -99,7 +100,7 @@ func TestLoginHandlerSuccessAndClientErrors(t *testing.T) {
 
 	redisClient := newTestRedisClient(startTestRedis(t))
 	t.Cleanup(func() { _ = redisClient.Close() })
-	handler := loginhandler.NewHandler(userDataClient, redisstore.NewHTTPStore(redisClient))
+	handler := loginhandler.NewHandler(userDataClient, redisstore.NewHTTPStore(redisClient), testJWTService(t))
 
 	tests := []struct {
 		name       string
@@ -108,7 +109,7 @@ func TestLoginHandlerSuccessAndClientErrors(t *testing.T) {
 		wantBody   string
 	}{
 		{name: "registration success", body: `{"type":"register","accountId":"account","password":"password"}`, wantStatus: 200, wantBody: `"success":true`},
-		{name: "login success", body: `{"type":"login","accountId":"account","password":"password"}`, wantStatus: 200, wantBody: `"sessionId":"session-123"`},
+		{name: "login success", body: `{"type":"login","accountId":"account","password":"password"}`, wantStatus: 200, wantBody: `"accessToken":"`},
 		{name: "unknown operation", body: `{"type":"delete"}`, wantStatus: 400, wantBody: "Invalid request type"},
 		{name: "malformed JSON", body: `{"type":`, wantStatus: 400, wantBody: "Invalid request body"},
 	}
@@ -130,7 +131,7 @@ func TestLoginHandlerSuccessAndClientErrors(t *testing.T) {
 	}
 }
 
-func TestLoginOperationMapsRedisFailureToServiceUnavailable(t *testing.T) {
+func TestRegistrationOperationMapsRedisFailureToServiceUnavailable(t *testing.T) {
 	userDataAddr := startGRPCServer(t, func(server *grpc.Server) {
 		userdatapb.RegisterUserDataServiceServer(server, successfulHTTPUserData{})
 	})
@@ -151,7 +152,7 @@ func TestLoginOperationMapsRedisFailureToServiceUnavailable(t *testing.T) {
 
 	request := httptest.NewRequest("POST", "/login", strings.NewReader(`{"type":"register","accountId":"account","password":"password"}`))
 	response := httptest.NewRecorder()
-	loginhandler.NewHandler(userDataClient, redisstore.NewHTTPStore(redisClient)).ServeHTTP(response, request)
+	loginhandler.NewHandler(userDataClient, redisstore.NewHTTPStore(redisClient), testJWTService(t)).ServeHTTP(response, request)
 
 	if response.Code != 503 || !strings.Contains(response.Body.String(), "Redis service unavailable") {
 		t.Fatalf("response = (%d, %q), want 503 with Redis service unavailable", response.Code, response.Body.String())
@@ -170,7 +171,7 @@ func TestLoginHandlerRejectsDuplicateRegistrationAndInvalidCredentials(t *testin
 
 	redisClient := newTestRedisClient(startTestRedis(t))
 	t.Cleanup(func() { _ = redisClient.Close() })
-	handler := loginhandler.NewHandler(userDataClient, redisstore.NewHTTPStore(redisClient))
+	handler := loginhandler.NewHandler(userDataClient, redisstore.NewHTTPStore(redisClient), testJWTService(t))
 
 	for _, test := range []struct {
 		name       string
@@ -235,7 +236,7 @@ func TestLoginHandlerReportsRequestTimeout(t *testing.T) {
 			request := httptest.NewRequest("POST", "/login", strings.NewReader(body)).WithContext(ctx)
 			response := httptest.NewRecorder()
 
-			loginhandler.NewHandler(userDataClient, redisstore.NewHTTPStore(redisClient)).ServeHTTP(response, request)
+			loginhandler.NewHandler(userDataClient, redisstore.NewHTTPStore(redisClient), testJWTService(t)).ServeHTTP(response, request)
 
 			if response.Code != 503 || !strings.Contains(response.Body.String(), "Request timed out") {
 				t.Fatalf("response = (%d, %q), want 503 Request timed out", response.Code, response.Body.String())
@@ -244,7 +245,36 @@ func TestLoginHandlerReportsRequestTimeout(t *testing.T) {
 	}
 }
 
-func TestLoginHandlerMapsRedisFailureToServiceUnavailable(t *testing.T) {
+func TestJWTValidationSucceedsWithoutRedis(t *testing.T) {
+	tokens := testJWTService(t)
+	issued, err := tokens.Issue("account")
+	if err != nil {
+		t.Fatal(err)
+	}
+	claims, err := tokens.Validate(issued.Value)
+	if err != nil || claims.Subject != "account" {
+		t.Fatalf("token claims = (%+v, %v), want sub=account", claims, err)
+	}
+
+	// The validator and middleware have no Redis dependency. This protected
+	// handler authenticates a token without a Redis client or Session lookup.
+	protected := middleware.JWT(tokens, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		userID, ok := middleware.UserIDFromContext(r.Context())
+		if !ok || userID != "account" {
+			t.Errorf("authenticated context user = (%q, %v), want account", userID, ok)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	protectedRequest := httptest.NewRequest(http.MethodPost, "/protected", strings.NewReader(`{"userId":"attacker"}`))
+	protectedRequest.Header.Set("Authorization", "Bearer "+issued.Value)
+	protectedResponse := httptest.NewRecorder()
+	protected.ServeHTTP(protectedResponse, protectedRequest)
+	if protectedResponse.Code != http.StatusNoContent {
+		t.Fatalf("protected response = %d %q, want 204", protectedResponse.Code, protectedResponse.Body.String())
+	}
+}
+
+func TestLoginDoesNotIssueJWTWhenUserDataMessageIDCannotBeReserved(t *testing.T) {
 	userDataAddr := startGRPCServer(t, func(server *grpc.Server) {
 		userdatapb.RegisterUserDataServiceServer(server, successfulHTTPUserData{})
 	})
@@ -253,22 +283,18 @@ func TestLoginHandlerMapsRedisFailureToServiceUnavailable(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(userDataClient.Close)
-
 	redisClient := redis.NewClient(&redis.Options{
-		Addr:         "127.0.0.1:1",
-		MaxRetries:   -1,
-		DialTimeout:  100 * time.Millisecond,
-		ReadTimeout:  100 * time.Millisecond,
-		WriteTimeout: 100 * time.Millisecond,
+		Addr: "127.0.0.1:1", MaxRetries: -1,
+		DialTimeout: 20 * time.Millisecond, ReadTimeout: 20 * time.Millisecond, WriteTimeout: 20 * time.Millisecond,
 	})
 	t.Cleanup(func() { _ = redisClient.Close() })
-
-	request := httptest.NewRequest("POST", "/login", strings.NewReader(`{"type":"login","accountId":"account","password":"password"}`))
 	response := httptest.NewRecorder()
-	loginhandler.NewHandler(userDataClient, redisstore.NewHTTPStore(redisClient)).ServeHTTP(response, request)
-
-	if response.Code != 503 || !strings.Contains(response.Body.String(), "Redis service unavailable") {
-		t.Fatalf("response = (%d, %q), want 503 with Redis service unavailable", response.Code, response.Body.String())
+	loginhandler.NewHandler(userDataClient, redisstore.NewHTTPStore(redisClient), testJWTService(t)).ServeHTTP(
+		response,
+		httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(`{"type":"login","accountId":"account","password":"password"}`)),
+	)
+	if response.Code != http.StatusServiceUnavailable || !strings.Contains(response.Body.String(), "Redis service unavailable") || strings.Contains(response.Body.String(), "accessToken") {
+		t.Fatalf("login response=(%d,%q), want 503 with no token before UserData call", response.Code, response.Body.String())
 	}
 }
 
@@ -283,7 +309,7 @@ func TestLoginHandlerMapsUnexpectedUserDataErrorsToInternalServerError(t *testin
 	t.Cleanup(userDataClient.Close)
 	redisClient := newTestRedisClient(startTestRedis(t))
 	t.Cleanup(func() { _ = redisClient.Close() })
-	handler := loginhandler.NewHandler(userDataClient, redisstore.NewHTTPStore(redisClient))
+	handler := loginhandler.NewHandler(userDataClient, redisstore.NewHTTPStore(redisClient), testJWTService(t))
 
 	for _, test := range []struct {
 		operation string
@@ -316,7 +342,8 @@ func TestSuccessfulLoginResponseIsValidJSON(t *testing.T) {
 	t.Cleanup(func() { _ = redisClient.Close() })
 	response := httptest.NewRecorder()
 
-	loginhandler.NewHandler(userDataClient, redisstore.NewHTTPStore(redisClient)).ServeHTTP(
+	tokens := testJWTService(t)
+	loginhandler.NewHandler(userDataClient, redisstore.NewHTTPStore(redisClient), tokens).ServeHTTP(
 		response,
 		httptest.NewRequest("POST", "/login", strings.NewReader(`{"type":"login","accountId":"account","password":"password"}`)),
 	)
@@ -325,7 +352,11 @@ func TestSuccessfulLoginResponseIsValidJSON(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
 		t.Fatalf("response is not valid JSON: %v", err)
 	}
-	if body["success"] != true || body["sessionId"] != "session-123" {
+	if body["success"] != true || body["accessToken"] == "" || body["sessionId"] != body["accessToken"] || body["tokenType"] != "Bearer" {
 		t.Fatalf("unexpected login response: %#v", body)
+	}
+	claims, err := tokens.Validate(body["accessToken"].(string))
+	if err != nil || claims.Subject != "account" {
+		t.Fatalf("token claims = (%+v, %v), want subject account", claims, err)
 	}
 }

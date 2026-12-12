@@ -4,10 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 
 	"github.com/redis/go-redis/v9"
 
-	"gateway/internal/service/auth"
+	authservice "gateway/internal/service/auth"
 	connection "gateway/internal/service/tcp/connection"
 	protocol "gateway/internal/service/tcp/protocol"
 )
@@ -18,6 +19,7 @@ func Authenticate(
 	redisClient *redis.Client,
 	ctx context.Context,
 	data json.RawMessage,
+	tokens *authservice.JWTService,
 ) error {
 	// Decode authentication data
 	var authMsg AuthMessage
@@ -26,36 +28,38 @@ func Authenticate(
 	}
 
 	// Check login session
-	if authMsg.LoginSession == "" {
-		return fmt.Errorf("%w: missing login session", protocol.ErrInvalidMessage)
+	if authMsg.AccessToken == "" {
+		return fmt.Errorf("%w: missing access token", protocol.ErrInvalidMessage)
 	}
 
-	// Authenticate the login session
-	userID, err := auth.SessionAuthentication(
-		ctx,
-		redisClient,
-		authMsg.LoginSession,
-	)
+	if tokens == nil {
+		return fmt.Errorf("%w: JWT authentication is not configured", protocol.ErrInternal)
+	}
+	claims, err := tokens.Validate(authMsg.AccessToken)
 	if err != nil {
 		return fmt.Errorf("%w: %v", protocol.ErrAuthenticationFailed, err)
 	}
+	userID := claims.Subject
 
 	if userID == "" {
 		return fmt.Errorf("%w: empty user ID", protocol.ErrAuthenticationFailed)
 	}
 
 	// Create user status in Redis
-	if err := auth.UserStatusCreation(
+	if err := authservice.UserStatusCreation(
 		redisClient,
 		ctx,
 		userID,
 	); err != nil {
-		return fmt.Errorf("%w: failed to create user status: %v", protocol.ErrInternal, err)
+		// Online status is a Redis-backed business side effect, not an identity
+		// credential. A valid JWT still authenticates when Redis is unavailable.
+		log.Printf("[TCP] could not initialize online status after JWT authentication: %v", err)
 	}
 
-	// Mark and register the session only after all authentication setup succeeds.
+	// Bind the verified JWT identity and register the authenticated connection.
 	session.UserID = userID
-	session.SessionID = authMsg.LoginSession
+	// Keep only the non-secret JWT ID for disconnect notifications.
+	session.SessionID = claims.ID
 	session.AuthStatus = true
 	manager.Add(session)
 

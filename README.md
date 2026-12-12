@@ -42,11 +42,11 @@ Game runs as a standalone gRPC server on `:50051`; its Gateway connection is pla
 
 | Compose service | Technology | Ports | Responsibility |
 |---|---|---|---|
-| `gateway` | Go | HTTP `26526`, TCP `26527`, metrics `9091` (internal) | External API, sessions, TCP auth/chat/heartbeat, room HTTP routes |
+| `gateway` | Go | HTTP `26526`, TCP `26527`, metrics `9091` (internal) | External API, JWT auth, TCP auth/chat/heartbeat, room HTTP routes |
 | `room` | Go | gRPC `26528`, metrics `9091` (internal) | Room membership, ready state and game state |
 | `game` | Go | gRPC `50051` (standalone; not in Compose) | Minimal `GameService.Connect` stream receiver; no game logic yet |
 | `userdata` | Java 25 / Spring Boot | gRPC `26529`, metrics `9091` (host-bound to `127.0.0.1`) | Registration, BCrypt password verification and database access |
-| `redis` | Redis | `6379` | Sessions, online user status and room state |
+| `redis` | Redis | `6379` | Online user status, room state and business idempotency; Gateway JWT validation is stateless |
 | `mysql` | MySQL 8.4 | `3306` | User records |
 | `prometheus` | Prometheus | host `127.0.0.1:9090` | Scrapes and stores service metrics |
 | `grafana` | Grafana | host `127.0.0.1:3000` | Dashboards backed by Prometheus |
@@ -66,9 +66,11 @@ MYSQL_ROOT_PASSWORD=root
 MYSQL_DATABASE=user_data
 MYSQL_USER=rin
 MYSQL_PASSWORD=change-me
+JWT_SECRET=replace-with-a-random-secret-at-least-32-bytes
 ```
 
-Use local development credentials only. Do not commit real secrets.
+Generate `JWT_SECRET` with `openssl rand -base64 48`. Use local development credentials only. Do not commit real secrets.
+Optional overrides are `JWT_ISSUER` (default `gateway`), `JWT_AUDIENCE` (default `game-server`), `JWT_ACCESS_TOKEN_TTL` (default `15m`) and `JWT_SIGNING_ALGORITHM` (currently `HS256` only).
 
 Start all application and monitoring services:
 
@@ -207,13 +209,13 @@ Peak gauges reset when UserData restarts. A short load phase may finish between 
 
 Base URL: `http://127.0.0.1:26526`. Send JSON requests with `Content-Type: application/json`.
 
-State-changing requests may include an `Idempotency-Key` header (1–200 characters, without leading or trailing whitespace). Reuse the same key only when retrying the same logical request. The Gateway stores an HMAC of the canonical request, rejects a different payload with `409 Conflict`, and replays the original HTTP status and body after completion. Login keys are isolated by operation and account; authenticated mutations are isolated by the UserID resolved from the session. Passwords and session IDs are not included in Redis keys or payload hashes. A completed login response, including its session ID, remains in Redis only for the login idempotency TTL. Omitting the header preserves legacy behavior and does not deduplicate retries.
+State-changing requests may include an `Idempotency-Key` header (1–200 characters, without leading or trailing whitespace). The Gateway stores an HMAC of the canonical request, rejects a different payload with `409 Conflict`, and replays completed registration or mutation responses. Login always revalidates credentials through UserData and issues a new JWT; login responses and authentication tokens are not stored in Redis. Authenticated mutation scopes use the verified JWT `sub`. Passwords and tokens are not included in Redis keys or payload hashes. Omitting the header does not deduplicate retries.
 
 | Method | Path | Purpose |
 |---|---|---|
 | `GET` | `/health` | Liveness response (`200 ok`) |
 | `POST` | `/login` | Register or login, selected by `type` |
-| `POST` | `/login_session` | Validate a session |
+| `POST` | `/login_session` | Validate a JWT (compatibility route) |
 | `POST` | `/room/user` | Create a room |
 | `POST` | `/room/room` | Get room info, join, leave or start a game |
 | `POST` | `/room/userPreparation` | Set or cancel ready state |
@@ -233,30 +235,30 @@ Login:
 {"type":"login","accountId":"alice","password":"secret"}
 ```
 
-Successful login returns an opaque session ID:
+Successful login returns a Gateway-signed JWT Access Token:
 
 ```json
-{"success":true,"sessionId":"<opaque-session-id>"}
+{"success":true,"accessToken":"<signed-jwt>","tokenType":"Bearer","expiresAt":"<RFC3339>","expiresIn":900,"sessionId":"<same JWT; legacy alias>"}
 ```
 
-For `POST /login`, malformed input returns `400`, duplicate registration or invalid login credentials return `401`, and a recognized downstream deadline error returns `503 Request timed out`. If the UserData gRPC service is unavailable, both registration and login return `503 UserData service unavailable`. Other unexpected UserData or Redis failures return `500`. The route timeout middleware only cancels the request context; it does not automatically write a `503` response.
+For `POST /login`, malformed input returns `400`, duplicate registration or invalid login credentials return `401`, and a recognized downstream deadline error returns `503 Request timed out`. If the UserData gRPC service is unavailable, both registration and login return `503 UserData service unavailable`. Other unexpected UserData errors or JWT signing failures return `500`. Login authentication is independent of Redis Session storage. The route timeout middleware only cancels the request context; it does not automatically write a `503` response.
 
-Send `Idempotency-Key: <client-generated-key>` to replay a registration or login result after a lost response. Login keys are scoped to the operation and `accountId`; register and login with the same key do not collide. Login records are retained for 15 minutes by default and registration records for 30 days. A same-key request with different account/password/type receives `409`. UserData stores only the login result in MySQL. If Gateway retries after UserData completed but before Gateway cached the response, UserData generates a fresh session ID and Gateway replaces the account's current Redis session. Completed HTTP login responses are cached in Redis for the configured login TTL. Configure `HTTP_IDEMPOTENCY_HMAC_KEY`; Compose falls back to `MYSQL_PASSWORD` for local setups. Set a high-entropy secret in deployed environments and keep it stable while replay records exist, since rotation changes request HMACs. Restrict Redis access.
+Login always revalidates credentials through UserData and issues a fresh JWT; it does not cache or store authentication tokens in Redis. Gateway still reserves a Redis Message ID for UserData's separate business idempotency contract, so login can return `503` if that reservation fails; already-issued JWT validation remains Redis-independent. Registration and authenticated mutations continue to support `Idempotency-Key`; authenticated scopes use the verified JWT `sub`. Configure `JWT_SECRET` with at least 32 bytes. `HTTP_IDEMPOTENCY_HMAC_KEY` protects business idempotency records and should be a high-entropy deployment secret.
 
-### Validate session
+### Validate access token
 
 ```json
-{"sessionId":"<opaque-session-id>"}
+{"sessionId":"<signed-jwt>"}
 ```
 
-A valid session returns `{"success":true}`. A missing or expired session returns `401`; Redis/session storage errors return `503 Session service unavailable`.
+A valid Bearer JWT returns `{"success":true}`. Use `Authorization: Bearer <accessToken>` for protected HTTP requests. For a transition period, room routes and `/login_session` accept the legacy JSON `sessionId` field only when it contains a JWT; Redis Session IDs are no longer valid. Missing, invalid, expired, wrong-issuer or wrong-audience tokens return `401`. The `accessToken` is also returned in the legacy response field `sessionId` so older clients can migrate without changing response parsing.
 
 ### Room routes
 
 Create a room:
 
 ```json
-{"type":"createRoom","sessionId":"<session-id>"}
+{"type":"createRoom","sessionId":"<signed-jwt; prefer Authorization: Bearer>"}
 ```
 
 ```json
@@ -266,7 +268,7 @@ Create a room:
 Get members:
 
 ```json
-{"type":"getRoomInfo","sessionId":"<session-id>","roomId":"12345"}
+{"type":"getRoomInfo","sessionId":"<signed-jwt; prefer Authorization: Bearer>","roomId":"12345"}
 ```
 
 The response currently uses the legacy field `roomId` for the user ID array:
@@ -280,12 +282,12 @@ Join, leave and start operations use `type` values `joinRoom`, `leaveRoom` and `
 Set ready state:
 
 ```json
-{"type":"setPreparation","sessionId":"<session-id>","roomId":"12345","targetStatus":true}
+{"type":"setPreparation","sessionId":"<signed-jwt; prefer Authorization: Bearer>","roomId":"12345","targetStatus":true}
 ```
 
 The response is `{"status":true}` or `{"status":false}`.
 
-Create, join, leave, start-game and preparation mutations accept the same `Idempotency-Key` header. The key is scoped to the authenticated UserID obtained from `sessionId`; the session token itself is excluded from the payload hash. Completed responses are retained for 24 hours by default. Reuse the key with a different operation or business payload to receive `409 Conflict`. `getRoomInfo`, `/login_session`, and the internal `/room/endGame` callback are not covered by this client idempotency API. Omitting the header keeps legacy behavior.
+Create, join, leave, start-game and preparation mutations accept the same `Idempotency-Key` header. The key is scoped to the authenticated UserID obtained from verified JWT claims; the bearer token is excluded from the payload hash. Completed responses are retained for 24 hours by default. Reuse the key with a different operation or business payload to receive `409 Conflict`. `getRoomInfo`, `/login_session`, and the internal `/room/endGame` callback are not covered by this client idempotency API. Omitting the header keeps legacy behavior.
 
 End-game callback:
 
@@ -299,10 +301,10 @@ This callback has no service authentication and should not be exposed to untrust
 
 Gateway listens on `127.0.0.1:26527`. Each message is framed as `[4-byte big-endian body length][JSON body]`; body size must be from 1 byte through 64 KiB. Protocol version is `"1.0"`.
 
-Authenticate first with the session ID:
+Authenticate first with the JWT Access Token:
 
 ```json
-{"version":"1.0","request_id":"auth-001","type":"auth","data":{"token":"<session-id>"}}
+{"version":"1.0","request_id":"auth-001","type":"auth","data":{"token":"<signed-jwt>"}}
 ```
 
 Heartbeat:
@@ -325,7 +327,7 @@ The components live together in `gateway/internal/service/tcp/handler`:
 
 - `DecodeMessage` calls `connection.ReadMessage` to read one length-prefixed frame, then decodes the JSON into `protocol.Message`. The existing `io.ReadFull` framing behavior is preserved, so partial TCP reads are supported. Invalid JSON is recoverable when the frame has been read successfully; the handler sends `INVALID_MESSAGE` and continues.
 - `ValidateMessage` checks the protocol version and returns a structured `ProtocolError`. Existing auth and chat handlers continue to validate their payload fields; the refactor does not add new wire constraints.
-- `Processor` coordinates version validation, authentication state and dispatch for one session. Its `Authenticator` and `RequestDispatcher` interfaces allow unit tests to use fakes. The existing TCP auth service still validates the session and updates that connection's `Session` before adding it to `ConnectionManager`.
+- `Processor` coordinates version validation, authentication state and dispatch for one session. Its `Authenticator` and `RequestDispatcher` interfaces allow unit tests to use fakes. The TCP auth service validates the JWT using the shared Gateway Auth service and binds only the verified `sub` to that connection before adding it to `ConnectionManager`.
 - The request dispatcher routes chat and heartbeat to their existing business handlers, preserves the current no-response `game` placeholder, and turns unsupported types into the existing error response.
 - The response writer uses the existing protocol response encoders and `Session.WriteMessage`, preserving JSON shapes, length-prefix framing, write deadlines and serialized writes.
 
@@ -333,9 +335,7 @@ Authentication failure and version mismatch still send their existing error pack
 
 ## TCP disconnect handling
 
-When Gateway detects EOF, connection reset, read deadline expiration or another unrecoverable read error, its disconnect handler runs once for that connection. It removes the connection from the local manager and closes the socket. Unauthenticated connections are only cleaned up locally. For an authenticated connection, Gateway sends Room a `UserDisconnected` gRPC request containing `user_id`, `session_id` and `message_id`.
-
-Room compares the supplied session with the current `session_account:<user_id>` mapping in Redis. A notification for an old session is ignored, so it cannot mark a newer connection disconnected. Room state changes watch that session mapping together with the room and user-status keys to avoid a session replacement racing with cleanup.
+When Gateway detects EOF, connection reset, read deadline expiration or another unrecoverable read error, its disconnect handler runs once for that connection. It removes the connection from the local manager and closes the socket. Gateway does not currently configure a Room disconnect RPC, so the cleanup is local. The JWT `jti` is retained as a non-secret connection generation identifier; enabling Room notifications requires migrating Room away from its Redis Session mapping first.
 
 Disconnect behavior follows the user's current room/game state:
 
@@ -344,7 +344,7 @@ Disconnect behavior follows the user's current room/game state:
 - During a game, Room retains membership and game state, records the user as disconnected, and keeps the status persistent until game end.
 - At game end, disconnected members and their user-status keys are removed; connected members return to the waiting state. Repeating end-game cleanup leaves the resulting state unchanged.
 
-Room uses its existing Message ID idempotency service for the disconnect RPC. Redis read/write failures are returned as errors; they are not reported as successful cleanup. The Room integration tests cover outside-room notifications, waiting-room cleanup, in-game disconnects, game-end cleanup, repeated notifications, stale sessions and Redis errors.
+Room uses its existing Message ID idempotency service for the disconnect RPC. Redis read/write failures are returned as errors; they are not reported as successful cleanup. Room integration tests cover its disconnect RPC behavior. Gateway does not currently wire that RPC after migrating away from Redis Session credentials.
 
 ## Timeouts
 
@@ -390,9 +390,9 @@ Gateway retries `UNAVAILABLE` for UserData login and Room info lookup, which are
 
 `router.NewHTTPRouter` is the HTTP composition point: it registers all existing paths through `RegisterRoute`, applies each route's `RoutePolicy`, and constructs handlers with their dependencies. Concrete clients are created in `cmd/server/main.go` and passed through `server.HttpServer` to the router.
 
-HTTP handlers depend on small interfaces declared close to the consuming code. The login handler uses a UserData service interface and only the session/Message ID operations it needs. Session login and each Room handler receive only the session and Room operations needed for that route. Handlers do not import the concrete Redis, UserData or Room clients.
+HTTP handlers depend on small interfaces declared close to the consuming code. The login handler uses UserData, Message ID and JWT service interfaces. Room handlers receive identity from the shared JWT middleware context. Handlers do not import the concrete Redis, UserData or Room clients.
 
-`adapter/redisstore.HTTPStore` implements the session and Message ID interfaces by delegating to the existing Redis-backed auth and ID-generation functions. The existing UserData client implements the login interface directly. The Room client exposes direct methods for the Room RPCs used by HTTP handlers, so handlers no longer call `GetClient()` to reach the generated gRPC client. This keeps concrete implementation selection in the composition path while allowing handlers to use fakes in unit tests.
+`adapter/redisstore.HTTPStore` implements Message ID and HTTP idempotency interfaces using Redis business records; it no longer provides authentication Session storage or lookup. The existing UserData client implements the login interface directly. The Room client exposes direct methods for the Room RPCs used by HTTP handlers, so handlers no longer call `GetClient()` to reach the generated gRPC client. This keeps concrete implementation selection in the composition path while allowing handlers to use fakes in unit tests.
 
 ## gRPC services
 
@@ -417,8 +417,6 @@ By default it reads [`game/config/config.yaml`](game/config/config.yaml) and lis
 
 | Key | Value | TTL |
 |---|---|---:|
-| `session:<sessionId>` | `session_account:<accountId>` | 7 days |
-| `session_account:<accountId>` | `session:<sessionId>` | 7 days |
 | `user_status:<userId>` | User ID and status JSON | Initially 30 seconds; heartbeat renews it |
 | `room:<roomId>` | Room JSON | No expiration; deleted when the room becomes empty |
 | `message_id:<uuid>` | `uncompleted` / `processing` / `completed`; UserData and Room atomically claim as `processing` | 1 hour; processing preserves the TTL and completion resets it to 1 hour |
@@ -449,13 +447,13 @@ Gateway sends that same ID in the UserData gRPC request. `UserService` first che
 
 For a new registration, UserData hashes the password before opening the database transaction. It then inserts the user and the `messages` row in one MySQL transaction. If the account already exists, it records the request Message ID in a transaction and returns `result=false`. A concurrent account insert is resolved by the unique `uk_users_account_id` constraint; only that constraint is treated as an account conflict.
 
-For login, UserData looks up the account and verifies the password, then records the Message ID in a short MySQL transaction. A valid password, invalid password, or missing account are completed login checks and are recorded; a successful login response then receives a session ID, which Gateway stores separately in Redis.
+For login, UserData looks up the account and verifies the password, then records the Message ID in a short MySQL transaction. Gateway uses the successful result and account ID to issue an Access Token; the legacy `session_id` response field is ignored for authentication.
 
 The business work and its `messages` completion row commit in MySQL before Redis is changed to `completed`. If validation, BCrypt, or the database transaction fails, UserData releases its Redis claim back to `uncompleted`, preserving the remaining TTL. If the MySQL transaction rolls back, its `messages` row rolls back too.
 
 The `messages.message_id` column has the unique constraint `uk_messages_id`. Redis serializes concurrent UserData requests by atomically changing `uncompleted` to `processing`; MySQL does not acquire a processing claim. Its unique constraint remains a data-integrity guard, and a registration transaction that cannot insert its Message row also rolls back the new user.
 
-The MySQL commit and Redis status update are separate operations, not one distributed transaction. If MySQL commits and the subsequent Redis status update fails, a retry finds the completed MySQL row first, restores Redis completion, and replays the stored business result without repeating registration or password verification. The `messages` row stores operation type and result. On a recovered successful login, UserData creates a fresh session ID; Gateway writes it as the account's current Redis session. Gateway's completed HTTP record caches the HTTP status, content type and body for the endpoint's retention period. MySQL Message rows are cleaned up after 31 days, which covers the default 30-day registration replay period.
+The MySQL commit and Redis status update are separate operations, not one distributed transaction. If MySQL commits and the subsequent Redis status update fails, a retry finds the completed MySQL row first, restores Redis completion, and replays the stored business result without repeating registration or password verification. The `messages` row stores operation type and result. A successful login causes Gateway to issue a fresh JWT after UserData validates the credentials. Login responses are not cached in Redis; registration and business mutation responses still follow their idempotency retention policy. MySQL Message rows are cleaned up after 31 days, which covers the default 30-day registration replay period.
 
 Gateway initially reserves each Message ID for 1 hour. UserData and Room preserve the existing TTL while the ID is `processing`, and reset it to 1 hour when they mark it `completed`. Either service can reclaim an expired lease while the reservation key still exists. Uncompleted IDs expire one hour after Gateway creates them; completed IDs expire one hour after completion. UserData cleans MySQL Message rows older than 31 days every day at 03:00; this schedule does not control Redis key expiry.
 
@@ -540,7 +538,7 @@ Go services are separate modules:
 (cd room && go test ./...)
 ```
 
-Gateway unit tests live under `gateway/test/unit_test` and cover retry policies, error classification, TCP framing, TCP handler decoding/validation/authentication/dispatch and connection state, HTTP route registration/timeout context behavior, and HTTP handler dependency injection using fakes. These TCP and HTTP handler unit tests do not start Redis or gRPC services. The existing read-timeout/disconnect lifecycle test is in `gateway/test/tcp_disconnect_test.go`. Integration tests for HTTP handlers, UserData/Room gRPC behavior, and Redis-backed session flows live under `gateway/test/integration_test`. The Gateway integration tests use local test servers and a lightweight Redis-protocol stub; they do not require a separately running Redis service. All are included in `go test ./...`.
+Gateway unit tests live under `gateway/test/unit_test` and cover retry policies, error classification, TCP framing, TCP handler decoding/validation/authentication/dispatch and connection state, HTTP route registration/timeout context behavior, JWT issuance/validation/middleware, and HTTP handler dependency injection using fakes. These TCP and HTTP handler unit tests do not start Redis or gRPC services. The existing read-timeout/disconnect lifecycle test is in `gateway/test/tcp_disconnect_test.go`. Integration tests for HTTP handlers, UserData/Room gRPC behavior, JWT HTTP/TCP identity binding, and Redis-backed business status flows live under `gateway/test/integration_test`. The Gateway integration tests use local test servers and a lightweight Redis-protocol stub; they do not require a separately running Redis service. All are included in `go test ./...`.
 
 Run only one Gateway test tier from the repository root with:
 
@@ -592,7 +590,7 @@ Run black-box and load tests only against an isolated development stack. The K6 
 - TCP connection state is held in one Gateway process's memory and is not shared across replicas.
 - Chat is not persisted.
 - The Game gRPC server is available as a standalone skeleton but is not enabled in Compose or connected to Gateway; the Gateway TCP `game` message remains a placeholder.
-- Add request size and field validation, rate limiting, session revocation and fine-grained authorization before production use.
+- Add request size and field validation, rate limiting, immediate JWT revocation and fine-grained authorization before production use.
 - Metrics and dashboards are configured for local development/load testing. cAdvisor/container throttling metrics are not currently scraped.
 
 ## License

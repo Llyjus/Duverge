@@ -8,6 +8,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
+	authservice "gateway/internal/service/auth"
 	"gateway/internal/service/tcp/auth"
 	"gateway/internal/service/tcp/chat"
 	"gateway/internal/service/tcp/connection"
@@ -151,10 +152,11 @@ func (p *Processor) processUnauthenticated(msg protocol.Message) bool {
 type tcpAuthenticator struct {
 	manager     *connection.ConnectionManager
 	redisClient *redis.Client
+	tokens      *authservice.JWTService
 }
 
 func (a tcpAuthenticator) Authenticate(ctx context.Context, session *connection.Session, data []byte) error {
-	return auth.Authenticate(session, a.manager, a.redisClient, ctx, data)
+	return auth.Authenticate(session, a.manager, a.redisClient, ctx, data, a.tokens)
 }
 
 type tcpDispatcher struct {

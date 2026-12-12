@@ -8,6 +8,7 @@ import (
 	"gateway/internal/client/room"
 	"gateway/internal/client/userdata"
 	"gateway/internal/server"
+	"gateway/internal/service/auth"
 	"gateway/internal/service/tcp/connection"
 	"os"
 	"os/signal"
@@ -21,6 +22,11 @@ import (
 
 func main() {
 	fmt.Println("Gateway is running on port 26526 and 26527...")
+	tokenService, err := auth.NewJWTServiceFromEnv()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "Error configuring JWT authentication:", err)
+		os.Exit(1)
+	}
 
 	// Set the request timeout for HTTP requests, defaulting to 10 seconds if not specified in the environment variable
 	requestTimeout := 10 * time.Second
@@ -66,8 +72,7 @@ func main() {
 
 	// Test the Redis connection
 	if err := redisClient.Ping(context.Background()).Err(); err != nil {
-		fmt.Println("Error connecting to Redis:", err)
-		return
+		fmt.Println("Warning: Redis-backed features are unavailable:", err)
 	}
 
 	// Create a new userdata client
@@ -86,14 +91,14 @@ func main() {
 	defer roomClient.Close()
 
 	// Start the HTTP server
-	server.HttpServer(userDataClient, redisClient, roomClient, requestTimeout)
+	server.HttpServer(userDataClient, redisClient, roomClient, requestTimeout, tokenService)
 	manager := connection.NewConnectionManager()
 
 	// Start the TCP server
 	// Room currently has no generated RPC that accepts both user_id and
 	// session_id for disconnect notifications; the connection layer exposes an
 	// interface so the RPC adapter can be wired when that API is available.
-	server.TcpServer(manager, redisClient, tcpTimeouts, nil)
+	server.TcpServer(manager, redisClient, tcpTimeouts, nil, tokenService)
 
 	<-quit
 	fmt.Println("Shutting down server...")

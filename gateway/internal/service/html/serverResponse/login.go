@@ -1,8 +1,14 @@
 package serverresponse
 
+import "time"
+
 type LoginResponse struct {
-	Success   bool   `json:"success"`
-	SessionID string `json:"sessionId"`
+	Success     bool      `json:"success"`
+	AccessToken string    `json:"accessToken"`
+	SessionID   string    `json:"sessionId,omitempty"`
+	TokenType   string    `json:"tokenType"`
+	ExpiresAt   time.Time `json:"expiresAt"`
+	ExpiresIn   int64     `json:"expiresIn"`
 }
 
 type RegisterResponse struct {
