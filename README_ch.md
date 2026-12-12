@@ -33,7 +33,7 @@ Duverge 是一个面向多人游戏场景的后端实验项目。项目包含 Go
 Client ──HTTP/TCP──> Gateway (Go)
                        ├──gRPC──> UserData (Java) ──> MySQL
                        └──gRPC──> Room (Go) ──> Redis :6379
-Game (Go) 独立监听 gRPC :50051；Gateway 连接尚未接入
+Game (Go) 在 Compose 内监听 gRPC :26529，通过 Gateway 双向流通信
 ```
 
 | 服务 | 语言 | 容器/端口 | 职责 |
@@ -47,7 +47,7 @@ Game (Go) 独立监听 gRPC :50051；Gateway 连接尚未接入
 | `grafana` | Grafana | `127.0.0.1:3000` | 查询 Prometheus 并展示仪表盘 |
 | `adminer` | Adminer | `8080` | 开发环境数据库管理界面 |
 | `redisinsight` | RedisInsight | `5540` | 开发环境 Redis 管理界面 |
-| `game` | Go 1.26 | gRPC `50051`（Compose 内部） | 接受 Gateway `Connect` 双向流；通过 Gateway 中转实例完成通知 |
+| `game` | Go 1.26 | gRPC `26529`（Compose 内部） | 接受 Gateway `Connect` 双向流；通过 Gateway 中转实例完成通知 |
 
 Gateway 使用 Docker Compose 网络中的服务名访问依赖：
 
@@ -58,7 +58,7 @@ room:26528
 mysql:3306
 ```
 
-Gateway 通过 Compose DNS `game:50051` 建立双向流连接。Gateway TCP `game` 消息仍是占位实现。
+Gateway 通过 Compose DNS `game:26529` 建立双向流连接。Gateway TCP `game` 消息仍是占位实现。
 
 ## 项目结构
 
@@ -680,9 +680,9 @@ cd game
 go run ./cmd/game
 ```
 
-默认读取 `game/config/config.yaml` 并监听 `0.0.0.0:50051`。Game 不直接连接 Room；实例完成后通过 `GameService.Connect` 双向流通知 Gateway，由 Gateway 调用 Room `EndGame`。可通过 `GAME_CONFIG` 指定其他 YAML 配置文件。收到 SIGINT 或 SIGTERM 后会尝试优雅关闭；构建检查可运行 `go build ./...`。协议及完成通知流程见 [`game/proto/README.md`](game/proto/README.md)。
+默认读取 `game/config/config.yaml` 并监听 `0.0.0.0:26529`。Game 不直接连接 Room；实例完成后通过 `GameService.Connect` 双向流通知 Gateway，由 Gateway 调用 Room `EndGame`。可通过 `GAME_CONFIG` 指定其他 YAML 配置文件。收到 SIGINT 或 SIGTERM 后会尝试优雅关闭；构建检查可运行 `go build ./...`。协议及完成通知流程见 [`game/proto/README.md`](game/proto/README.md)。
 
-在 Compose 外单独运行 Gateway 时，将 `GATEWAY_GAME_GRPC_ADDR` 设置为可访问的 Game gRPC 地址，例如 `127.0.0.1:50051`。
+在 Compose 外单独运行 Gateway 时，将 `GATEWAY_GAME_GRPC_ADDR` 设置为可访问的 Game gRPC 地址，例如 `127.0.0.1:26529`。
 
 ### TCP 错误码
 
@@ -848,7 +848,7 @@ Proto：[`proto/room/room_4_gateway.proto`](proto/room/room_4_gateway.proto)
 
 Proto：[`proto/game/game_4_game.proto`](proto/game/game_4_game.proto)（Gateway 侧副本：[`proto/game/game_4_gateway.proto`](proto/game/game_4_gateway.proto)）
 
-服务地址：默认 `0.0.0.0:50051`，通过 `game/config/config.yaml` 配置。
+服务地址：默认 `0.0.0.0:26529`，通过 `game/config/config.yaml` 配置。
 
 | RPC | 作用 |
 |---|---|

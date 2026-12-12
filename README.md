@@ -38,13 +38,13 @@ Prometheus ──scrapes──> Gateway :9091, Room :9091, UserData :9091
 Grafana ──────────────> Prometheus
 ```
 
-Game runs as a gRPC server on `:50051` in Compose. Gateway maintains one bidirectional `Connect` stream to the Game service.
+Game runs as a gRPC server on `:26529` in Compose. Gateway maintains one bidirectional `Connect` stream to the Game service. UserData also listens on port `26529` in its own container; the services have separate network namespaces.
 
 | Compose service | Technology | Ports | Responsibility |
 |---|---|---|---|
 | `gateway` | Go | HTTP `26526`, TCP `26527`, metrics `9091` (internal) | External API, JWT auth, TCP auth/chat/heartbeat, room HTTP routes |
 | `room` | Go | gRPC `26528`, metrics `9091` (internal) | Room membership, ready state and game state |
-| `game` | Go | gRPC `50051` (internal Compose network) | Game instance lifecycle and completion events over the Gateway stream |
+| `game` | Go | gRPC `26529` (internal Compose network) | Game instance lifecycle and completion events over the Gateway stream |
 | `userdata` | Java 25 / Spring Boot | gRPC `26529`, metrics `9091` (host-bound to `127.0.0.1`) | Registration, BCrypt password verification and database access |
 | `redis` | Redis | `6379` | Online user status, room state and business idempotency; Gateway JWT validation is stateless |
 | `mysql` | MySQL 8.4 | `3306` | User records |
@@ -53,7 +53,7 @@ Game runs as a gRPC server on `:50051` in Compose. Gateway maintains one bidirec
 | `adminer` | Adminer | `8080` | Development database UI |
 | `redisinsight` | RedisInsight | `5540` | Development Redis UI |
 
-Services use Compose DNS names internally: `gateway`, `game`, `room`, `userdata`, `redis`, and `mysql`. Gateway connects to Game at `game:50051`; Game completion events are forwarded by Gateway to Room. Gateway TCP `game` messages remain a placeholder.
+Services use Compose DNS names internally: `gateway`, `game`, `room`, `userdata`, `redis`, and `mysql`. Gateway connects to Game at `game:26529`; Game completion events are forwarded by Gateway to Room. Gateway TCP `game` messages remain a placeholder.
 
 ## Quick start
 
@@ -419,9 +419,9 @@ cd game
 go run ./cmd/game
 ```
 
-By default it reads [`game/config/config.yaml`](game/config/config.yaml) and listens on `0.0.0.0:50051`. Set `GAME_CONFIG` to use another YAML config path. The server supports graceful shutdown on SIGINT/SIGTERM. Build it with `cd game && go build ./...`. The stream contract and message definitions are documented in [`game/proto/README.md`](game/proto/README.md).
+By default it reads [`game/config/config.yaml`](game/config/config.yaml) and listens on `0.0.0.0:26529`. Set `GAME_CONFIG` to use another YAML config path. The server supports graceful shutdown on SIGINT/SIGTERM. Build it with `cd game && go build ./...`. The stream contract and message definitions are documented in [`game/proto/README.md`](game/proto/README.md).
 
-When running Gateway outside Compose, set `GATEWAY_GAME_GRPC_ADDR` to the reachable Game gRPC address (for example, `127.0.0.1:50051`).
+When running Gateway outside Compose, set `GATEWAY_GAME_GRPC_ADDR` to the reachable Game gRPC address (for example, `127.0.0.1:26529`).
 
 ## Storage
 
