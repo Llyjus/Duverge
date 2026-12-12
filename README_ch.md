@@ -78,7 +78,11 @@ Duverge/
 │   ├── internal/config/         # 配置加载
 │   ├── internal/server/         # 依赖组装与生命周期
 │   ├── internal/transport/grpc/ # gRPC Server 和 Connect Handler
-│   └── proto/gateway/gen/       # Game 侧生成代码
+│   ├── proto/                   # Proto 文档和生成代码
+│   │   └── gateway/gen/         # Game 侧生成代码
+│   └── test/                    # Game 单元测试和集成测试
+│       ├── unit/                # GameInstance / Manager 单元测试
+│       └── integration/         # Main Server 生命周期集成测试
 ├── userData/userdata/           # UserData gRPC 服务，Java
 ├── proto/                       # gRPC/Protobuf 源文件
 ├── mysql/data/                  # 开发环境 MySQL 持久化目录
@@ -978,6 +982,29 @@ Gateway 和 Room 是独立 Go module：
 cd gateway && go test ./...
 cd ../room && go test ./...
 ```
+
+Game Server 的测试按类型放在 `game/test/unit` 和 `game/test/integration`。从 `game/` 目录运行：
+
+```bash
+go test ./test/unit/...
+go test ./test/integration/...
+go test ./...
+go test -race ./...
+```
+
+覆盖率需要显式包含被测的内部包：
+
+```bash
+go test -coverpkg=./internal/instance \
+  -coverprofile=/tmp/game-unit-coverage.out ./test/unit/...
+go tool cover -func=/tmp/game-unit-coverage.out
+
+go test -coverpkg=./internal/server \
+  -coverprofile=/tmp/game-integration-coverage.out ./test/integration/...
+go tool cover -func=/tmp/game-integration-coverage.out
+```
+
+当前单元测试对 `internal/instance` 的语句覆盖率为 **96.6%**，其中 `GameInstance` 所有方法均为 **100%**；Main Server 集成测试对 `internal/server` 的覆盖率为 **70%**。Manager 尚未覆盖的语句是当前实现无法触发的防御性错误处理分支。更多测试说明见 [`game/test/README.md`](game/test/README.md)。
 
 Gateway 的 deadline、下游不可用、调用重试次数和 Redis 断连语义测试在 `gateway/test/resiliencetest`，会由 `go test ./...` 一并运行。Room 的 Redis 集成测试需要显式设置 `RESILIENCE_REDIS_ADDR` 并连接测试 Redis；运行前请阅读对应测试文件，确保测试 key 使用隔离环境。
 
