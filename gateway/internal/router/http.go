@@ -6,6 +6,7 @@ import (
 	"gateway/internal/client/userdata"
 	"gateway/internal/middleware"
 	"gateway/internal/service/auth"
+	authhttp "gateway/internal/service/html/auth"
 	"gateway/internal/service/html/health"
 	"gateway/internal/service/html/login"
 	"gateway/internal/service/html/room/endGame"
@@ -13,6 +14,7 @@ import (
 	"gateway/internal/service/html/room/user"
 	prep "gateway/internal/service/html/room/userPreparation"
 	"gateway/internal/service/html/sessionLogin"
+	"gateway/internal/service/tcp/connection"
 	"net/http"
 	"time"
 
@@ -23,20 +25,20 @@ func NewHTTPRouter(userDataClient *userdata.Client,
 	redisClient *redis.Client,
 	roomClient *room.Client,
 	requestTimeout time.Duration,
-	tokenServices ...*auth.JWTService,
+	tokens *auth.JWTService,
+	refreshTokens *auth.RefreshTokenManager,
+	connections *connection.ConnectionManager,
 ) http.Handler {
 	mux := http.NewServeMux()
 	sessions := redisstore.NewHTTPStore(redisClient)
-	var tokens *auth.JWTService
-	if len(tokenServices) > 0 {
-		tokens = tokenServices[0]
-	}
 
 	// Request timeout is configured centrally; health checks stay lightweight and
 	// do not need an additional request deadline.
 	policy := RoutePolicy{Timeout: requestTimeout}
-	RegisterRoute(mux, "/login", login.NewHandler(userDataClient, sessions, tokens), policy)
+	RegisterRoute(mux, "/login", login.NewHandler(userDataClient, sessions, tokens, refreshTokens), policy)
 	RegisterRoute(mux, "/health", http.HandlerFunc(health.HandleHealth), RoutePolicy{})
+	RegisterRoute(mux, "/auth/refresh", authhttp.NewRefreshHandler(refreshTokens), policy)
+	RegisterRoute(mux, "/auth/logout", authhttp.NewLogoutHandler(refreshTokens, connections), policy)
 
 	RegisterRoute(mux, "/login_session", middleware.JWTWithLegacyBodyToken(tokens, sessionLogin.NewHandler()), policy)
 

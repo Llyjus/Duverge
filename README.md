@@ -209,12 +209,14 @@ Peak gauges reset when UserData restarts. A short load phase may finish between 
 
 Base URL: `http://127.0.0.1:26526`. Send JSON requests with `Content-Type: application/json`.
 
-State-changing requests may include an `Idempotency-Key` header (1–200 characters, without leading or trailing whitespace). The Gateway stores an HMAC of the canonical request, rejects a different payload with `409 Conflict`, and replays completed registration or mutation responses. Login always revalidates credentials through UserData and issues a new JWT; login responses and authentication tokens are not stored in Redis. Authenticated mutation scopes use the verified JWT `sub`. Passwords and tokens are not included in Redis keys or payload hashes. Omitting the header does not deduplicate retries.
+State-changing requests may include an `Idempotency-Key` header (1–200 characters, without leading or trailing whitespace). The Gateway stores an HMAC of the canonical request, rejects a different payload with `409 Conflict`, and replays completed registration or mutation responses. Login always revalidates credentials through UserData and issues a new credential pair. Access JWTs are stateless; Redis stores only SHA-256 hashes of opaque Refresh Tokens. Authenticated mutation scopes use the verified JWT `sub`. Passwords and tokens are not included in idempotency keys or payload hashes. Omitting the header does not deduplicate retries.
 
 | Method | Path | Purpose |
 |---|---|---|
 | `GET` | `/health` | Liveness response (`200 ok`) |
 | `POST` | `/login` | Register or login, selected by `type` |
+| `POST` | `/auth/refresh` | Rotate a Refresh Token and obtain a new credential pair |
+| `POST` | `/auth/logout` | Revoke a Refresh Token family and close the user's current TCP connection |
 | `POST` | `/login_session` | Validate a JWT (compatibility route) |
 | `POST` | `/room/user` | Create a room |
 | `POST` | `/room/room` | Get room info, join, leave or start a game |
@@ -235,15 +237,23 @@ Login:
 {"type":"login","accountId":"alice","password":"secret"}
 ```
 
-Successful login returns a Gateway-signed JWT Access Token:
+Successful login returns a Gateway-signed JWT Access Token and an opaque Refresh Token:
 
 ```json
-{"success":true,"accessToken":"<signed-jwt>","tokenType":"Bearer","expiresAt":"<RFC3339>","expiresIn":900,"sessionId":"<same JWT; legacy alias>"}
+{"success":true,"accessToken":"<signed-jwt>","refreshToken":"<opaque-token>","tokenType":"Bearer","expiresAt":"<RFC3339>","expiresIn":900,"sessionId":"<same JWT; legacy alias>"}
 ```
 
-For `POST /login`, malformed input returns `400`, duplicate registration or invalid login credentials return `401`, and a recognized downstream deadline error returns `503 Request timed out`. If the UserData gRPC service is unavailable, both registration and login return `503 UserData service unavailable`. Other unexpected UserData errors or JWT signing failures return `500`. Login authentication is independent of Redis Session storage. The route timeout middleware only cancels the request context; it does not automatically write a `503` response.
+For `POST /login`, malformed input returns `400`, duplicate registration or invalid login credentials return `401`, and a recognized downstream deadline error returns `503 Request timed out`. If UserData or the Refresh Token store is unavailable, login returns `503`. Other unexpected UserData errors or JWT signing failures return `500`. Login authentication is independent of Redis Session storage. The route timeout middleware only cancels the request context; it does not automatically write a `503` response.
 
-Login always revalidates credentials through UserData and issues a fresh JWT; it does not cache or store authentication tokens in Redis. Gateway still reserves a Redis Message ID for UserData's separate business idempotency contract, so login can return `503` if that reservation fails; already-issued JWT validation remains Redis-independent. Registration and authenticated mutations continue to support `Idempotency-Key`; authenticated scopes use the verified JWT `sub`. Configure `JWT_SECRET` with at least 32 bytes. `HTTP_IDEMPOTENCY_HMAC_KEY` protects business idempotency records and should be a high-entropy deployment secret.
+Login always revalidates credentials through UserData and issues a fresh credential pair. Access JWTs are never stored or checked in Redis; Refresh Tokens are random 256-bit secrets, while Redis stores only their SHA-256 hashes and family metadata for seven days. Each successful refresh atomically rotates both credentials. Reusing a rotated Refresh Token revokes that family. Gateway still reserves a Redis Message ID for UserData's separate business idempotency contract, so login can return `503` if that reservation fails. Configure `JWT_SECRET` with at least 32 bytes. `HTTP_IDEMPOTENCY_HMAC_KEY` protects business idempotency records and should be a high-entropy deployment secret. Use HTTPS for credential exchange in production and store Refresh Tokens in secure client credential storage.
+
+Refresh and logout requests use this body:
+
+```json
+{"refreshToken":"<opaque-token>"}
+```
+
+`POST /auth/refresh` does not require an Access Token and returns the same credential fields as login. `POST /auth/logout` returns `204`; unknown tokens are treated as idempotent logout. Logout revokes the known token family and closes the corresponding current Gateway TCP connection. Already-issued Access Tokens remain valid until their `exp` time.
 
 ### Validate access token
 

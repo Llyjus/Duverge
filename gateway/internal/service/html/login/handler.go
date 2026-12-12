@@ -25,21 +25,31 @@ type TokenIssuer interface {
 	Issue(userID string) (auth.IssuedToken, error)
 }
 
+type RefreshTokenIssuer interface {
+	Issue(context.Context, string) (auth.RefreshCredential, error)
+}
+
 type Handler struct {
 	users       UserDataService
 	messageIDs  port.MessageIDGenerator
 	tokens      TokenIssuer
+	refresh     RefreshTokenIssuer
 	idempotency *httpidempotency.Coordinator
 	retention   httpidempotency.Retention
 }
 
-func NewHandler(users UserDataService, messageIDs port.MessageIDGenerator, tokens TokenIssuer) *Handler {
+func NewHandler(users UserDataService, messageIDs port.MessageIDGenerator, tokens TokenIssuer, refreshIssuers ...RefreshTokenIssuer) *Handler {
 	var coordinator *httpidempotency.Coordinator
 	if store, ok := messageIDs.(httpidempotency.Store); ok {
 		coordinator = httpidempotency.NewCoordinator(store)
 	}
+	var refresh RefreshTokenIssuer
+	if len(refreshIssuers) > 0 {
+		refresh = refreshIssuers[0]
+	}
 	return &Handler{
 		users: users, messageIDs: messageIDs, tokens: tokens,
+		refresh:     refresh,
 		idempotency: coordinator, retention: httpidempotency.RetentionFromEnv(),
 	}
 }
@@ -105,14 +115,24 @@ func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request, accountID,
 		httpidempotency.Write(w, textResponse(http.StatusUnauthorized, "Invalid username or password"))
 		return
 	}
-
 	issued, err := h.tokens.Issue(accountID)
 	if err != nil {
 		httpidempotency.Write(w, textResponse(http.StatusInternalServerError, "Unable to issue access token"))
 		return
 	}
+	if h.refresh == nil {
+		httpidempotency.Write(w, textResponse(http.StatusServiceUnavailable, "Authentication service unavailable"))
+		return
+	}
+	refresh, err := h.refresh.Issue(r.Context(), accountID)
+	if err != nil {
+		httpidempotency.Write(w, textResponse(http.StatusServiceUnavailable, "Authentication service unavailable"))
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Pragma", "no-cache")
 	httpidempotency.Write(w, httpidempotency.JSONResponse(http.StatusOK, serverresponse.LoginResponse{
-		Success: true, AccessToken: issued.Value, SessionID: issued.Value,
+		Success: true, AccessToken: issued.Value, SessionID: issued.Value, RefreshToken: refresh.Token,
 		TokenType: "Bearer", ExpiresAt: issued.ExpiresAt, ExpiresIn: int64(issued.ExpiresIn.Seconds()),
 	}))
 }

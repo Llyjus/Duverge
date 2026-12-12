@@ -6,6 +6,7 @@ import (
 	"gateway/internal/client/userdata"
 	"gateway/internal/router"
 	"gateway/internal/service/auth"
+	"gateway/internal/service/tcp/connection"
 	"net/http"
 	"time"
 
@@ -17,11 +18,13 @@ func HttpServer(userDataClient *userdata.Client,
 	roomClient *room.Client,
 	requestTimeout time.Duration,
 	tokens *auth.JWTService,
+	refreshTokens *auth.RefreshTokenManager,
+	connections *connection.ConnectionManager,
 ) {
 	// HTTP server transferred from nginx
 	httpServer := &http.Server{
 		Addr:    "0.0.0.0:26526",
-		Handler: router.NewHTTPRouter(userDataClient, redisClient, roomClient, requestTimeout, tokens),
+		Handler: router.NewHTTPRouter(userDataClient, redisClient, roomClient, requestTimeout, tokens, refreshTokens, connections),
 	}
 
 	go func() {

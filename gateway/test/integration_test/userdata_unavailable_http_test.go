@@ -12,6 +12,7 @@ import (
 
 	"gateway/internal/adapter/redisstore"
 	userdataclient "gateway/internal/client/userdata"
+	"gateway/internal/service/auth"
 	loginhandler "gateway/internal/service/html/login"
 	userdatapb "gateway/proto/userdata/gen"
 	"github.com/redis/go-redis/v9"
@@ -45,7 +46,9 @@ func TestLoginAndRegistrationReportUserDataUnavailable(t *testing.T) {
 
 	redisClient := newTestRedisClient(redisAddr)
 	t.Cleanup(func() { _ = redisClient.Close() })
-	handler := loginhandler.NewHandler(userDataClient, redisstore.NewHTTPStore(redisClient), testJWTService(t))
+	tokens := testJWTService(t)
+	refreshTokens, _ := testRefreshManager(t, tokens)
+	handler := loginhandler.NewHandler(userDataClient, redisstore.NewHTTPStore(redisClient), tokens, refreshTokens)
 
 	for _, operation := range []string{"register", "login"} {
 		t.Run(operation, func(t *testing.T) {
@@ -100,7 +103,9 @@ func TestLoginHandlerSuccessAndClientErrors(t *testing.T) {
 
 	redisClient := newTestRedisClient(startTestRedis(t))
 	t.Cleanup(func() { _ = redisClient.Close() })
-	handler := loginhandler.NewHandler(userDataClient, redisstore.NewHTTPStore(redisClient), testJWTService(t))
+	tokens := testJWTService(t)
+	refreshTokens, _ := testRefreshManager(t, tokens)
+	handler := loginhandler.NewHandler(userDataClient, redisstore.NewHTTPStore(redisClient), tokens, refreshTokens)
 
 	tests := []struct {
 		name       string
@@ -343,7 +348,8 @@ func TestSuccessfulLoginResponseIsValidJSON(t *testing.T) {
 	response := httptest.NewRecorder()
 
 	tokens := testJWTService(t)
-	loginhandler.NewHandler(userDataClient, redisstore.NewHTTPStore(redisClient), tokens).ServeHTTP(
+	refreshTokens, refreshStore := testRefreshManager(t, tokens)
+	loginhandler.NewHandler(userDataClient, redisstore.NewHTTPStore(redisClient), tokens, refreshTokens).ServeHTTP(
 		response,
 		httptest.NewRequest("POST", "/login", strings.NewReader(`{"type":"login","accountId":"account","password":"password"}`)),
 	)
@@ -352,8 +358,13 @@ func TestSuccessfulLoginResponseIsValidJSON(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
 		t.Fatalf("response is not valid JSON: %v", err)
 	}
-	if body["success"] != true || body["accessToken"] == "" || body["sessionId"] != body["accessToken"] || body["tokenType"] != "Bearer" {
+	if body["success"] != true || body["accessToken"] == "" || body["refreshToken"] == "" || body["sessionId"] != body["accessToken"] || body["tokenType"] != "Bearer" {
 		t.Fatalf("unexpected login response: %#v", body)
+	}
+	refreshValue := body["refreshToken"].(string)
+	record, ok := refreshStore.records[auth.HashRefreshToken(refreshValue)]
+	if !ok || record.AccountID != "account" || record.Hash == refreshValue {
+		t.Fatalf("login refresh token record=%+v exists=%v; want hash-only account record", record, ok)
 	}
 	claims, err := tokens.Validate(body["accessToken"].(string))
 	if err != nil || claims.Subject != "account" {

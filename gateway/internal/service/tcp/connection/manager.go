@@ -42,3 +42,16 @@ func (cm *ConnectionManager) Get(id string) (*Session, bool) {
 	session, ok := cm.sessions[id]
 	return session, ok
 }
+
+// DisconnectUser removes and closes the user's current TCP session, if present.
+func (cm *ConnectionManager) DisconnectUser(userID string) {
+	cm.mu.Lock()
+	session, ok := cm.sessions[userID]
+	if ok {
+		delete(cm.sessions, userID)
+	}
+	cm.mu.Unlock()
+	if ok {
+		_ = session.Close()
+	}
+}

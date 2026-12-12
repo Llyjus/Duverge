@@ -114,6 +114,15 @@ func (f tokenIssuerFake) Issue(userID string) (auth.IssuedToken, error) {
 	}
 	return auth.IssuedToken{Value: "test-token", ExpiresAt: time.Unix(1, 0), ExpiresIn: time.Minute}, nil
 }
+
+type refreshIssuerFake struct{ err error }
+
+func (f refreshIssuerFake) Issue(context.Context, string) (auth.RefreshCredential, error) {
+	if f.err != nil {
+		return auth.RefreshCredential{}, f.err
+	}
+	return auth.RefreshCredential{Token: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", ExpiresAt: time.Now().Add(auth.RefreshTokenLifetime)}, nil
+}
 func (s *userDataFake) UserRegistration(ctx context.Context, req *userdatapb.UserRegistrationRequest) (*userdatapb.UserRegistrationResponse, error) {
 	s.registrationCalls++
 	s.ctxValue = ctx.Value(contextKey{})
@@ -139,7 +148,7 @@ func (s *roomServiceFake) CreateRoom(ctx context.Context, _ *roompb.CreateRoomRe
 func TestLoginIdempotencyReplaysResponseAndRejectsPayloadReuse(t *testing.T) {
 	store := &httpStoreFake{}
 	users := &userDataFake{}
-	handler := login.NewHandler(users, store, testTokenService(t))
+	handler := login.NewHandler(users, store, testTokenService(t), refreshIssuerFake{})
 	request := func(body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(body))
 		req.Header.Set("Idempotency-Key", "login-key-1")
@@ -164,7 +173,7 @@ func TestLoginIdempotencyReplaysResponseAndRejectsPayloadReuse(t *testing.T) {
 func TestPreauthScopesAndAuthenticatedUserScopesAreIsolated(t *testing.T) {
 	store := &httpStoreFake{}
 	users := &userDataFake{}
-	loginHandler := login.NewHandler(users, store, testTokenService(t))
+	loginHandler := login.NewHandler(users, store, testTokenService(t), refreshIssuerFake{})
 	for _, body := range []string{
 		`{"type":"login","accountId":"alice","password":"pw"}`,
 		`{"type":"register","accountId":"alice","password":"pw"}`,
@@ -232,7 +241,7 @@ func requestWithMarker(handler http.Handler, body string) (*httptest.ResponseRec
 func TestLoginHandlersUseInjectedInterfacesAndPropagateContext(t *testing.T) {
 	store := &httpStoreFake{}
 	users := &userDataFake{}
-	response, marker := requestWithMarker(login.NewHandler(users, store, testTokenService(t)), `{"type":"login","accountId":"alice","password":"pw"}`)
+	response, marker := requestWithMarker(login.NewHandler(users, store, testTokenService(t), refreshIssuerFake{}), `{"type":"login","accountId":"alice","password":"pw"}`)
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"accessToken":"`) {
 		t.Fatalf("login response = (%d, %q)", response.Code, response.Body.String())
 	}

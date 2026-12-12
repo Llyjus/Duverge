@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"gateway/internal/adapter/redisstore"
 	"gateway/internal/client/redis_client"
 	"gateway/internal/client/retry"
 	"gateway/internal/client/room"
@@ -69,6 +70,11 @@ func main() {
 	// Create a new redis client
 	redisClient := redis_client.NewClient()
 	defer redisClient.Close()
+	refreshTokens, err := auth.NewRefreshTokenManager(redisstore.NewRefreshTokenStore(redisClient), tokenService)
+	if err != nil {
+		fmt.Println("Error configuring refresh-token service:", err)
+		return
+	}
 
 	// Test the Redis connection
 	if err := redisClient.Ping(context.Background()).Err(); err != nil {
@@ -91,8 +97,8 @@ func main() {
 	defer roomClient.Close()
 
 	// Start the HTTP server
-	server.HttpServer(userDataClient, redisClient, roomClient, requestTimeout, tokenService)
 	manager := connection.NewConnectionManager()
+	server.HttpServer(userDataClient, redisClient, roomClient, requestTimeout, tokenService, refreshTokens, manager)
 
 	// Start the TCP server
 	// Room currently has no generated RPC that accepts both user_id and

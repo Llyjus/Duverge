@@ -77,6 +77,22 @@ func TestConnectionManagerRemoveUnknownSessionIsNoop(t *testing.T) {
 	}
 }
 
+func TestConnectionManagerDisconnectUserRemovesAndClosesSession(t *testing.T) {
+	manager := connection.NewConnectionManager()
+	conn := newMemoryConn(nil)
+	session := connection.NewSession(conn, time.Second)
+	session.UserID = "logout-user"
+	manager.Add(session)
+
+	manager.DisconnectUser("logout-user")
+	if _, ok := manager.Get("logout-user"); ok {
+		t.Fatal("session still present after logout disconnect")
+	}
+	if conn.closeCount != 1 {
+		t.Fatalf("connection close count=%d, want 1", conn.closeCount)
+	}
+}
+
 func TestDisconnectHandlerCleansUpUnauthenticatedSessionWithoutNotification(t *testing.T) {
 	manager := connection.NewConnectionManager()
 	conn := newMemoryConn(nil)

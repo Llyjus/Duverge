@@ -313,6 +313,7 @@ ok
 {
   "success": true,
   "accessToken": "<signed-jwt>",
+  "refreshToken": "<opaque-token>",
   "tokenType": "Bearer",
   "expiresAt": "<RFC3339 timestamp>",
   "expiresIn": 900,
@@ -328,7 +329,7 @@ Gateway 仅在 UserData 返回 `result=true` 后签发 Token；旧 `session_id` 
 |---|---|
 | `400` | JSON 非法或 `type` 不支持 |
 | `401` | 用户名或密码错误 |
-| `503` | 收到可识别的 deadline 错误（`Request timed out`）或 UserData gRPC 服务不可用（`UserData service unavailable`）；超时中间件本身不会自动返回此状态 |
+| `503` | 收到可识别的 deadline 错误、UserData 不可用、Message ID 预留失败或 Refresh Token Redis 操作失败 |
 | `500` | 其他 UserData 错误或 JWT 签发错误 |
 
 登录不写入 Redis Session，也不把 JWT 写入 Redis。Gateway 仍会为 UserData 的独立业务幂等契约预留 Redis Message ID；预留失败时登录返回 `503`，但已签发 JWT 的校验不访问 Redis。Gateway 从 `JWT_SECRET` 获取 HS256 密钥，缺少密钥时拒绝启动。登录重试会重新验证 UserData 并签发新的 Token，不使用登录响应缓存。注册仍可使用 `Idempotency-Key`；`HTTP_IDEMPOTENCY_HMAC_KEY` 用于业务幂等请求 HMAC，部署环境应配置高熵密钥。
@@ -960,12 +961,17 @@ Gateway 把同一个 ID 放进 UserData 的 gRPC 请求。请求到达后，`Use
 2. 无论密码正确、密码错误还是账号不存在，只要校验流程正常完成，UserData 都会在 MySQL 事务中记录该 Message ID。
 3. MySQL 提交成功后，将 Redis 状态更新为 `completed`。
 4. 登录成功后，Gateway 使用 account ID 作为 `sub` 签发 JWT。UserData 响应中的旧版 `session_id` 不参与身份验证，Gateway 不创建 Session Redis key。
+5. Gateway 另生成 256 位随机不透明 Refresh Token，只将其 SHA-256 十六进制摘要写入 Redis，并返回 Access Token 与 Refresh Token。Access Token 仍无状态校验；UserData 所需 Message ID 的 Redis 预留保持不变。
+
+`POST /auth/refresh` 不要求 Access Token。客户端提交 `refreshToken` 后，Gateway 校验 Redis 中的服务端记录，并原子地将旧 token 标记为已轮换、创建同一 family 的新 token；Refresh Token 每次有效轮换后重新获得 7 天有效期。旧 token 再次出现会撤销整个 family，拒绝刷新。Redis key 使用 `refresh:token:<sha256>` 保存账号、family、创建/到期时间和状态，`refresh:family:<family-id>` 保存 family 状态；两个 key 均按绝对到期时间设置 TTL。
+
+`POST /auth/logout` 接受 Refresh Token 并撤销其 token family。若该记录能映射到当前账号，Gateway 也会移除并关闭该账号当前持有的 TCP 连接。此操作不会撤销已经签发的 Access Token；Access Token 在自身 `exp` 到期前仍有效。Refresh Token 和 access/refresh 交换接口在生产环境必须通过 HTTPS 访问，客户端应将 Refresh Token 放在系统安全凭据存储中。
 
 MySQL 中业务操作与 `messages` 完成记录先一起提交，随后才把 Redis 改为 `completed`。Message ID 缺失或 Redis 状态不合法时，请求会在用户查询和 BCrypt 前失败。BCrypt、数据库操作或事务提交失败时，UserData 会把自己抢占的 Redis 状态释放回 `uncompleted`，并保留剩余 TTL；事务回滚时，`users`/`messages` 写入也会一起回滚。
 
 Redis 通过 `uncompleted → processing` 原子抢占并发请求，MySQL 不负责抢占，只保存已完成记录；`uk_messages_id` 仍作为数据完整性保护。如果 MySQL 已提交、随后 Redis 更新失败，Redis 保持 `processing`。重试会先查到 MySQL 完成记录，重放数据库中保存的操作结果，并将 Redis 修复为 `completed`，不会重复执行业务。UserData 另存租约 key，包含 owner token 和绝对 `lease_until` 时间戳；运行期间每 10 秒续租 30 秒。若进程崩溃，租约到期后另一个 UserData 请求可原子接管，并在 MySQL 确认没有完成记录后继续执行。
 
-`messages` 表保存操作类型和结果，不保存 session ID。MySQL 完成记录是 UserData 的恢复依据；如果记录已被清理，就无法从该 MessageID 重建结果。登录重放仍由 Gateway 再次向 UserData 校验，并在成功后签发新的 JWT；JWT 不写入 Redis。Gateway 已完成的 HTTP 幂等记录会按端点策略缓存原 HTTP 状态码和响应体。注册/登录仍是 MySQL 与 Redis 的分步提交，不构成跨 Redis/MySQL 的分布式事务。
+`messages` 表保存操作类型和结果，不保存 session ID。MySQL 完成记录是 UserData 的恢复依据；如果记录已被清理，就无法从该 MessageID 重建结果。登录重放仍由 Gateway 再次向 UserData 校验，并在成功后签发新的 JWT 和 Refresh Token；JWT 不写入 Redis，Refresh Token 仅以 SHA-256 摘要写入 Redis。Gateway 已完成的 HTTP 幂等记录会按端点策略缓存原 HTTP 状态码和响应体。注册/登录仍是 MySQL 与 Redis 的分步提交，不构成跨 Redis/MySQL 的分布式事务。
 
 Gateway 创建 Message ID 时设置 1 小时 TTL；UserData 或 Room 将状态设为 `processing` 时保留原 TTL，设为 `completed` 时把 TTL 重置为 1 小时。只要预留 key 仍存在，UserData 和 Room 都能接管已过期的租约。未完成 ID 从 Gateway 创建起一小时后过期，已完成 ID 从完成时起一小时后过期。UserData 每天 03:00 清理超过 31 天的 MySQL Message 记录；这不会改变 Redis key 的 TTL。
 
@@ -1098,7 +1104,7 @@ cd gateway && go test ./...
 cd ../room && go test ./...
 ```
 
-Gateway 单元测试位于 `gateway/test/unit_test`，覆盖重试策略、错误分类、TCP 帧读写、TCP handler 解码/校验/认证/分发和连接状态、HTTP 路由注册/超时 context 行为、HTTP handler 依赖注入，以及 JWT 签发与验证、共享 middleware 包中的 JWT HTTP 中间件，以及登录失败分支。TCP 和 HTTP handler 单测不启动 Redis 或 gRPC 服务。读取超时及断线清理测试也位于 `gateway/test/unit_test`。HTTP Store 的单元测试位于 `gateway/test/unit_test`；HTTP handler、UserData/Room gRPC 行为、JWT HTTP/TCP 认证和 Redis 业务状态流程集成测试位于 `gateway/test/integration_test`。Gateway 集成测试使用本地测试服务和轻量级 Redis 协议 stub，不需要单独启动 Redis。以上测试都会由 `go test ./...` 运行。
+Gateway 单元测试位于 `gateway/test/unit_test`，覆盖重试策略、错误分类、TCP 帧读写、TCP handler 解码/校验/认证/分发和连接状态、HTTP 路由注册/超时 context 行为、HTTP handler 依赖注入、JWT 签发与验证、共享 middleware 中间件，以及 Refresh Token 随机生成、SHA-256 哈希、过期/撤销、轮换、重放检测、并发竞争和 Redis 故障。读取超时及断线清理、HTTP Store 测试也位于该目录。集成测试位于 `gateway/test/integration_test`，覆盖 HTTP 登录签发双 Token、Access Token 校验、Refresh Token 轮换和重放、并发刷新、登出撤销及 TCP 连接关闭，并保留 UserData/Room gRPC、JWT HTTP/TCP 认证和 Redis 业务状态测试。Gateway 集成测试使用本地测试服务、Refresh Token 的原子内存测试 Store 和轻量级 Redis 协议 stub，不需要单独启动 Redis；Refresh Token Redis Lua 脚本仍应在部署 Redis 上做一次环境级验证。以上测试都会由 `go test ./...` 运行。
 
 JWT 签发与校验（`gateway/internal/service/auth/jwt.go`）及 HTTP 鉴权中间件（`gateway/internal/middleware/jwt.go`）合并覆盖率为 95.4%；Auth 相关业务在单元与集成测试合并后的覆盖率为 94.0%。Gateway 全模块覆盖率不包含在 Auth 覆盖率目标内。
 
