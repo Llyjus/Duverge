@@ -687,7 +687,7 @@ Gateway 会读取 `room:<roomId>` 的 `userIds`，向当前在线成员发送：
 
 示例规则允许每轴移动 -1、0 或 1 格，不能同时为零。Game 拒绝跳号、重复序号、非法位移和未知操作，拒绝时不推进序号。加入和操作回执沿用 request_id，检查 `accepted` 和 `error`。Gateway 本地校验失败走标准 TCP 错误 response。
 
-Game 通过 Broadcast 按网关和已加入用户定向发送完整快照。客户端按实例保留最大 revision，忽略重复或过期快照。操作超时可重新加入核对最新序号。状态仅存于 Game 进程内存。
+Game 通过 Broadcast 按网关和已加入用户定向发送完整快照。客户端按实例保留最大 revision，忽略重复或过期快照。操作超时可重新加入核对最新序号。Compose 环境会同步将状态保存到 Redis。
 
 ```json
 {"version":"1.0","type":"game","data":{"type":"gameStateUpdate","instance_id":"match","state":{"revision":2,"players":{"a":{"x":1,"y":0,"sequence":1}}}}}
@@ -695,7 +695,18 @@ Game 通过 Broadcast 按网关和已加入用户定向发送完整快照。客�
 
 在 gateway 目录运行 `go test -race ./test/integration_test -run TestPlayerStream -count=1`。测试需要同级 game 模块，使用临时 Game 进程、内存 Redis 和带帧协议的双向管道。
 
-Game 和 Gateway 通过现有的 `GameService.Connect` 双向流传递实例完成通知。Game 发送 `GameCompleted`，Gateway 调用 Room 的 `RoomService.EndGame`，再通过同一条流返回 `GameCompletionAck`。Gateway 会使用相同幂等 ID 对 `UNAVAILABLE` 错误进行有限次重试，并在 Stream 断开后退避重连；通知失败时，Game 在 `FINISHING` 状态自动重试。Room 在开始游戏时返回 `game_instance_id`，Game 将其与 room ID 关联。完成状态暂存在内存中，Game 进程崩溃后的持久化恢复仍待实现。
+Game 和 Gateway 通过现有的 `GameService.Connect` 双向流传递实例完成通知。Game 发送 `GameCompleted`，Gateway 调用 Room 的 `RoomService.EndGame`，再通过同一条流返回 `GameCompletionAck`。Gateway 会使用相同幂等 ID 对 `UNAVAILABLE` 错误进行有限次重试，并在 Stream 断开后退避重连；通知失败时，Game 在 `FINISHING` 状态自动重试。Room 在开始游戏时返回 `game_instance_id`，Game 将其与 room ID 关联。Game 会在发送前持久化结束事件，重启后继续投递。
+
+#### 崩溃恢复和孤立房间
+
+默认 Compose 以单 Game 实例运行，并通过 `GAME_REDIS_ADDR=redis:6379` 与 Room 共用 Redis。进程异常退出后按 `on-failure` 策略重启。单独运行 Game 时不设置该变量会使用内存模式，此时也应关闭 Room 的孤立房间扫描。
+
+- `game_match:<instanceId>` 保存房间、玩家坐标和序号、Gateway 路由、快照版本和绝对截止时间。创建、加入、移动和重连在写入成功后才确认。Game 启动时先恢复仍归属当前房间的实例，停机时间计入对局，过期实例直接进入结束流程。开局回滚会删除对应快照。
+- 结束事件与实例使用同一条记录。待确认的 `Pending` 包含稳定的 CompletionID、房间、实例和完成时间。即使 Room 已清理，Game 重启也会重放待确认事件。Room 使用实例归属和有效期 24 小时的完成标记去重。收到已处理的 ACK 后 Game 删除记录。语义为至少一次投递，调用方可能看到重复事件。
+- Room 设置 `ROOM_ORPHAN_GRACE` 时定期扫描房间。默认 Compose 为 30 秒。快照持续缺失、归属不符或超过原定截止时间达到宽限期后，Room 在 Redis 事务中再次校验实例与快照，复用结束流程复位房间并清理离线玩家。扫描周期会带来额外延迟。未知版本或不可解析的快照需人工检查。
+- 默认 Redis 使用 AOF 和命名卷。恢复依赖 Redis 记录可用，不保证 Redis 与 Game 同时损坏时零丢失。此方案不支持多 Game 副本同时管理同一批实例。每次移动都同步写入完整快照，部署前应验证负载和 Redis 容量。
+
+在仓库根目录运行 `python3 scripts/match_e2e.py --recovery`。该命令仅在独立测试栈内使用 SIGKILL、暂停 Room 服务和删除单个测试快照来验证恢复。默认测试命令仍覆盖正常双人对局和断线重连。
 
 #### 对局计时与结束
 
@@ -900,7 +911,7 @@ Proto：[`proto/game/game_4_game.proto`](proto/game/game_4_game.proto)（Gateway
 |---|---|
 | `Connect` | Gateway 与 Game Server 建立长期双向流，承载多玩家/多实例消息、心跳和 Game 完成事件 ACK |
 
-Game Server 通过已有的 `GameService.Connect` 双向流连接 Gateway，Compose 已配置 Gateway 连接 Game 的地址。Game 将完成事件发给 Gateway，Gateway 调用 Room 的 `EndGame` 并在同一条流 ACK；遇到 `UNAVAILABLE` 会以稳定 completion ID 有限次重试，Stream 断开时 Gateway 会退避重连。Game 在对局到时后自动调用 `Server.CompleteInstance`。通知失败时实例保留在 `FINISHING`。完成状态目前只保存在内存，进程崩溃后的持久化恢复仍需后续实现。双向流协议见 [`game/proto/README.md`](game/proto/README.md)。
+Game Server 通过已有的 `GameService.Connect` 双向流连接 Gateway，Compose 已配置 Gateway 连接 Game 的地址。Game 将完成事件发给 Gateway，Gateway 调用 Room 的 `EndGame` 并在同一条流 ACK；遇到 `UNAVAILABLE` 会以稳定 completion ID 有限次重试，Stream 断开时 Gateway 会退避重连。Game 在对局到时后自动调用 `Server.CompleteInstance`。通知失败时实例保留在 `FINISHING`。收到确认后 Game 才删除持久化记录。双向流协议见 [`game/proto/README.md`](game/proto/README.md)。
 
 ## Redis 数据字典
 

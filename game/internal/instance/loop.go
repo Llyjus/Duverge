@@ -2,6 +2,8 @@ package instance
 
 import (
 	"context"
+	"errors"
+	"log/slog"
 	"time"
 )
 
@@ -30,7 +32,11 @@ func (i *GameInstance) acceptsInput() bool {
 // every instance at a fixed frame rate when no simulation step is needed.
 func (m *Manager) runMatch(i *GameInstance) {
 	defer m.loops.Done()
-	timer := time.NewTimer(time.Until(i.deadline))
+	delay := time.Until(i.deadline)
+	if i.GetState() == StateFinishing {
+		delay = 0
+	}
+	timer := time.NewTimer(delay)
 	defer timer.Stop()
 	backoff := 250 * time.Millisecond
 	for {
@@ -41,7 +47,27 @@ func (m *Manager) runMatch(i *GameInstance) {
 		}
 		// Claim this exact instance before looking it up by ID. A compensating
 		// STOP that won the race must never complete a replacement instance.
-		if _, _, err := i.Complete(); err != nil || i.ctx.Err() != nil {
+		if _, _, err := i.Complete(); err != nil {
+			if errors.Is(err, errSuperseded) {
+				// The checkpoint was removed or replaced. Never retry a stale write
+				// forever or delete the replacement. Room independently fences cleanup.
+				m.mu.Lock()
+				if m.instances[i.id] == i {
+					delete(m.instances, i.id)
+				}
+				m.mu.Unlock()
+				i.cancel()
+				slog.Warn("discarding superseded match", "instance", i.id)
+				return
+			}
+			if i.ctx.Err() != nil || i.GetState() != StateFinishing {
+				return
+			}
+			timer.Reset(backoff)
+			backoff = min(2*backoff, 10*time.Second)
+			continue
+		}
+		if i.ctx.Err() != nil {
 			return
 		}
 		ctx, cancel := context.WithTimeout(i.ctx, 8*time.Second)

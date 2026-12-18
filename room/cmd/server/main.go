@@ -7,7 +7,9 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"room/internal/operation"
 	"syscall"
+	"time"
 
 	"room/internal/client"
 	"room/internal/server"
@@ -27,6 +29,15 @@ func main() {
 		return
 	}
 
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if raw := os.Getenv("ROOM_ORPHAN_GRACE"); raw != "" {
+		grace, err := time.ParseDuration(raw)
+		if err != nil || grace < time.Second {
+			panic("ROOM_ORPHAN_GRACE must be at least 1s")
+		}
+		go operation.WatchOrphans(ctx, redisClient, grace)
+	}
 	// gRPC listener
 	listener, err := net.Listen("tcp", ":26528")
 	if err != nil {
@@ -70,6 +81,7 @@ func main() {
 	signal.Notify(quit, os.Interrupt, syscall.SIGTERM)
 
 	<-quit
+	cancel()
 
 	fmt.Println("Shutting down Room server...")
 

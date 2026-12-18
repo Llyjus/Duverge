@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/redis/go-redis/v9"
 	"sort"
 	"strings"
 	"sync"
@@ -17,6 +18,7 @@ var (
 )
 
 type Manager struct {
+	db        *redis.Client
 	duration  time.Duration
 	finish    func(context.Context, string) error
 	loops     sync.WaitGroup
@@ -64,11 +66,19 @@ func (m *Manager) CreateInstanceForRoom(id, roomID string) (*GameInstance, error
 		_ = instance.Stop()
 		return nil, fmt.Errorf("%w: %s", ErrInstanceExists, id)
 	}
-	m.instances[id] = instance
 	if m.finish != nil && instance.roomID != "" {
 		instance.deadline = time.Now().Add(m.duration)
+		instance.db = m.db
+		if err := instance.persistLocked(); err != nil {
+			m.mu.Unlock()
+			instance.cancel()
+			return nil, err
+		}
+		m.instances[id] = instance
 		m.loops.Add(1)
 		go m.runMatch(instance)
+	} else {
+		m.instances[id] = instance
 	}
 	m.mu.Unlock()
 	return instance, nil
@@ -127,6 +137,16 @@ func (m *Manager) RemoveInstance(id string) error {
 		return fmt.Errorf("%w: %s", ErrInstanceNotFound, id)
 	}
 
+	instance.mu.Lock()
+	if instance.state == StateRunning {
+		if err := instance.replaceLocked("", "delete"); err != nil {
+			instance.mu.Unlock()
+			return err
+		}
+		instance.state = StateStopped
+		instance.cancel()
+	}
+	instance.mu.Unlock()
 	if err := instance.Stop(); err != nil {
 		return fmt.Errorf("stop instance %q: %w", id, err)
 	}

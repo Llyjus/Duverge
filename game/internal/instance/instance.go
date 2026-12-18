@@ -3,6 +3,7 @@ package instance
 import (
 	"context"
 	"errors"
+	"github.com/redis/go-redis/v9"
 	"strings"
 	"sync"
 	"time"
@@ -46,6 +47,8 @@ type CompletionNotifier interface {
 }
 
 type GameInstance struct {
+	db           *redis.Client
+	saved        string
 	deadline     time.Time // Immutable after registration. Retains the monotonic clock.
 	players      map[string]Player
 	revision     uint64
@@ -127,7 +130,10 @@ func (i *GameInstance) Stop() error {
 func (i *GameInstance) Complete() (Completion, bool, error) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	if i.state == StateFinishing || i.state == StateFinished {
+	if i.state == StateFinishing {
+		return i.completion, false, i.persistLocked()
+	}
+	if i.state == StateFinished {
 		return i.completion, false, nil
 	}
 	if i.state != StateRunning {
@@ -145,7 +151,7 @@ func (i *GameInstance) Complete() (Completion, bool, error) {
 	}
 	i.state = StateFinishing
 	i.updatedAt = now
-	return i.completion, true, nil
+	return i.completion, true, i.persistLocked()
 }
 
 func (i *GameInstance) markFinished() error {
@@ -156,6 +162,9 @@ func (i *GameInstance) markFinished() error {
 	}
 	if i.state != StateFinishing {
 		return ErrInvalidState
+	}
+	if err := i.replaceLocked("", "delete"); err != nil {
+		return err
 	}
 	i.state = StateFinished
 	i.updatedAt = time.Now().UTC()

@@ -477,7 +477,7 @@ UserData RPCs are `UserRegistration` and `UserLogin`, defined in [`proto/user_in
 
 ### Game server
 
-Game and Gateway use the existing bidirectional `GameService.Connect` stream for completion handoff. Game sends `GameCompleted`; Gateway calls Room's existing `RoomService.EndGame` RPC and returns `GameCompletionAck` on the same stream. Gateway retries `UNAVAILABLE` Room failures with the same idempotency ID and reconnects the Game stream with bounded backoff. The match timer invokes `Server.CompleteInstance` at the configured deadline. Room returns a `game_instance_id` at start, which Game associates with the room. On eventual notification failure, the instance remains in `FINISHING` and may be retried with the same completion ID. State is in memory, so replay after a Game process crash remains future work. Compose starts Game and configures Gateway's Game stream address.
+Game and Gateway use the existing bidirectional `GameService.Connect` stream for completion handoff. Game sends `GameCompleted`; Gateway calls Room's existing `RoomService.EndGame` RPC and returns `GameCompletionAck` on the same stream. Gateway retries `UNAVAILABLE` Room failures with the same idempotency ID and reconnects the Game stream with bounded backoff. The match timer invokes `Server.CompleteInstance` at the configured deadline. Room returns a `game_instance_id` at start, which Game associates with the room. On eventual notification failure, the instance remains in `FINISHING` and may be retried with the same completion ID. With GAME_REDIS_ADDR configured, Game replays unacknowledged completions after a process crash. Compose starts Game and configures Gateway's Game stream address.
 
 ```bash
 cd game
@@ -626,6 +626,14 @@ UserData routes both BCrypt `encode()` (registration) and `matches()` (login) th
 
 When all permits are occupied and the waiter limit is reached or its timeout expires, the request fails explicitly; it is not silently treated as a bad password or successful registration. These settings are useful for controlled performance experiments and should be evaluated alongside BCrypt latency, permit wait, throughput, CPU and rejection metrics.
 
+### Match recovery
+
+The single Game server in Compose writes a versioned Redis record at `game_match:<instanceId>` before acknowledging changes. Recovery retains player coordinates, sequence numbers, gateway routes and the original deadline. A pending completion stays in this record until ACK. Delivery is at least once. Room checks instance ownership and deduplicates by completion ID. A rollback removes its checkpoint.
+
+Room monitors missing, mismatched or overdue snapshots when `ROOM_ORPHAN_GRACE` is configured (Compose default 30s). A second check under Redis WATCH protects a late start or a newer round. Standalone in-memory Game deployments must leave this watcher disabled. Redis data loss and concurrent Game replicas are outside this recovery model.
+
+Run `python3 scripts/match_e2e.py --recovery` for a disposable Docker fault-injection test with SIGKILL, a Room outage, pending-event replay and removal of one test checkpoint.
+
 ## Development and tests
 
 Run `python3 scripts/match_e2e.py` from the repository root with Docker Compose v2 or newer. The isolated six-service stack uses temporary MySQL and Redis storage and random loopback ports. Two clients play two consecutive five-second rounds and a third reconnect scenario over real HTTP and TCP connections. The script checks state broadcasts, automatic completion, ACK and cleanup, room reset and distinct instance IDs. It also verifies that the removed HTTP callback returns 404. Restrict the internal Room gRPC service to trusted callers.
@@ -702,7 +710,7 @@ cd userData/userdata
 - TCP connection state is held in one Gateway process's memory and is not shared across replicas.
 - Repeated room creation can overwrite the current user status without removing an older membership.
 - Chat is not persisted.
-- Game completion is handed to Gateway over the bidirectional `GameService.Connect` stream; Gateway forwards it to Room's `EndGame` RPC and retries transient failures. Game uses GAME_MATCH_DURATION (default 60s), and completion replay is not durable across a Game process crash; see the Game Server section above.
+- Game completion is handed to Gateway over the bidirectional `GameService.Connect` stream; Gateway forwards it to Room's `EndGame` RPC and retries transient failures. Game uses GAME_MATCH_DURATION (default 60s), and recovery depends on Redis retaining the checkpoint; see the Game Server section above.
 - Add request size and field validation, rate limiting, immediate JWT revocation and fine-grained authorization before production use.
 - Metrics and dashboards are configured for local development/load testing. cAdvisor/container throttling metrics are not currently scraped.
 

@@ -1,4 +1,5 @@
 """Disposable six-service Docker test. Run with python3 scripts/match_e2e.py."""
+import argparse
 import json
 import os
 from pathlib import Path
@@ -74,7 +75,7 @@ def receive(conn, kind):
     return data
 
 
-def play(stack):
+def play(stack, recovery=False):
     names = ['player' + secrets.token_hex(5) for _ in range(2)]
     tokens, clients = [], []
     for name in names:
@@ -89,6 +90,8 @@ def play(stack):
     room = post('/room/user', dict(type='createRoom'), tokens[0])['roomId']
     check(post('/room/room', dict(type='joinRoom', roomId=room), tokens[1])['result'], 'join')
     print('PASS two real logins, TCP auth and room', room, flush=True)
+    if recovery:
+        return recovery_cases(room, names, tokens, clients)
     ids = set()
     for turn in (1, 2):
         for token in tokens:
@@ -224,7 +227,106 @@ def reconnect_cases(stack, room, names, tokens, clients):
     print('PASS idle timeout, last player removed and room deleted', flush=True)
 
 
+
+def recovery_cases(room, names, tokens, clients):
+    """Fault injection is restricted to the disposable Compose project."""
+    def start_match():
+        for token in tokens:
+            check(post('/room/userPreparation', dict(type='setPreparation', roomId=room,
+                                                      targetStatus=True), token)['status'], 'ready')
+        return post('/room/room', dict(type='startGame', roomId=room), tokens[0])['gameInstanceId']
+
+    def move(seq):
+        send(clients[0], 'game', type='playerAction', room_id=room, instance_id=match,
+             action_type='move', sequence=seq, payload=dict(dx=1))
+        return receive(clients[0], 'actionResponse')['accepted']
+
+    def both():
+        a, b = [receive(c, 'gameStateUpdate')['state'] for c in clients]
+        check(a == b, (a, b))
+        return a
+
+    def restart_game():
+        compose('start', 'game')
+
+    def kill_game():
+        compose('kill', '-s', 'SIGKILL', 'game')
+
+    match = start_match()
+    key = 'game_match:' + match
+    for c in clients:
+        send(c, 'game', type='playerJoin', room_id=room)
+        check(receive(c, 'joinResponse')['accepted'], 'join')
+        receive(c, 'gameStateUpdate')
+    receive(clients[0], 'gameStateUpdate')
+    check(move(1), 'first action')
+    state = both()
+    kill_game()
+    saved = json.loads(redis_get(key))
+    check(saved['Revision'] == state['revision'] and saved['DeadlineMS'] == state['ends_at_unix_ms'], saved)
+    restart_game()
+    send(clients[0], 'game', type='playerReconnect', room_id=room, instance_id=match)
+    response = receive(clients[0], 'reconnectResponse')
+    check(response['accepted'] and response['state'] == state, (state,response))
+    check(receive(clients[0], 'gameStateUpdate')['state'] == state, 'restored snapshot')
+    check(not move(1) and move(2), 'sequence lost after restart')
+    after = both()
+    check(after['players'][names[0]]['x'] == 2 and after['revision'] == state['revision']+1, after)
+    check(after['ends_at_unix_ms'] == state['ends_at_unix_ms'], 'deadline reset')
+    print('PASS SIGKILL recovery, deadline, sequence, coordinates, both routes', match, flush=True)
+
+    # Force Room unavailability before expiry. Kill Game with its ACK outstanding.
+    compose('stop', '-t', '1', 'room')
+    until = time.monotonic()+20
+    while time.monotonic() < until:
+        pending = json.loads(redis_get(key) or '{}').get('Pending')
+        if pending:
+            break
+        time.sleep(.35)
+    else:
+        raise RuntimeError('no persistent completion')
+    event = 'game-completion:'+match
+    check(pending['CompletionID'] == event and not redis_get('game_completion:'+event), pending)
+    kill_game()
+    restart_game()
+    time.sleep(1)
+    check(json.loads(redis_get(key))['Pending'] == pending, 'completion identity changed')
+    compose('start', 'room')
+    wait_room(room, lambda r: r.get('status')=='waiting', timeout=20)
+    until = time.monotonic()+20
+    while redis_get(key) and time.monotonic()<until:
+        time.sleep(.3)
+    check(not redis_get(key) and redis_get('game_completion:'+event)=='completed', 'missing ACK cleanup')
+    logs = compose('logs','--no-color','game',capture=True)
+    check(any(event in line and 'Gateway acknowledged' in line for line in logs.splitlines()), 'no ACK')
+    check(any('restored match' in line and match in line and 'pending=true' in line for line in logs.splitlines()), 'no outbox replay')
+    print('PASS durable completion replay after second SIGKILL and Room outage', event, flush=True)
+
+    orphan = start_match()
+    check(orphan!=match and redis_get('game_match:'+orphan), 'new match missing')
+    kill_game()
+    # Deliberately destroy only this test instance's checkpoint.
+    deleted = compose('exec','-T','redis','redis-cli','DEL','game_match:'+orphan,capture=True)
+    check(deleted.strip()=='1','expected exactly one deleted test checkpoint')
+    time.sleep(1)
+    check(json.loads(redis_get('room:'+room))['status']=='in_game','premature cleanup')
+    reset = wait_room(room,lambda r:r.get('status')=='waiting',timeout=12)
+    check(not reset.get('prepared') and not reset.get('gameInstanceId') and set(reset['userIds'])==set(names),reset)
+    for user in names:
+        check(json.loads(redis_get('user_status:'+user))['status']=='in_room','orphan player')
+    restart_game()
+    time.sleep(2)
+    fresh = start_match()
+    check(fresh not in (orphan, match), 'stale room reused')
+    print('PASS orphan grace, cleanup, same-room restart', fresh, flush=True)
+
+
 if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--recovery',action='store_true',help='inject Game crashes and a Room outage')
+    args = parser.parse_args()
+    ENV.update(TEST_DURATION='12s' if args.recovery else '5s',
+               TEST_IDLE='90s' if args.recovery else '10s')
     print('Starting', PROJECT,flush=True)
     try:
         compose('up','-d','--build','--quiet-build')
@@ -238,6 +340,6 @@ if __name__ == '__main__':
         else:
             raise RuntimeError('UserData did not start')
         with ExitStack() as stack:
-            play(stack)
+            play(stack,args.recovery)
     finally:
         compose('down','--volumes','--rmi','local','--timeout','4')

@@ -28,6 +28,7 @@ func (i *GameInstance) Join(gateway, room, user string) (Update, error) {
 		i.players = make(map[string]Player)
 	}
 	p, ok := i.players[user]
+	old := p
 	if !ok {
 		// Reserve space for the TCP envelope and worst-case int64 coordinates.
 		// The JSON-encoded IDs include any escaping required on the wire.
@@ -43,6 +44,15 @@ func (i *GameInstance) Join(gateway, room, user string) (Update, error) {
 	}
 	p.Gateway = gateway
 	i.players[user] = p
+	if err := i.persistLocked(); err != nil {
+		if ok {
+			i.players[user] = old
+		} else {
+			delete(i.players, user)
+			i.revision--
+		}
+		return Update{}, err
+	}
 	return i.snapshotPlayers(), nil
 }
 
@@ -64,15 +74,21 @@ func (i *GameInstance) Move(gateway, user string, seq uint64, kind string, data 
 	if kind != "move" || len(data) > 256 || json.Unmarshal(data, &step) != nil || step.DX < -1 || step.DX > 1 || step.DY < -1 || step.DY > 1 || (step.DX == 0 && step.DY == 0) {
 		return Update{}, errors.New("invalid move")
 	}
+	old := p
 	p.X += step.DX
 	p.Y += step.DY
 	p.Sequence = seq
 	i.players[user] = p
 	i.revision++
+	if err := i.persistLocked(); err != nil {
+		i.players[user] = old
+		i.revision--
+		return Update{}, err
+	}
 	return i.snapshotPlayers(), nil
 }
 
-// Called while holding mu. No networking takes place under the state lock.
+// Construct an immutable client snapshot under the instance lock.
 func (i *GameInstance) snapshotPlayers() Update {
 	i.updatedAt = time.Now().UTC()
 	targets := map[string][]string{}
@@ -93,10 +109,15 @@ func (i *GameInstance) Reconnect(gateway, user string) (Update, error) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	p, ok := i.players[user]
+	old := p
 	if !ok || gateway == "" || !i.acceptsInput() {
 		return Update{}, errors.New("no active player to resume")
 	}
 	p.Gateway = gateway
 	i.players[user] = p
+	if err := i.persistLocked(); err != nil {
+		i.players[user] = old
+		return Update{}, err
+	}
 	return i.snapshotPlayers(), nil
 }

@@ -82,7 +82,7 @@ func EndGame(
 	if len(messageIDs) > 3 {
 		gameInstanceID = messageIDs[3]
 	}
-	return endGame(client, roomID, messageIDs, gameInstanceID, "")
+	return endGame(client, roomID, messageIDs, gameInstanceID, "", nil)
 }
 
 // CompleteGame atomically deduplicates a Game Server completion event and
@@ -91,10 +91,10 @@ func CompleteGame(client *redis.Client, roomID, gameInstanceID, completionID str
 	if roomID == "" || gameInstanceID == "" || completionID == "" {
 		return errors.New("room ID, GameInstance ID, and completion ID are required")
 	}
-	return endGame(client, roomID, nil, gameInstanceID, completionID)
+	return endGame(client, roomID, nil, gameInstanceID, completionID, nil)
 }
 
-func endGame(client *redis.Client, roomID string, messageIDs []string, gameInstanceID, completionID string) error {
+func endGame(client *redis.Client, roomID string, messageIDs []string, gameInstanceID, completionID string, orphan *string) error {
 	ctx := context.Background()
 	messageKey := messageKeyFromIDs(messageIDs)
 	completionKey := ""
@@ -111,6 +111,10 @@ func endGame(client *redis.Client, roomID string, messageIDs []string, gameInsta
 
 	roomKey := "room:" + roomID
 	watchKeys := []string{roomKey}
+	checkpointKey := "game_match:" + gameInstanceID
+	if orphan != nil {
+		watchKeys = append(watchKeys, checkpointKey)
+	}
 	if roomSnapshot != nil {
 		for _, userID := range append(append([]string{}, roomSnapshot.UserIDs...), roomSnapshot.DisconnectedUserIDs...) {
 			watchKeys = append(watchKeys, "user_status:"+userID)
@@ -124,6 +128,15 @@ func endGame(client *redis.Client, roomID string, messageIDs []string, gameInsta
 	}
 
 	return client.Watch(ctx, func(tx *redis.Tx) error {
+		if orphan != nil {
+			current, err := tx.Get(ctx, checkpointKey).Result()
+			if err != nil && err != redis.Nil {
+				return err
+			}
+			if current != *orphan {
+				return redis.TxFailedErr
+			}
+		}
 		if completionKey != "" {
 			if _, err := tx.Get(ctx, completionKey).Result(); err == nil {
 				return nil

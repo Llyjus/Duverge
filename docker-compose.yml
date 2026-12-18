@@ -34,7 +34,10 @@ services:
   game:
     build: ./game
     container_name: game
+    restart: on-failure
+    depends_on: [redis]
     environment:
+      GAME_REDIS_ADDR: redis:6379
       GAME_MATCH_DURATION: ${GAME_MATCH_DURATION:-60s}
     expose:
       - "26529"
@@ -52,6 +55,7 @@ services:
       - game-net
     environment:
       - REDIS_ADDR=redis:6379
+      - ROOM_ORPHAN_GRACE=${ROOM_ORPHAN_GRACE:-30s}
     depends_on:
       - redis
 

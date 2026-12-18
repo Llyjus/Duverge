@@ -27,11 +27,12 @@ services:
       redis: {condition: service_started}
   room:
     build: ../room
-    environment: {REDIS_ADDR: "redis:6379"}
+    environment: {REDIS_ADDR: "redis:6379", ROOM_ORPHAN_GRACE: "4s"}
     depends_on: [redis]
   game:
     build: ../game
-    environment: {GAME_MATCH_DURATION: "5s"}
+    depends_on: [redis]
+    environment: {GAME_MATCH_DURATION: "${TEST_DURATION:-5s}", GAME_REDIS_ADDR: "redis:6379"}
   gateway:
     build: ../gateway
     ports: ["127.0.0.1::26526", "127.0.0.1::26527"]
@@ -41,5 +42,5 @@ services:
       REDIS_ADDR: redis:6379
       GATEWAY_GAME_GRPC_ADDR: game:26529
       GATEWAY_ID: match-e2e
-      GATEWAY_TCP_IDLE_TIMEOUT: 10s
+      GATEWAY_TCP_IDLE_TIMEOUT: ${TEST_IDLE:-10s}
     depends_on: [room, game, userdata]

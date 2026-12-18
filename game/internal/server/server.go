@@ -3,7 +3,9 @@ package server
 import (
 	"context"
 	"errors"
+	"github.com/redis/go-redis/v9"
 	"log/slog"
+	"os"
 	"time"
 
 	"game/internal/config"
@@ -38,6 +40,14 @@ func NewWithCompletionNotifier(cfg config.Config, logger *slog.Logger, notifier 
 }
 
 func (s *Server) Run(ctx context.Context) (runErr error) {
+	if addr := os.Getenv("GAME_REDIS_ADDR"); addr != "" {
+		db := redis.NewClient(&redis.Options{Addr: addr})
+		defer db.Close()
+		if err := s.instances.Recover(ctx, db); err != nil {
+			_ = s.instances.StopAll(ctx)
+			return err
+		}
+	}
 	runErr = s.grpc.Serve(ctx)
 	stopCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
