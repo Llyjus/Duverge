@@ -1313,3 +1313,16 @@ Gateway 与 Room、Game、UserData 之间的 gRPC 强制双向 TLS。Gateway 校
 每条 TCP 连接每秒恢复 60 条消息额度，上限 100 条。聊天另有每秒 3 条、上限 6 条的额度。认证前的消息也计入。超限返回 RATE_LIMITED 并断开。房间聊天校验当前连接归属、用户所在房间和在线成员列表，拒绝时返回 FORBIDDEN。运行 `python3 scripts/match_e2e.py` 和 `python3 scripts/match_e2e.py --recovery` 验证，测试自动生成临时证书。
 
 独立运行 Java 的 UserData 测试工具时，需要能够解析并访问 `userdata:26530`，并将 `USERDATA_TEST_TLS_DIR` 指向受信任的客户端证书目录，包含 `ca.pem`、`cert.pem` 和 `key.pem`。
+
+### 对局压力测试
+
+在仓库根目录运行，依赖 Python 3.9+、OpenSSL 3+ 和 Docker Compose v2。脚本使用独立项目、随机回环端口、临时证书和临时数据库，退出时清理。默认使用 32 个双人房间。每个玩家交替移动，收到确认和双方一致的广播后再发下一步。每轮打印 JSON，校验失败时以非零状态退出。
+
+```bash
+# 4 和 32 房间的突发测试，各 3 轮，每房间每轮 160 次操作
+python3 scripts/match_load.py
+# 每房间每秒计划 100 步，持续 20 秒
+python3 scripts/match_load.py --rate 100 --moves 2000 --repeat 1
+```
+
+突发模式统计发送到收到两份广播的耗时，定速模式从计划发送时间开始计时，包含积压和压测端调度延迟。wire_ 从实际发送计时，lag_ 记录客户端发包延误。moves_s 为所有房间的总操作数/秒。登录、开局、预热和最终 Redis 快照检查不计入吞吐。Redis 计数覆盖整个测试实例，包括 Lua 内部读取和后台清理。保留限流，每轮突发使用令牌桶积累的额度，不能把突发吞吐当作持续容量。测试栈 Redis 使用 tmpfs，生产环境 AOF 和公网延迟需单独测量。

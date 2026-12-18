@@ -80,19 +80,25 @@ func Bind(manager *connection.ConnectionManager, store *redis.Client, client *ga
 			Instance string   `json:"gameInstanceId"`
 			Users    []string `json:"userIds"`
 		}
-		raw, err := store.Get(ctx, "room:"+in.Room).Bytes()
-		if err != nil || json.Unmarshal(raw, &room) != nil || room.Status != "in_game" || room.Instance == "" || (in.Instance != "" && room.Instance != in.Instance) || !slices.Contains(room.Users, s.UserID) {
+		// One Redis snapshot prevents a session takeover between authorization reads.
+		keys := []string{"room:" + in.Room}
+		if manager.Claim != nil {
+			keys = append(keys, "session_account:"+s.UserID)
+		}
+		values, err := store.MGet(ctx, keys...).Result()
+		if err != nil {
+			return errors.New("game authorization unavailable")
+		}
+		raw, ok := values[0].(string)
+		if !ok || json.Unmarshal([]byte(raw), &room) != nil || room.Status != "in_game" || room.Instance == "" || (in.Instance != "" && room.Instance != in.Instance) || !slices.Contains(room.Users, s.UserID) {
 			return errors.New("not a member of this active game")
 		}
 		if join != nil {
 			in.Instance = room.Instance
 			join.InstanceId = room.Instance
 		}
-		if manager.Claim != nil {
-			owner, err := store.Get(ctx, "session_account:"+s.UserID).Result()
-			if err != nil || owner != "session:"+s.ConnectionID {
-				return errors.New("inactive connection")
-			}
+		if manager.Claim != nil && (s.ConnectionID == "" || values[1] != "session:"+s.ConnectionID) {
+			return errors.New("inactive connection")
 		}
 		deliver := func(reply *pb.GameMessage) {
 			out := output{Instance: in.Instance}

@@ -729,3 +729,7 @@ Gateway verifies the DNS name of each gRPC server (Room, Game, UserData). Server
 Each TCP connection allows 60 frames/s with a burst of 100, including unauthenticated frames. Chat also allows 3/s with a burst of 6. Exceeding either limit returns RATE_LIMITED and closes the socket. Room chat checks active connection ownership, room status and online membership before broadcasting. Failed authorization returns FORBIDDEN. Both Docker match suites generate temporary credentials and exercise these controls.
 
 The standalone Java UserData test clients require DNS access to `userdata:26530` and a trusted client PEM directory (`USERDATA_TEST_TLS_DIR` containing `ca.pem`, `cert.pem` and `key.pem`).
+
+### Match load test
+
+Run `python3 scripts/match_load.py` for three closed-loop bursts at 4 and 32 two-player rooms. Run `python3 scripts/match_load.py --rate 100 --moves 2000 --repeat 1` for 20 seconds at 100 scheduled moves per room per second. Requires Python 3.9+, OpenSSL 3+ and Docker Compose v2. Each run creates a disposable six-service project. Each move must be acknowledged, broadcast identically to both players and reflected in the final checkpoint revision. JSON latency percentiles measure time until both updates arrive, starting at actual send for bursts or scheduled send for paced tests. wire_ measures actual send to both receipts and lag_ measures send delay against schedule. Setup and warmup are excluded. Bursts use accumulated rate-limit tokens. Local tmpfs Redis results do not predict sustained capacity with production disk persistence.
