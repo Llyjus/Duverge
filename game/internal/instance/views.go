@@ -111,9 +111,10 @@ type Delivery struct {
 }
 type Sender func(Delivery)
 type dispatch struct {
-	send  Sender
-	ready map[string]uint64
-	dirty chan struct{}
+	claims []claimNotice
+	send   Sender
+	ready  map[string]uint64
+	dirty  chan struct{}
 }
 
 // EnableViews is called after the join response. Coalesce pending changes
@@ -166,6 +167,7 @@ func (i *GameInstance) publish(d *dispatch) {
 			}
 		}
 		i.mu.RUnlock()
+		i.publishClaims(d)
 		for _, viewer := range viewers {
 			i.publishMap(d, viewer, sentMaps)
 			i.publishExploration(d, viewer, sentExploration)

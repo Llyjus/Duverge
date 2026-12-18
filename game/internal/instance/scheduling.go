@@ -164,7 +164,9 @@ const batchLimit = 64
 func (i *GameInstance) step(replayPending bool) (wake time.Time, complete bool, err error) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	now := time.Now()
+	return i.stepLocked(replayPending, time.Now())
+}
+func (i *GameInstance) stepLocked(replayPending bool, now time.Time) (time.Time, bool, error) {
 	// Before the deadline the explicit caller owns completion retries. Neither
 	// the startup timer nor an old task wake should race that caller. A restored
 	// outbox has no caller, so it must be delivered immediately.
@@ -211,8 +213,16 @@ func (i *GameInstance) step(replayPending bool) (wake time.Time, complete bool, 
 			break
 		}
 		task := due[0]
+		if task.ID == resourceTask {
+			if err := i.spawnResource(task.Due); err != nil {
+				rollback()
+				return i.deadline, false, err
+			}
+			changed = true
+			continue
+		}
 		if strings.HasPrefix(task.ID, explorationPrefix) {
-			if err := i.finishExploration(task.OwnerID, task.Due); err != nil {
+			if err := i.finishContest(task.OwnerID, task.Due); err != nil {
 				rollback()
 				return i.deadline, false, err
 			}

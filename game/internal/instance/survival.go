@@ -278,7 +278,7 @@ func (i *GameInstance) restoreLife(now time.Time, expected map[string]bool) erro
 		found := false
 		for _, c := range p.Roster() {
 			if c.ID != l.WorkerID {
-				if c.Status == character.Trapped {
+				if c.Status == character.Trapped && !i.boundWorker(user, c.ID) {
 					return ErrInvalidState
 				}
 				continue

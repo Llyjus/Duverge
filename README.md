@@ -699,6 +699,12 @@ With `private_updates: true`, track `survivalUpdate` revisions independently. Th
 
 Water shortage or zero food pauses recruitment income and halves exploration speed once. Saved recruitment points remain spendable. The famine record lists active reasons. Both shortages must clear to lift the penalty.
 
+### Hidden cores and mana stones
+
+A fog reset clears known empty plains. Previously scouted hills, water, crops, mines and occupied tiles become discovered, with a frozen report. Unknown tiles stay unknown. Reset regions avoid every base. Only the worker's owner can reactivate a covered site by scouting it again.
+
+The first player to scout a hidden reward automatically receives one item. The server keeps spawn locations and reset regions private. A subscribed winner receives `resourceClaimed` with `viewer_id`, a separate increasing `revision`, `resource` and `amount`. Use the inventory snapshot after reconnect. The server sends no public announcement. Run `python3 scripts/match_e2e.py --resource-events` to watch two clients through the first three-minute boundary.
+
 ### Match lifecycle and recovery
 
 Compose runs one Game process. Choose `GAME_STATE_MODE` before starting it.

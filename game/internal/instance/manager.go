@@ -70,7 +70,7 @@ func (m *Manager) CreateInstanceForRoom(id, roomID string) (*GameInstance, error
 		_ = instance.Stop()
 		return nil, fmt.Errorf("%w: %s", ErrInstanceExists, id)
 	}
-	instance.private = newPrivate(m.rules)
+	instance.private.Rules = m.rules
 	if m.finish != nil && instance.roomID != "" {
 		if m.duration > 0 {
 			instance.deadline = time.Now().Add(m.duration)

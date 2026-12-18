@@ -93,6 +93,7 @@ func TestPhase4DWater(t *testing.T) {
 		if len(v.Fields) != 2 || v.Fields["water_status"] != "dehydrated" {
 			t.Fatal(v)
 		}
+		approachReward(t, i, "a", ps[1])
 		scoutOK(t, i.ScoutTile("a", ps[1]))
 		s, _ = i.Survival("a")
 		a, _ = i.Gameplay("a")
@@ -118,6 +119,10 @@ func TestPhase4DFamine(t *testing.T) {
 		}
 		_, err := i.Recruit("g", "a", 1, []byte(`{"profession":"production","cost":1,"quantity":1}`))
 		scoutOK(t, err)
+		if s.Interrupted {
+			approachReward(t, i, "a", s.Source)
+			scoutOK(t, i.ScoutTile("a", s.Source))
+		}
 		_, err = i.AssignWater("g", "a", 2, bindWater)
 		scoutOK(t, err)
 		s, _ = i.Survival("a")

@@ -178,6 +178,9 @@ func (m *Manager) Recover(ctx context.Context, db *redis.Client) error {
 		i.createdAt, i.updatedAt = cp.CreatedAt, cp.UpdatedAt
 		// Use one clock sample so conversion never truncates an extra millisecond.
 		now := time.Now()
+		if i.createdAt.IsZero() {
+			i.createdAt = now.UTC()
+		}
 		if cp.DeadlineMS > 0 {
 			i.deadline = now.Add(time.UnixMilli(cp.DeadlineMS).Sub(now))
 		}

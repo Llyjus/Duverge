@@ -20,6 +20,7 @@ type Wallet struct {
 	Recruitment recruitment.Account
 }
 type privateState struct {
+	Events      eventState
 	Life        map[string]life
 	Exploration map[string]exploration.State
 	Rules       config.Rules
@@ -32,6 +33,7 @@ func newPrivate(r config.Rules) privateState {
 	return privateState{Life: map[string]life{}, Exploration: make(map[string]exploration.State), Rules: r, Wallets: map[string]Wallet{}, Grants: visibility.Grants{}}
 }
 func (p privateState) clone() privateState {
+	p.Events = p.Events.clone()
 	p.Life = maps.Clone(p.Life)
 	p.Exploration = maps.Clone(p.Exploration) // States are copied before mutation.
 	p.Wallets = maps.Clone(p.Wallets)
@@ -43,7 +45,7 @@ const incomePrefix = "game/recruitment/"
 const expiryPrefix = "game/visibility/"
 
 func reserved(id string) bool {
-	return strings.HasPrefix(id, waterPrefix) || strings.HasPrefix(id, explorationPrefix) || strings.HasPrefix(id, incomePrefix) || strings.HasPrefix(id, expiryPrefix)
+	return id == resourceTask || strings.HasPrefix(id, waterPrefix) || strings.HasPrefix(id, explorationPrefix) || strings.HasPrefix(id, incomePrefix) || strings.HasPrefix(id, expiryPrefix)
 }
 
 func (i *GameInstance) initWallet(user string, now time.Time) error {
@@ -82,6 +84,9 @@ func (i *GameInstance) Wallet(user string) (Wallet, bool) {
 // Settle exactly the cycles due at the command's clock sample, including
 // the boundary. The scheduler and wallet are committed together.
 func (i *GameInstance) settle(user string, now time.Time) error {
+	if d := i.private.Events.Due; !d.IsZero() && now.After(d) {
+		now = d
+	}
 	if d := i.private.Life[user].Deadline; !d.IsZero() && now.After(d) {
 		now = d
 	}
@@ -114,6 +119,9 @@ func (i *GameInstance) privateEdit(user string, edit func(time.Time) error) erro
 }
 
 func (i *GameInstance) transact(user string, now time.Time, edit func(time.Time) error) error {
+	if err := i.flushResources(now); err != nil {
+		return err
+	}
 	old, queue := i.private.clone(), i.tasks.Snapshot()
 	p, s := i.players[user], i.gameplay[user]
 	revision := i.revision
@@ -149,6 +157,10 @@ func (i *GameInstance) commitPrivate() error {
 	case i.wake <- struct{}{}:
 	default:
 	}
+	if i.dispatch != nil {
+		i.dispatch.claims = append(i.dispatch.claims, i.private.Events.notices...)
+	}
+	i.private.Events.notices = nil
 	i.notifyLocked()
 	return nil
 }
@@ -289,6 +301,9 @@ func (i *GameInstance) restorePrivate(saved *privateState, defaults config.Rules
 	}
 	expected := map[string]bool{}
 	if err := i.restoreExploration(now, expected); err != nil {
+		return err
+	}
+	if err := i.restoreEvents(expected); err != nil {
 		return err
 	}
 	if err := i.restoreLife(now, expected); err != nil {

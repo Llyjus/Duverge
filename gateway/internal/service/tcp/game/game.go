@@ -40,7 +40,7 @@ func frame(request string, data output) []byte {
 func Bind(manager *connection.ConnectionManager, store *redis.Client, client *gameclient.Client) {
 	client.OnBroadcast = func(b *pb.Broadcast) {
 		switch b.Topic {
-		case "explorationUpdate", "survivalUpdate":
+		case "explorationUpdate", "survivalUpdate", "resourceClaimed":
 			deliverPersonal(manager, b)
 			return
 		case "mapSnapshot", "mapUpdate", "fogUpdate":

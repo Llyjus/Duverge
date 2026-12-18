@@ -1,6 +1,7 @@
 package instance
 
 import (
+	"game/internal/character"
 	"game/internal/fog"
 	"game/internal/tile"
 	"game/internal/traversal"
@@ -82,7 +83,7 @@ func (i *GameInstance) DiscoverTile(user string, p tile.Position) error {
 	return i.DiscoverRegion(user, []tile.Position{p})
 }
 func (i *GameInstance) DiscoverRegion(user string, ps []tile.Position) error {
-	return i.editKnowledge(user, nil, func(f *fog.Fog) error {
+	return i.editKnowledge(user, nil, nil, func(f *fog.Fog) error {
 		for _, p := range ps {
 			if err := f.Discover(i.board, p); err != nil {
 				return err
@@ -92,13 +93,13 @@ func (i *GameInstance) DiscoverRegion(user string, ps []tile.Position) error {
 	})
 }
 func (i *GameInstance) ScoutTile(user string, p tile.Position) error {
-	return i.editKnowledge(user, &p, func(f *fog.Fog) error { return f.Scout(i.board, p) })
+	return i.editKnowledge(user, &p, nil, func(f *fog.Fog) error { return f.Scout(i.board, p) })
 }
 func (i *GameInstance) ConcealRegion(user string, ps []tile.Position) error {
-	return i.editKnowledge(user, nil, func(f *fog.Fog) error { return f.HideRegion(i.board, ps) })
+	return i.editKnowledge(user, nil, ps, func(f *fog.Fog) error { return f.HideRegion(i.board, ps) })
 }
 
-func (i *GameInstance) editKnowledge(user string, scouted *tile.Position, edit func(*fog.Fog) error) error {
+func (i *GameInstance) editKnowledge(user string, scouted *tile.Position, hidden []tile.Position, edit func(*fog.Fog) error) error {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	if _, ok := i.knowledge[user]; !ok || !i.acceptsInput() {
@@ -118,15 +119,18 @@ func (i *GameInstance) editKnowledge(user string, scouted *tile.Position, edit f
 		}
 		i.knowledge[user] = personalMap{prev.Revision + 1, next}
 		if _, active := i.private.Exploration[user]; active {
-			l := i.private.Life[user]
 			if scouted != nil {
+				if err := i.claim(user, *scouted); err != nil {
+					return err
+				}
+				if err := i.setProducer(user, *scouted, character.Working); err != nil {
+					return err
+				}
 				if err := i.scoutWater(user, *scouted, now); err != nil {
 					return err
 				}
-			} else if l.Found && prev.Fog.Knowledge(l.Source) == fog.Scouted && next.Knowledge(l.Source) != fog.Scouted && l.Hide(l.Source, now) {
-				if err := i.changeLife(user, l, now); err != nil {
-					return err
-				}
+			} else if err := i.resetWorkers(user, prev.Fog, next, hidden, now); err != nil {
+				return err
 			}
 		}
 		return i.syncExploration(user, now)

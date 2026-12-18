@@ -102,6 +102,8 @@ func deliverPersonal(manager *connection.ConnectionManager, b *pb.Broadcast) {
 	switch b.Topic {
 	case "explorationUpdate":
 		s.QueueExploration(b.InstanceId, h.Revision, viewFrames(b, h))
+	case "resourceClaimed":
+		s.QueueClaim(b.InstanceId, h.Revision, viewFrames(b, h))
 	case "survivalUpdate":
 		s.QueueSurvival(b.InstanceId, h.Revision, viewFrames(b, h))
 	}

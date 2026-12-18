@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import select
 import socket
 import struct
 import subprocess
@@ -390,6 +391,22 @@ def recruitment_cases(room, names, tokens, clients):
     until(0, lambda k, d: k == 'explorationUpdate' and d['state']['mode'] == 'random')
     check(redis_get('game_match:' + match) == metadata, 'exploration rewrote memory metadata')
     print('PASS shared sequence, private exploration, unchanged timer and automatic fallback', flush=True)
+    if args.resource_events:
+        thirsty = set()
+        end = time.monotonic() + 190
+        while len(thirsty) < 2 and time.monotonic() < end:
+            for conn in select.select(clients, [], [], 3)[0]:
+                msg = read_frame(conn)['data']
+                state = msg.get('state', {})
+                check(msg['type'] not in ('resourceSpawned', 'resourceClaimed'), 'premature reward or public spawn')
+                check(not {'region', 'region_size', 'pending', 'seed', 'spawn_position'} & set(state),
+                      'private event metadata leaked')
+                if msg['type'] == 'survivalUpdate' and state['water']['status'] == 'dehydrated':
+                    check(state['viewer_id'] == names[clients.index(conn)], 'wrong owner')
+                    thirsty.add(state['viewer_id'])
+        check(thirsty == set(names), 'missing first three-minute boundary')
+        check(redis_get('game_match:' + match) == metadata, 'event rewrote memory metadata')
+        print('PASS private three-minute boundary without spawn coordinates or Redis updates', flush=True)
 
 
 def recovery_cases(room, names, tokens, clients, memory_crash):
@@ -519,6 +536,7 @@ def recovery_cases(room, names, tokens, clients, memory_crash):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--resource-events', action='store_true', help='watch both clients through the first real fog reset')
     modes.add_argument('--recruitment', action='store_true', help='exercise private views and timed recruitment')
     modes.add_argument('--memory-crash', action='store_true', help='kill Game and verify Room releases the lost match')
     modes.add_argument('--recovery',action='store_true',help='inject Game crashes and a Room outage')
@@ -526,8 +544,10 @@ if __name__ == '__main__':
     ENV.update(TEST_STATE_MODE='checkpoint' if args.recovery else 'memory',
                TEST_DURATION='90s' if args.memory_crash else ('12s' if args.recovery else '5s'),
                TEST_IDLE='90s' if args.recovery or args.memory_crash else '10s')
+    if args.resource_events:
+        args.recruitment = True
     if args.recruitment:
-        ENV.update(TEST_DURATION='0s', TEST_IDLE='30s', TEST_RECRUITMENT_INTERVAL='1s')
+        ENV.update(TEST_DURATION='0s', TEST_IDLE='5m' if args.resource_events else '30s', TEST_RECRUITMENT_INTERVAL='1s')
     certs = tempfile.TemporaryDirectory()
     ENV['TEST_CERTS'] = str(Path(certs.name) / 'tls')
     generate(Path(ENV['TEST_CERTS']))

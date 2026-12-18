@@ -28,6 +28,7 @@ type Session struct {
 	gameRevision               uint64
 	explorationRevision        uint64
 	survivalRevision           uint64
+	claimRevision              uint64
 	mapRevision                uint64
 	viewRevisions              map[string]uint64 // nil until the client opts in on join
 	gameQueue                  []queuedUpdate
@@ -97,6 +98,7 @@ func (s *Session) QueueJoin(body []byte, instance string, private bool) {
 	s.mapRevision = 0
 	s.explorationRevision = 0
 	s.survivalRevision = 0
+	s.claimRevision = 0
 	s.viewRevisions = nil
 	if private {
 		s.viewRevisions = make(map[string]uint64)
@@ -157,6 +159,9 @@ func (s *Session) QueueExploration(instance string, revision uint64, frames [][]
 	s.queuePersonal(instance, revision, frames, &s.explorationRevision)
 }
 
+func (s *Session) QueueClaim(instance string, revision uint64, frames [][]byte) {
+	s.queuePersonal(instance, revision, frames, &s.claimRevision)
+}
 func (s *Session) QueueSurvival(instance string, revision uint64, frames [][]byte) {
 	s.queuePersonal(instance, revision, frames, &s.survivalRevision)
 }

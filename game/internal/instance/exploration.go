@@ -3,6 +3,7 @@ package instance
 import (
 	"crypto/rand"
 	"encoding/binary"
+	"game/internal/character"
 	"math"
 	"time"
 
@@ -86,6 +87,9 @@ func (i *GameInstance) finishExploration(user string, due time.Time) error {
 		if err := i.tasks.Pause(explorationPrefix+user, due); err != nil {
 			return err
 		}
+	}
+	if err := i.setProducer(user, p, character.Working); err != nil {
+		return err
 	}
 	return i.scoutWater(user, p, due)
 }

@@ -36,12 +36,15 @@ func (i *GameInstance) JoinWithLoadout(gateway, room, user string, preset loadou
 	if i.players == nil {
 		i.players = make(map[string]Player)
 	}
+	now := time.Now()
+	if err := i.flushResources(now); err != nil {
+		return Update{}, err
+	}
 	p, ok := i.players[user]
 	oldGameplay := i.gameplay[user]
 	old := p
 	oldMap := i.knowledge[user]
 	prev, queue := i.private.clone(), i.tasks.Snapshot()
-	now := time.Now()
 	if !ok {
 		if len(i.players) >= MaxPlayers {
 			return Update{}, ErrFull
