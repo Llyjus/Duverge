@@ -133,10 +133,13 @@ func (i *GameInstance) transact(user string, now time.Time, edit func(time.Time)
 	old, queue := i.private.clone(), i.tasks.Snapshot()
 	p, s := i.players[user], i.gameplay[user]
 	revision := i.revision
-	known := i.knowledge[user]
+	known := maps.Clone(i.knowledge)
 	err := i.settleLife(user, now)
 	if err == nil {
 		err = edit(now)
+		if err == nil {
+			err = i.occupancyChanged(old.Events.Sites)
+		}
 	}
 	if err == nil && s.Attributes().Population.Exploration != i.explorers(user) {
 		err = i.syncExploration(user, now)
@@ -153,7 +156,7 @@ func (i *GameInstance) transact(user string, now time.Time, edit func(time.Time)
 		i.private = old
 		i.tasks, _ = scheduler.Restore(queue)
 		i.players[user], i.gameplay[user] = p, s
-		i.knowledge[user] = known
+		i.knowledge = known
 		i.revision = revision
 	}
 	return err

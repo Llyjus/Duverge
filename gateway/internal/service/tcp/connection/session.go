@@ -28,6 +28,7 @@ type Session struct {
 	gameRevision               uint64
 	explorationRevision        uint64
 	survivalRevision           uint64
+	productionRevision         uint64
 	claimRevision              uint64
 	mapRevision                uint64
 	viewRevisions              map[string]uint64 // nil until the client opts in on join
@@ -98,6 +99,7 @@ func (s *Session) QueueJoin(body []byte, instance string, private bool) {
 	s.mapRevision = 0
 	s.explorationRevision = 0
 	s.survivalRevision = 0
+	s.productionRevision = 0
 	s.claimRevision = 0
 	s.viewRevisions = nil
 	if private {
@@ -154,7 +156,7 @@ func (s *Session) QueueMap(instance string, base, revision uint64, frames [][]by
 	s.enqueueGame(frames...)
 }
 
-// Survival and exploration advance independently, even at the same revision.
+// Personal streams advance independently, even at the same revision.
 func (s *Session) QueueExploration(instance string, revision uint64, frames [][]byte) {
 	s.queuePersonal(instance, revision, frames, &s.explorationRevision)
 }
@@ -162,8 +164,13 @@ func (s *Session) QueueExploration(instance string, revision uint64, frames [][]
 func (s *Session) QueueClaim(instance string, revision uint64, frames [][]byte) {
 	s.queuePersonal(instance, revision, frames, &s.claimRevision)
 }
+
 func (s *Session) QueueSurvival(instance string, revision uint64, frames [][]byte) {
 	s.queuePersonal(instance, revision, frames, &s.survivalRevision)
+}
+
+func (s *Session) QueueProduction(instance string, revision uint64, frames [][]byte) {
+	s.queuePersonal(instance, revision, frames, &s.productionRevision)
 }
 
 func (s *Session) queuePersonal(instance string, revision uint64, frames [][]byte, latest *uint64) {

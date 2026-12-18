@@ -78,7 +78,7 @@ func (i *GameInstance) accrue(user string, at time.Time) error {
 	if elapsed > s.Interval {
 		return ErrInvalidState
 	}
-	factors := slices.Collect(maps.Values(s.Modifiers))
+
 	s.Work = s.Work.Clone()
 	working := map[string]bool{}
 	for _, c := range i.gameplay[user].Roster() {
@@ -91,13 +91,7 @@ func (i *GameInstance) accrue(user string, at time.Time) error {
 			continue
 		}
 		id, base, _ := resourceAt(i.board.Tiles[n], s.Rates)
-		mods := factors
-		if pct, ok := s.TilePercent[n]; ok {
-			mods = append(mods, pct)
-		}
-		if pct, ok := s.Efficiency[w.CharacterID]; ok {
-			mods = append(mods, pct)
-		}
+		mods := s.factors(n, w.CharacterID)
 		if err := s.Work.Add(n, id, base, elapsed, s.Interval, mods...); err != nil {
 			return err
 		}

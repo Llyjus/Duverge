@@ -703,6 +703,24 @@ Subscribed private views include `food_debt`, `food_consumption` and `food_produ
 
 Water shortage or outstanding food debt pauses recruitment income and halves exploration speed once. Saved recruitment points remain spendable. The famine record lists active reasons. Both shortages must clear to lift the penalty.
 
+### Production actions and private updates
+
+Use the next shared `playerAction` sequence, integer coordinates relative to your own base and a local decimal character ID. Rejected actions leave the sequence available for retry. Each action accepts exactly the fields shown.
+
+| Action | Example payload | Effect |
+| --- | --- | --- |
+| `assignProduction` | `{"character_id":"2","x":1,"y":0}` | Assign an idle producer to a vacant scouted crop or mine |
+| `recallProduction` | `{"x":1,"y":0}` | Release the producer and forfeit this cycle at that site |
+| `transferProduction` | `{"from":{"x":1,"y":0},"to":{"x":2,"y":0}}` | Move to a vacant site |
+| `replaceProduction` | `{"character_id":"4","x":1,"y":0}` | Hand over directly to an idle producer |
+| `swapProduction` | `{"from":{"x":1,"y":0},"to":{"x":2,"y":0}}` | Exchange two of your own workers atomically |
+
+The first assignment starts the player's production cycle. Each crop or mine must stay staffed for the whole cycle. Direct replacement and swapping preserve continuity and weight each worker's contribution by time. Recall followed by immediate reassignment forfeits that site's yield. Fog trapping also interrupts work. Water assignments remain permanent.
+
+With `private_updates: true`, consume `productionUpdate` as a full owner snapshot with its own revision cursor. Reset the cursor when rejoining. Reassemble oversized `productionUpdatePart` messages in index order. The `production` and `consumption` clocks include `interval_ms`, `remaining_ms`, `paused` and an active `due_unix_ms`. Use the deadline for local countdowns. The snapshot includes food debt, current full-cycle consumption and production rates, and a `workers` list. Efficiency uses integer percentages. Check `eligible` for current-cycle continuity. Only scouted map cells can carry `occupied: true`. Replace each patched cell, clearing any previous occupancy when absent.
+
+Run `python3 scripts/match_e2e.py --production` for a two-client Docker check.
+
 ### Hidden cores and mana stones
 
 A fog reset clears known empty plains. Previously scouted hills, water, crops, mines and occupied tiles become discovered, with a frozen report. Unknown tiles stay unknown. Reset regions avoid every base. Only the worker's owner can reactivate a covered site by scouting it again.

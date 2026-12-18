@@ -275,6 +275,7 @@ def recruitment_cases(room, names, tokens, clients):
     maps = [[], []]
     exploration = [None, None]
     survival = [[], []]
+    production = [None, None]
 
     def until(index, predicate):
         deadline = time.monotonic() + 10
@@ -285,7 +286,16 @@ def recruitment_cases(room, names, tokens, clients):
             check(data['instance_id'] == match, data)
             kind = data['type']
             state = data.get('state', {})
-            if kind == 'survivalUpdate':
+            if kind == 'productionUpdate':
+                check(state['viewer_id'] == names[index], 'wrong production viewer')
+                check(state['revision'] > 0 and state['food_debt'] == 0, state)
+                for clock in ('production', 'consumption'):
+                    check(state[clock]['interval_ms'] > 0, state)
+                if index == 1:
+                    check(len(state['workers']) == 1 and state['workers'][0]['status'] == 'idle',
+                          'foreign production worker')
+                production[index] = state
+            elif kind == 'survivalUpdate':
                 check(state['viewer_id'] == names[index], 'wrong survival viewer')
                 if not survival[index]:
                     water = state['water']
@@ -303,11 +313,12 @@ def recruitment_cases(room, names, tokens, clients):
                 check(state['viewer_id'] == names[index], 'wrong map viewer')
                 check(set(state) == {'viewer_id', 'revision', 'tiles'}, 'map metadata leak')
                 tiles = state['tiles']
-                check(len(tiles) == 2 and all(t['knowledge'] == 'scouted' for t in tiles), 'initial fog')
+                if not maps[index]:
+                    check(len(tiles) == 2 and all(t['knowledge'] == 'scouted' for t in tiles), 'initial fog')
                 check(any(t['x'] == t['y'] == 0 and t['building'] == 'base' for t in tiles), 'base')
                 check(any(abs(t['x']) + abs(t['y']) == 1 and t['infinite_crop'] for t in tiles), 'crop')
                 check(all(set(t) <= {'x','y','building','terrain','knowledge','infinite_crop',
-                                     'origin_ore','crystal_ore','water_kind'} for t in tiles), 'hidden map fields')
+                                     'origin_ore','crystal_ore','water_kind','occupied'} for t in tiles), 'hidden map fields')
                 maps[index].append(state)
             elif kind in ('privateStateUpdate', 'playerViewUpdate'):
                 check(state['viewer_id'] == names[index], 'wrong recipient')
@@ -369,6 +380,58 @@ def recruitment_cases(room, names, tokens, clients):
           'private map changed on reconnect')
     print('PASS two isolated maps with relative spawn, crop and reconnect', flush=True)
     print('PASS timed recruitment, whole inventory, privacy, replay rejection and reconnect', flush=True)
+    if args.production:
+        crop = next(t for t in maps[0][0]['tiles'] if t['infinite_crop'])
+        site = dict(x=crop['x'], y=crop['y'])
+
+        def action(kind, sequence, accepted=True, **payload):
+            send(clients[0], 'game', type='playerAction', instance_id=match, room_id=room,
+                 action_type=kind, sequence=sequence, payload=dict(site, **payload))
+            reply = until(0, lambda k, d: k == 'actionResponse')
+            check(reply['accepted'] == accepted and reply['sequence'] == sequence, reply)
+
+        def workers_match(active):
+            if not production[0]:
+                return False
+            workers = {w['character_id']: w for w in production[0]['workers']}
+            if set(workers) != {'2', '4'}:
+                return False
+            for key, worker in workers.items():
+                if key == active:
+                    if worker['status'] != 'working':
+                        return False
+                    check(worker['resource'] == 'food' and
+                          all(worker[k] == site[k] for k in site), worker)
+                elif worker['status'] != 'idle':
+                    return False
+            return True
+
+        def expect_workers(active):
+            if not workers_match(active):
+                until(0, lambda k, d: k == 'productionUpdate' and workers_match(active))
+
+        expect_workers(None)
+        action('assignProduction', 2, character_id='2')
+        expect_workers('2')
+        action('assignProduction', 3, accepted=False, character_id='4')
+        action('replaceProduction', 3, character_id='4')
+        expect_workers('4')
+        for index in range(2):
+            send(clients[index], 'game', type='playerReconnect', instance_id=match,
+                 room_id=room, private_updates=True)
+            check(until(index, lambda k, d: k == 'reconnectResponse')['accepted'], 'resume')
+            production[index] = None
+            previous = len(maps[index])
+            until(index, lambda k, d: production[index] and len(maps[index]) > previous)
+        check(workers_match('4'), 'lost replacement on reconnect')
+        check(any(t.get('occupied') and all(t[k] == site[k] for k in site)
+                  for t in maps[0][-1]['tiles']), 'missing occupied crop')
+        action('recallProduction', 4)
+        expect_workers(None)
+        print('PASS private production assignment, sequence reuse, replacement, reconnect and recall',
+              flush=True)
+        return
+
     initial = exploration[0]
     check(initial['mode'] == 'random' and initial['interval_ms'] == 10000 and
           initial['population'] == 1, 'initial scout clock')
@@ -566,6 +629,7 @@ if __name__ == '__main__':
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument('--food-debt', action='store_true', help='observe private upkeep and arrears through six cycles')
     modes.add_argument('--resource-events', action='store_true', help='watch both clients through the first real fog reset')
+    modes.add_argument('--production', action='store_true', help='exercise private worker assignments')
     modes.add_argument('--recruitment', action='store_true', help='exercise private views and timed recruitment')
     modes.add_argument('--memory-crash', action='store_true', help='kill Game and verify Room releases the lost match')
     modes.add_argument('--recovery',action='store_true',help='inject Game crashes and a Room outage')
@@ -573,7 +637,7 @@ if __name__ == '__main__':
     ENV.update(TEST_STATE_MODE='checkpoint' if args.recovery else 'memory',
                TEST_DURATION='90s' if args.memory_crash else ('12s' if args.recovery else '5s'),
                TEST_IDLE='90s' if args.recovery or args.memory_crash else '10s')
-    if args.resource_events or args.food_debt:
+    if args.resource_events or args.food_debt or args.production:
         args.recruitment = True
     if args.recruitment:
         ENV.update(TEST_DURATION='0s', TEST_IDLE='5m' if args.resource_events or args.food_debt else '30s', TEST_RECRUITMENT_INTERVAL='1s')

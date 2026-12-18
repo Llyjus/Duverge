@@ -145,7 +145,7 @@ func TestPhase3BViews(t *testing.T) {
 			out := make(chan instance.Delivery, 10)
 			enable := func() { i.EnableViews("a", "g", func(d instance.Delivery) { out <- d }); synctest.Wait() }
 			enable()
-			if len(out) != 5 || (<-out).Topic != "mapSnapshot" || (<-out).Topic != "explorationUpdate" || (<-out).Topic != "survivalUpdate" {
+			if len(out) != 6 || (<-out).Topic != "mapSnapshot" || (<-out).Topic != "explorationUpdate" || (<-out).Topic != "survivalUpdate" || (<-out).Topic != "productionUpdate" {
 				t.Fatal("missing initial map or private views", len(out))
 			}
 			<-out
@@ -173,7 +173,7 @@ func TestPhase3BViews(t *testing.T) {
 			_, err := i.Reconnect("g", "a")
 			must3b(t, err)
 			enable()
-			if len(out) != 5 || (<-out).Topic != "mapSnapshot" || (<-out).Topic != "explorationUpdate" || (<-out).Topic != "survivalUpdate" {
+			if len(out) != 6 || (<-out).Topic != "mapSnapshot" || (<-out).Topic != "explorationUpdate" || (<-out).Topic != "survivalUpdate" || (<-out).Topic != "productionUpdate" {
 				t.Fatal("missing replay")
 			}
 		})

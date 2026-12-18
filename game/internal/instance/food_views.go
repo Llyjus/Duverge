@@ -32,34 +32,48 @@ func (i *GameInstance) foodFields(user string, allowed visibility.Mask, fields m
 			}
 		}
 	}
-	if allowed&visibility.FoodProduction == 0 {
+	if allowed&(visibility.FoodProduction|visibility.OreProduction) == 0 {
 		return
 	}
 	prod := i.productionFor(user)
 	var l production.Ledger
-	factors := slices.Collect(maps.Values(prod.Modifiers))
+	reserves := map[int]int64{}
 	for n, w := range i.private.Events.Sites {
-		if w.OwnerID != user || !i.board.Tiles[n].InfiniteCrop || !i.knowledge[user].Fog.CanUse(i.board, i.position(n)) {
+		if w.OwnerID != user || !i.knowledge[user].Fog.CanUse(i.board, i.position(n)) {
 			continue
 		}
-		mods := factors
-		if pct, ok := prod.TilePercent[n]; ok {
-			mods = append(mods, pct)
+		id, base, left := resourceAt(i.board.Tiles[n], prod.Rates)
+		if id == economy.Food && allowed&visibility.FoodProduction == 0 || id != economy.Food && allowed&visibility.OreProduction == 0 {
+			continue
 		}
-		if pct, ok := prod.Efficiency[w.CharacterID]; ok {
-			mods = append(mods, pct)
-		}
-		if err := l.Add(n, economy.Food, prod.Rates.Food, prod.Interval, prod.Interval, mods...); err != nil {
+		reserves[n] = left
+		if err := l.Add(n, id, base, prod.Interval, prod.Interval, prod.factors(n, w.CharacterID)...); err != nil {
 			return
 		}
 	}
-	amounts, err := l.Settle(nil)
+	amounts, err := l.Settle(reserves)
 	if err != nil {
 		return
 	}
-	var total int64
-	for _, n := range amounts {
-		total += n
+	totals := map[economy.ID]int64{}
+	for n, q := range amounts {
+		id, _, _ := resourceAt(i.board.Tiles[n], prod.Rates)
+		totals[id] += q
 	}
-	fields["food_production"] = foodRate{total, prod.Interval.Milliseconds()}
+	if allowed&visibility.FoodProduction != 0 {
+		fields["food_production"] = foodRate{totals[economy.Food], prod.Interval.Milliseconds()}
+	}
+	if allowed&visibility.OreProduction != 0 {
+		fields["ore_production"] = map[string]foodRate{"origin_ore": {totals[economy.OriginOre], prod.Interval.Milliseconds()}, "crystal_ore": {totals[economy.CrystalOre], prod.Interval.Milliseconds()}}
+	}
+}
+func (s productionState) factors(n int, id string) []int {
+	mods := slices.Collect(maps.Values(s.Modifiers))
+	if pct, ok := s.TilePercent[n]; ok {
+		mods = append(mods, pct)
+	}
+	if pct, ok := s.Efficiency[id]; ok {
+		mods = append(mods, pct)
+	}
+	return mods
 }

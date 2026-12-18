@@ -19,6 +19,7 @@ const (
 )
 
 type siteEdit struct {
+	sequence uint64
 	kind     siteAction
 	id       string
 	from, to tile.Position
@@ -165,6 +166,12 @@ func (i *GameInstance) editSiteLocked(user string, edit siteEdit) error {
 				return err
 			}
 			i.beginSite(user, i.cell(to), now)
+		}
+		if edit.sequence != 0 {
+			route := i.players[user]
+			route.Sequence = edit.sequence
+			i.players[user] = route
+			i.revision++
 		}
 		return nil
 	})

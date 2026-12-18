@@ -12,6 +12,14 @@ import (
 )
 
 func TestPhase4DSurvivalRouting(t *testing.T) {
+	testPersonalRouting(t, "survivalUpdate")
+}
+
+func TestPhase5CProductionRouting(t *testing.T) {
+	testPersonalRouting(t, "productionUpdate")
+}
+
+func testPersonalRouting(t *testing.T, topic string) {
 	m := connection.NewConnectionManager()
 	c := &gameclient.Client{}
 	tcpgame.Bind(m, nil, c)
@@ -19,7 +27,7 @@ func TestPhase4DSurvivalRouting(t *testing.T) {
 	b := openViewSocket(t, m, "b", true)
 	legacy := openViewSocket(t, m, "legacy", false)
 	update := func(user string, rev int) *pb.Broadcast {
-		return &pb.Broadcast{InstanceId: "m", Topic: "survivalUpdate", TargetUserIds: []string{user}, Payload: []byte(fmt.Sprintf(`{"viewer_id":%q,"revision":%d,"water":{"status":"searching"}}`, user, rev))}
+		return &pb.Broadcast{InstanceId: "m", Topic: topic, TargetUserIds: []string{user}, Payload: []byte(fmt.Sprintf(`{"viewer_id":%q,"revision":%d}`, user, rev))}
 	}
 	for _, users := range [][]string{nil, {"b"}, {"a", "b"}} {
 		msg := update("a", 10)
@@ -56,7 +64,7 @@ func TestPhase4DSurvivalRouting(t *testing.T) {
 	b.empty(t)
 	a.session.QueueJoin([]byte("resume"), "m", true)
 	c.OnBroadcast(update("a", 4))
-	if string(a.read(t)) != "resume" || !bytes.Contains(a.read(t), []byte("survivalUpdate")) {
+	if string(a.read(t)) != "resume" || !bytes.Contains(a.read(t), []byte(topic)) {
 		t.Fatal("missing reconnect snapshot")
 	}
 	a.session.QueueJoin([]byte("legacy"), "m", false)

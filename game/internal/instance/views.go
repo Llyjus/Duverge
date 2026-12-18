@@ -78,6 +78,7 @@ func (i *GameInstance) viewLocked(viewer, target string, now time.Time) View {
 	group("population", visibility.MilitaryPopulation, names, []int64{int64(pop.Military), int64(pop.Production), int64(pop.Exploration)})
 	group("power", visibility.MilitaryPower, names, []int64{int64(pow.Military.Effective), int64(pow.Production.Effective), int64(pow.Exploration.Effective)})
 	if viewer != target {
+		i.workerFields(viewer, target, allowed, fields)
 		state := i.private.Life[target].State
 		if allowed&visibility.WaterStatus != 0 {
 			fields["water_status"] = state.Name()
@@ -150,6 +151,7 @@ func (i *GameInstance) publish(d *dispatch) {
 	}
 	sent := map[pair]fingerprint{}
 	sentMaps := map[string]sentMap{}
+	sentProduction := map[string]productionKey{}
 	sentSurvival := map[string]survivalKey{}
 	sentExploration := map[string]explorationKey{}
 	for {
@@ -173,6 +175,7 @@ func (i *GameInstance) publish(d *dispatch) {
 			i.publishMap(d, viewer, sentMaps)
 			i.publishExploration(d, viewer, sentExploration)
 			i.publishSurvival(d, viewer, sentSurvival)
+			i.publishProduction(d, viewer, sentProduction)
 		}
 		for _, p := range pairs {
 			i.mu.RLock()

@@ -34,7 +34,10 @@ const (
 	FoodDebt
 	FoodConsumption
 	FoodProduction
-	All = FoodProduction*2 - 1
+	OreProduction
+	WorkerAssignments
+	WorkerEfficiency
+	All = WorkerEfficiency*2 - 1
 )
 
 type Kind string

@@ -26,6 +26,7 @@ const (
 )
 
 type TileView struct {
+	Occupied     bool           `json:"occupied,omitempty"`
 	WaterKind    tile.WaterKind `json:"water_kind,omitempty"`
 	X            int            `json:"x"`
 	Y            int            `json:"y"`
@@ -124,7 +125,7 @@ func (f *Fog) Knowledge(p tile.Position) Knowledge {
 
 func (f *Fog) view(i int, t tile.Tile, k Knowledge) TileView {
 	p, _ := f.Relative(f.position(i))
-	return TileView{X: p.X, Y: p.Y, Knowledge: k, Terrain: t.Terrain, WaterKind: t.Kind(), Building: t.Building, InfiniteCrop: t.InfiniteCrop, OriginOre: t.Mine.OriginOre, CrystalOre: t.Mine.CrystalOre}
+	return TileView{Occupied: k == Scouted && t.Occupant.CharacterID != "", X: p.X, Y: p.Y, Knowledge: k, Terrain: t.Terrain, WaterKind: t.Kind(), Building: t.Building, InfiniteCrop: t.InfiniteCrop, OriginOre: t.Mine.OriginOre, CrystalOre: t.Mine.CrystalOre}
 }
 
 func (f *Fog) Tiles(b *world.Map) []TileView {

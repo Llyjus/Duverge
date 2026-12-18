@@ -2,6 +2,7 @@ package grpc
 
 import (
 	"game/internal/instance"
+	"game/internal/production"
 	pb "game/proto/gateway/gen"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -43,7 +44,9 @@ func (h *GameHandler) player(s *GatewayStream, m *pb.GatewayMessage) error {
 		id = a.InstanceId
 		i, err := h.instances.GetInstance(id)
 		if err == nil {
-			if a.ActionType == "explore" {
+			if production.IsAction(a.ActionType) {
+				update, err = i.ProductionAction(s.gatewayID, a.UserId, a.Sequence, a.ActionType, a.Payload)
+			} else if a.ActionType == "explore" {
 				update, err = i.Explore(s.gatewayID, a.UserId, a.Sequence, a.Payload)
 			} else if a.ActionType == "assignWater" {
 				update, err = i.AssignWater(s.gatewayID, a.UserId, a.Sequence, a.Payload)
