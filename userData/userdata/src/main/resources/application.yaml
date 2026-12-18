@@ -20,9 +20,23 @@ spring:
       # Jakarta Persistence query timeout is in milliseconds.
       jakarta.persistence.query.timeout: ${MYSQL_QUERY_TIMEOUT_MS:3000}
 
+  ssl:
+    bundle:
+      pem:
+        service:
+          keystore:
+            certificate: file:/run/service/cert.pem
+            private-key: file:/run/service/key.pem
+          truststore:
+            certificate: file:/run/service/ca.pem
+
   grpc:
     server:
       port: 26529
+      ssl:
+        enabled: true
+        bundle: service
+        client-auth: REQUIRE
 
   data:
     redis:

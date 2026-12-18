@@ -8,6 +8,7 @@ import (
 
 	authservice "gateway/internal/service/auth"
 	"gateway/internal/service/tcp/connection"
+	"gateway/internal/service/tcp/protocol"
 )
 
 // HandleConnection coordinates one persistent TCP session: deadlines, framed
@@ -34,6 +35,8 @@ func HandleConnection(
 	)
 	unauthenticatedDeadline := time.Now().Add(timeouts.Unauthenticated)
 
+	frames := bucket{tokens: 100, last: time.Now()}
+	chats := bucket{tokens: 6, last: time.Now()}
 	for {
 		readDeadline := time.Now().Add(timeouts.Idle)
 		if !session.AuthStatus && unauthenticatedDeadline.Before(readDeadline) {
@@ -45,6 +48,11 @@ func HandleConnection(
 		}
 
 		msg, err := DecodeMessage(session.Conn)
+		now := time.Now()
+		if !frames.allow(now, 60, 100) || (err == nil && msg.Type == "chat" && !chats.allow(now, 3, 6)) {
+			_ = processor.writer.Error(protocol.ErrCodeRateLimited, "消息发送过快")
+			return
+		}
 		if err != nil {
 			if processor.HandleDecodeError(err) {
 				continue
@@ -56,4 +64,20 @@ func HandleConnection(
 			return
 		}
 	}
+}
+
+// Each bucket is owned by the connection's single read loop.
+type bucket struct {
+	tokens float64
+	last   time.Time
+}
+
+func (b *bucket) allow(now time.Time, rate, burst float64) bool {
+	b.tokens = min(burst, b.tokens+now.Sub(b.last).Seconds()*rate)
+	b.last = now
+	if b.tokens < 1 {
+		return false
+	}
+	b.tokens--
+	return true
 }

@@ -12,7 +12,7 @@ import (
 )
 
 func HandleChat(
-	userID string,
+	sender *connection.Session,
 	manager *connection.ConnectionManager,
 	redisClient *redis.Client,
 	ctx context.Context,
@@ -57,7 +57,7 @@ func HandleChat(
 			manager,
 			ctx,
 			roomMsg.RoomID,
-			userID,
+			sender,
 			roomMsg.Type,
 			roomMsg.Content)
 
@@ -78,7 +78,7 @@ func HandleChat(
 
 		return privateChat(
 			manager,
-			userID,
+			sender.UserID,
 			privateMsg.To,
 			privateMsg.Type,
 			privateMsg.Content)

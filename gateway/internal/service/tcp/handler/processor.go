@@ -175,7 +175,7 @@ func (d tcpDispatcher) Dispatch(ctx context.Context, session *connection.Session
 	switch msg.Type {
 	case "chat":
 		log.Printf("[TCP] received chat message from %s", session.UserID)
-		err := chat.HandleChat(session.UserID, d.manager, d.redisClient, ctx, msg.Data)
+		err := chat.HandleChat(session, d.manager, d.redisClient, ctx, msg.Data)
 		if err != nil {
 			log.Printf("[TCP] failed to handle chat message: %v", err)
 			code, detail := mapChatError(err)

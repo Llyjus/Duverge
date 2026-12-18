@@ -132,6 +132,8 @@ Optional overrides are `JWT_ISSUER` (default `gateway`), `JWT_AUDIENCE` (default
 Start all application and monitoring services:
 
 ```bash
+# Once before first launch, with Python 3 and OpenSSL 3+
+python3 scripts/service_certs.py
 docker compose up -d --build
 docker compose ps
 ```
@@ -717,3 +719,11 @@ cd userData/userdata
 ## License
 
 MIT License: see [LICENSE](LICENSE).
+
+### Internal transport and TCP limits
+
+Only Gateway ports 26526 and 26527 are exposed externally. Management and monitoring ports bind to loopback. Access Redis and MySQL via Compose, e.g. `docker compose exec redis redis-cli`. The shared network must remain trusted because Redis has no authentication.
+
+Gateway verifies the DNS name of each gRPC server (Room, Game, UserData). Servers require a client certificate from a separate CA dedicated to Gateway. Each service mounts only its own directory read-only. The local certificate generator refuses to overwrite `.duverge-tls` and discards the CA keys. Before the 365-day certificates expire, stop services, move the directory aside, regenerate and recreate all four containers. Use managed certificates in production. Go services accept SERVICE_TLS_DIR for local runs. The default PEM directory for all services is /run/service.
+
+Each TCP connection allows 60 frames/s with a burst of 100, including unauthenticated frames. Chat also allows 3/s with a burst of 6. Exceeding either limit returns RATE_LIMITED and closes the socket. Room chat checks active connection ownership, room status and online membership before broadcasting. Failed authorization returns FORBIDDEN. Both Docker match suites generate temporary credentials and exercise these controls.

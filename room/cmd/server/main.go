@@ -2,7 +2,10 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"fmt"
+	"google.golang.org/grpc/credentials"
 	"net"
 	"net/http"
 	"os"
@@ -59,7 +62,11 @@ func main() {
 	}()
 
 	// gRPC server
-	grpcServer := grpc.NewServer()
+	creds, err := gatewayCredentials()
+	if err != nil {
+		panic(err)
+	}
+	grpcServer := grpc.NewServer(grpc.Creds(creds))
 
 	// Room RPC server
 	roomServer := server.NewRoomServer(redisClient)
@@ -88,4 +95,24 @@ func main() {
 	grpcServer.GracefulStop()
 
 	fmt.Println("Room server stopped")
+}
+
+func gatewayCredentials() (credentials.TransportCredentials, error) {
+	dir := os.Getenv("SERVICE_TLS_DIR")
+	if dir == "" {
+		dir = "/run/service"
+	}
+	cert, err := tls.LoadX509KeyPair(dir+"/cert.pem", dir+"/key.pem")
+	if err != nil {
+		return nil, err
+	}
+	pem, err := os.ReadFile(dir + "/ca.pem")
+	if err != nil {
+		return nil, err
+	}
+	clients := x509.NewCertPool()
+	if !clients.AppendCertsFromPEM(pem) {
+		return nil, fmt.Errorf("invalid Gateway CA")
+	}
+	return credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS12, ClientCAs: clients, ClientAuth: tls.RequireAndVerifyClientCert, Certificates: []tls.Certificate{cert}}), nil
 }

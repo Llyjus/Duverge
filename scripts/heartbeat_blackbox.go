@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
@@ -10,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"strconv"
 	"strings"
 	"time"
@@ -124,25 +124,8 @@ func heartbeat(client *tcpClient, label string) {
 }
 
 func seedStatus(userID string) error {
-	conn, err := net.DialTimeout("tcp", "127.0.0.1:6379", 5*time.Second)
-	if err != nil {
-		return err
-	}
-	defer conn.Close()
 	value := fmt.Sprintf(`{"user_id":%q,"status":"in_lobby"}`, userID)
-	command := fmt.Sprintf("*3\r\n$3\r\nSET\r\n$%d\r\nuser_status:%s\r\n$%d\r\n%s\r\n",
-		len(userID)+12, userID, len(value), value)
-	if _, err := io.WriteString(conn, command); err != nil {
-		return err
-	}
-	response, err := bufio.NewReader(conn).ReadString('\n')
-	if err != nil {
-		return err
-	}
-	if !strings.HasPrefix(string(response), "+OK") {
-		return fmt.Errorf("redis SET failed: %s", response)
-	}
-	return nil
+	return exec.Command("docker", "compose", "exec", "-T", "redis", "redis-cli", "-e", "SET", "user_status:"+userID, value).Run()
 }
 
 func chat(client *tcpClient, message any, label string) {

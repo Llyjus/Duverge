@@ -46,8 +46,16 @@ func launchTimedGame(t *testing.T, duration string) string {
 	if err := os.WriteFile(config, []byte(contents), 0600); err != nil {
 		t.Fatal(err)
 	}
+	certs := filepath.Join(dir, "tls")
+	issue := exec.Command("python3", "-B", "-c", "from service_certs import generate, Path; import sys; generate(Path(sys.argv[1]))", certs)
+	issue.Dir = "../../../scripts"
+	if out, err := issue.CombinedOutput(); err != nil {
+		t.Fatalf("issue certificates: %v %s", err, out)
+	}
+	t.Setenv("TEST_TLS_GAME", addr)
+	t.Setenv("SERVICE_TLS_DIR", filepath.Join(certs, "gateway"))
 	cmd := exec.Command(bin)
-	cmd.Env = append(os.Environ(), "GAME_CONFIG="+config, "GAME_MATCH_DURATION="+duration)
+	cmd.Env = append(os.Environ(), "SERVICE_TLS_DIR="+filepath.Join(certs, "game"), "GAME_CONFIG="+config, "GAME_MATCH_DURATION="+duration)
 	cmd.Stderr = os.Stderr
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)

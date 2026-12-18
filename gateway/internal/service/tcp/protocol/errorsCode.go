@@ -3,6 +3,7 @@ package protocol
 const (
 	ErrCodeInvalidMessage  = "INVALID_MESSAGE"
 	ErrCodeUnauthenticated = "UNAUTHENTICATED"
+	ErrCodeRateLimited     = "RATE_LIMITED"
 	ErrCodeForbidden       = "FORBIDDEN"
 	ErrCodeNotFound        = "NOT_FOUND"
 	ErrCodeInternal        = "INTERNAL_ERROR"

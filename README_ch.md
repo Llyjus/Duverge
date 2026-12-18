@@ -141,6 +141,8 @@ JWT_SECRET=替换为至少 32 字节的随机密钥
 
 ```bash
 # 首次启动或代码/Dockerfile 改动后
+# 首次启动前生成本地开发证书，需要 Python 3 和 OpenSSL 3+
+python3 scripts/service_certs.py
 docker compose up -d --build
 
 # 查看状态
@@ -1301,3 +1303,11 @@ cd userData/userdata
 ## License
 
 本项目使用 [MIT License](LICENSE)。
+
+### 内部通信与 TCP 限流
+
+Compose 仅对外发布 Gateway 的 26526 和 26527。管理界面和监控端口仅绑定本机。Redis 和 MySQL 通过 Compose 内网访问，可使用 `docker compose exec redis redis-cli`。共享内网中的容器仍须可信，Redis 没有启用认证。
+
+Gateway 与 Room、Game、UserData 之间的 gRPC 强制双向 TLS。Gateway 校验服务 DNS 名，服务端只信任专门签发 Gateway 证书的客户端 CA。每个容器只读挂载自己的证书目录。开发脚本不会覆盖已有的 `.duverge-tls`，签发后销毁 CA 私钥。证书有效期 365 天，更新时停服并移走旧目录，重新生成后重建四个容器。生产环境请使用受管证书。Go 服务本地启动时可将 SERVICE_TLS_DIR 指向对应子目录，默认路径为 /run/service。UserData 默认从 /run/service 加载 PEM 文件。
+
+每条 TCP 连接每秒恢复 60 条消息额度，上限 100 条。聊天另有每秒 3 条、上限 6 条的额度。认证前的消息也计入。超限返回 RATE_LIMITED 并断开。房间聊天校验当前连接归属、用户所在房间和在线成员列表，拒绝时返回 FORBIDDEN。运行 `python3 scripts/match_e2e.py` 和 `python3 scripts/match_e2e.py --recovery` 验证，测试自动生成临时证书。

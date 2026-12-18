@@ -2,12 +2,11 @@ package chat
 
 import (
 	"context"
-	"errors"
-	"fmt"
+	"encoding/json"
+	"slices"
 
 	"github.com/redis/go-redis/v9"
 
-	auth "gateway/internal/service/auth"
 	connection "gateway/internal/service/tcp/connection"
 	protocol "gateway/internal/service/tcp/protocol"
 
@@ -20,25 +19,41 @@ func roomChat(
 	manager *connection.ConnectionManager,
 	ctx context.Context,
 	roomID string,
-	userID string,
+	sender *connection.Session,
 	message_type string,
 	content string,
 ) error {
 
-	// get the room members
-	getRoomMembers, err := getRoomMembers(
-		redisClient,
-		roomID,
-		ctx)
+	// Authorize and select recipients from one Redis snapshot.
+	userID := sender.UserID
+	values, err := redisClient.MGet(ctx, "room:"+roomID, "session_account:"+userID, "user_status:"+userID).Result()
 	if err != nil {
-		if errors.Is(err, redis.Nil) {
-			return fmt.Errorf("room %s: %w", roomID, protocol.ErrNotFound)
-		}
 		return err
 	}
+	raw, ok := values[0].(string)
+	statusJSON, hasStatus := values[2].(string)
+	if !ok || !hasStatus || sender.ConnectionID == "" || values[1] != "session:"+sender.ConnectionID {
+		return protocol.ErrForbidden
+	}
+	var room struct {
+		ID      string   `json:"roomId"`
+		Members []string `json:"userIds"`
+		Offline []string `json:"disconnectedUserIds"`
+	}
+	var status struct {
+		Room       string `json:"room_id"`
+		Connection string `json:"connection_status"`
+	}
+	if json.Unmarshal([]byte(raw), &room) != nil || json.Unmarshal([]byte(statusJSON), &status) != nil ||
+		room.ID != roomID || status.Room != roomID || status.Connection == "disconnected" ||
+		!slices.Contains(room.Members, userID) || slices.Contains(room.Offline, userID) {
+		return protocol.ErrForbidden
+	}
 
-	// send the message to each member
-	for _, memberID := range getRoomMembers {
+	for _, memberID := range room.Members {
+		if slices.Contains(room.Offline, memberID) {
+			continue
+		}
 		session, ok := manager.Get(memberID)
 		if !ok {
 			continue
@@ -63,21 +78,4 @@ func roomChat(
 		}
 	}
 	return nil
-}
-
-func getRoomMembers(
-	redisClient *redis.Client,
-	roomID string,
-	ctx context.Context,
-) ([]string, error) {
-
-	if userIDs, err := auth.GetUserIDsFromRoomID(
-		redisClient,
-		ctx,
-		roomID,
-	); err != nil {
-		return nil, err
-	} else {
-		return userIDs, nil
-	}
 }

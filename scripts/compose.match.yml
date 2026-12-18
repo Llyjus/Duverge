@@ -17,6 +17,7 @@ services:
     image: redis:latest
     tmpfs: [/data]
   userdata:
+    volumes: ["${TEST_CERTS:?}/userdata:/run/service:ro"]
     build: ../userData
     environment:
       MYSQL_DATABASE: duverge
@@ -26,14 +27,17 @@ services:
       mysql: {condition: service_healthy}
       redis: {condition: service_started}
   room:
+    volumes: ["${TEST_CERTS:?}/room:/run/service:ro"]
     build: ../room
     environment: {REDIS_ADDR: "redis:6379", ROOM_ORPHAN_GRACE: "4s"}
     depends_on: [redis]
   game:
+    volumes: ["${TEST_CERTS:?}/game:/run/service:ro"]
     build: ../game
     depends_on: [redis]
     environment: {GAME_MATCH_DURATION: "${TEST_DURATION:-5s}", GAME_REDIS_ADDR: "redis:6379"}
   gateway:
+    volumes: ["${TEST_CERTS:?}/gateway:/run/service:ro", "./probe.go:/tmp/probe.go:ro"]
     build: ../gateway
     ports: ["127.0.0.1::26526", "127.0.0.1::26527"]
     environment:

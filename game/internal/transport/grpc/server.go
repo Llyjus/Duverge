@@ -2,11 +2,15 @@ package grpc
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"game/internal/instance"
+	"google.golang.org/grpc/credentials"
 	"log/slog"
 	"net"
+	"os"
 	"strconv"
 	"time"
 
@@ -18,13 +22,18 @@ import (
 const gracefulShutdownTimeout = 10 * time.Second
 
 type Server struct {
-	server  *grpcserver.Server
-	address string
-	logger  *slog.Logger
+	startupErr error
+	server     *grpcserver.Server
+	address    string
+	logger     *slog.Logger
 }
 
 func NewServer(cfg config.GRPCConfig, logger *slog.Logger, completions *CompletionStreams, managers ...*instance.Manager) *Server {
-	server := grpcserver.NewServer()
+	creds, err := gatewayCredentials()
+	if err != nil {
+		return &Server{startupErr: err}
+	}
+	server := grpcserver.NewServer(grpcserver.Creds(creds))
 	gamev1.RegisterGameServiceServer(server, NewGameHandler(logger, completions, managers...))
 	return &Server{
 		server:  server,
@@ -35,6 +44,9 @@ func NewServer(cfg config.GRPCConfig, logger *slog.Logger, completions *Completi
 
 // Serve listens until the context is canceled or the gRPC server exits.
 func (s *Server) Serve(ctx context.Context) error {
+	if s.startupErr != nil {
+		return s.startupErr
+	}
 	listener, err := net.Listen("tcp", s.address)
 	if err != nil {
 		return fmt.Errorf("listen on %s: %w", s.address, err)
@@ -78,4 +90,24 @@ func (s *Server) Serve(ctx context.Context) error {
 		}
 		return nil
 	}
+}
+
+func gatewayCredentials() (credentials.TransportCredentials, error) {
+	dir := os.Getenv("SERVICE_TLS_DIR")
+	if dir == "" {
+		dir = "/run/service"
+	}
+	cert, err := tls.LoadX509KeyPair(dir+"/cert.pem", dir+"/key.pem")
+	if err != nil {
+		return nil, err
+	}
+	pem, err := os.ReadFile(dir + "/ca.pem")
+	if err != nil {
+		return nil, err
+	}
+	clients := x509.NewCertPool()
+	if !clients.AppendCertsFromPEM(pem) {
+		return nil, fmt.Errorf("invalid Gateway CA")
+	}
+	return credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS12, ClientCAs: clients, ClientAuth: tls.RequireAndVerifyClientCert, Certificates: []tls.Certificate{cert}}), nil
 }

@@ -1,5 +1,6 @@
 services:
   gateway:
+    volumes: ["./.duverge-tls/gateway:/run/service:ro"]
     build: ./gateway
     container_name: gateway
     ports:
@@ -32,6 +33,7 @@ services:
       - HTTP_IDEMPOTENCY_HMAC_KEY=${HTTP_IDEMPOTENCY_HMAC_KEY:-${MYSQL_PASSWORD}}
 
   game:
+    volumes: ["./.duverge-tls/game:/run/service:ro"]
     build: ./game
     container_name: game
     restart: on-failure
@@ -45,10 +47,9 @@ services:
       - game-net
 
   room:
+    volumes: ["./.duverge-tls/room:/run/service:ro"]
     build: ./room
     container_name: room
-    ports:
-      - "26528:26528"
     expose:
       - "9091"
     networks:
@@ -60,6 +61,7 @@ services:
       - redis
 
   userdata:
+    volumes: ["./.duverge-tls/userdata:/run/service:ro"]
     build:
       context: ./userData
       dockerfile: Dockerfile
@@ -81,7 +83,6 @@ services:
       USERDATA_PASSWORD_HASH_ACQUIRE_TIMEOUT: ${USERDATA_PASSWORD_HASH_ACQUIRE_TIMEOUT:-5s}
       USERDATA_PASSWORD_HASH_MAX_WAITERS: ${USERDATA_PASSWORD_HASH_MAX_WAITERS:-100}
     ports:
-      - "26529:26529"
       - "127.0.0.1:9091:9091"
     expose:
       - "9091"
@@ -103,8 +104,6 @@ services:
       MYSQL_PASSWORD: ${MYSQL_PASSWORD}
     volumes:
       - ./mysql/data:/var/lib/mysql
-    ports:
-      - "3306:3306"
     networks:
       - game-net
     healthcheck:
@@ -118,7 +117,7 @@ services:
     image: adminer
     container_name: adminer
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     networks:
       - game-net
 
@@ -128,8 +127,6 @@ services:
     command: ["redis-server", "--appendonly", "yes"]
     volumes:
       - redis_data:/data
-    ports:
-      - "6379:6379"
     networks:
       - game-net
 
@@ -137,7 +134,7 @@ services:
     image: redislabs/redisinsight:latest
     container_name: redisinsight
     ports:
-      - "5540:5540"
+      - "127.0.0.1:5540:5540"
     volumes:
       - redisinsight_data:/data
     networks:

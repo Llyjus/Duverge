@@ -5,8 +5,8 @@ import (
 	"gateway/internal/client/retry"
 	gen "gateway/proto/room/gen"
 
+	"gateway/internal/client/transport"
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
 )
 
 type Client struct {
@@ -24,10 +24,7 @@ func NewClient(addr string) (*Client, error) {
 }
 
 func NewClientWithRetryPolicy(addr string, policy retry.Policy) (*Client, error) {
-	conn, err := grpc.NewClient(
-		addr,
-		grpc.WithTransportCredentials(insecure.NewCredentials()),
-	)
+	conn, err := transport.Dial(addr, "room")
 	if err != nil {
 		return nil, err
 	}

@@ -12,10 +12,10 @@ import (
 	gamev1 "gateway/proto/game/gen"
 	roomv1 "gateway/proto/room/gen"
 
+	"gateway/internal/client/transport"
 	"github.com/google/uuid"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -47,7 +47,7 @@ func NewClient(address, gatewayID string, rooms RoomEndGame, logger *slog.Logger
 			gatewayID = uuid.NewString()
 		}
 	}
-	conn, err := grpc.NewClient(address, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	conn, err := transport.Dial(address, "game")
 	if err != nil {
 		return nil, fmt.Errorf("create Game gRPC client: %w", err)
 	}

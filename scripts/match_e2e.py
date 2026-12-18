@@ -1,5 +1,7 @@
 """Disposable six-service Docker test. Run with python3 scripts/match_e2e.py."""
 import argparse
+import tempfile
+from service_certs import generate
 import json
 import os
 from pathlib import Path
@@ -67,6 +69,12 @@ def receive(conn, kind):
     n, = struct.unpack('!I', read(4))
     check(0 < n <= 65536, 'invalid frame size')
     msg = json.loads(read(n))
+    if kind == 'error':
+        check(not msg['success'], msg)
+        return msg['data']['error_code']
+    if kind == 'chat':
+        check(msg['type'] == 'chat', msg)
+        return msg['data']
     if kind == 'response':
         check(msg['type'] == kind and msg['success'], msg)
         return msg.get('data')
@@ -88,7 +96,16 @@ def play(stack, recovery=False):
         receive(conn, 'response')
         clients.append(conn)
     room = post('/room/user', dict(type='createRoom'), tokens[0])['roomId']
+    chat = dict(room_id=room, type='text', content='hello')
+    send(clients[1], 'chat', type='room', data=chat)
+    check(receive(clients[1], 'error') == 'FORBIDDEN', 'outsider accepted')
     check(post('/room/room', dict(type='joinRoom', roomId=room), tokens[1])['result'], 'join')
+    send(clients[1], 'chat', type='room', data=chat)
+    for c in clients:
+        message = receive(c, 'chat')
+        check(message['sender_id'] == names[1] and message['content'] == 'hello', message)
+    receive(clients[1], 'response')
+    print('PASS room authorization and broadcast', flush=True)
     print('PASS two real logins, TCP auth and room', room, flush=True)
     if recovery:
         return recovery_cases(room, names, tokens, clients)
@@ -327,6 +344,9 @@ if __name__ == '__main__':
     args = parser.parse_args()
     ENV.update(TEST_DURATION='12s' if args.recovery else '5s',
                TEST_IDLE='90s' if args.recovery else '10s')
+    certs = tempfile.TemporaryDirectory()
+    ENV['TEST_CERTS'] = str(Path(certs.name) / 'tls')
+    generate(Path(ENV['TEST_CERTS']))
     print('Starting', PROJECT,flush=True)
     try:
         compose('up','-d','--build','--quiet-build')
@@ -336,10 +356,40 @@ if __name__ == '__main__':
             logs = compose('logs','--no-color','userdata',capture=True)
             if 'Started ' in logs and 'Application in ' in logs:
                 break
+            if 'APPLICATION FAILED TO START' in logs:
+                raise RuntimeError('UserData startup failed')
             time.sleep(1)
         else:
             raise RuntimeError('UserData did not start')
+        for service in ('room', 'game', 'userdata', 'mysql', 'redis'):
+            cid = compose('ps', '-q', service, capture=True).strip()
+            bindings = subprocess.check_output(['docker', 'inspect', '-f',
+                '{{json .HostConfig.PortBindings}}', cid], text=True)
+            check(not json.loads(bindings), service + ' published a port')
+        compose('exec', '-T', 'gateway', 'go', 'run', '/tmp/probe.go')
+        with socket.create_connection(('127.0.0.1', tcp), timeout=5) as flood:
+            for _ in range(8):
+                send(flood, 'chat')
+                if receive(flood, 'error') == 'RATE_LIMITED':
+                    break
+            else:
+                raise AssertionError('chat flood accepted')
+            check(not flood.recv(1), 'throttled connection still open')
+        with socket.create_connection(('127.0.0.1', tcp), timeout=5) as flood:
+            body = b'{"version":"1.0","type":"heartbeat","data":{}}'
+            flood.sendall((struct.pack('!I', len(body)) + body) * 100)
+            for i in range(220):
+                if i >= 100:
+                    send(flood, 'heartbeat')
+                if receive(flood, 'error') == 'RATE_LIMITED':
+                    break
+            else:
+                raise AssertionError('frame flood accepted')
+        print('PASS port isolation and TCP throttling', flush=True)
         with ExitStack() as stack:
             play(stack,args.recovery)
+    except Exception:
+        print(compose('logs', '--tail', '35', 'userdata', 'gateway', capture=True))
+        raise
     finally:
         compose('down','--volumes','--rmi','local','--timeout','4')
