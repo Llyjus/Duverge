@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"room/internal/entity"
+	"room/internal/message"
 	"room/internal/operation"
 
 	redis "github.com/redis/go-redis/v9"
@@ -12,7 +13,18 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-func HandleDisconnect(ctx context.Context, client *redis.Client, userID, sessionID string) error {
+func HandleDisconnect(ctx context.Context, client *redis.Client, userID, sessionID string, messageIDs ...string) error {
+	messageID := ""
+	if len(messageIDs) > 0 {
+		messageID = messageIDs[0]
+	}
+	ownerToken := message.OwnerTokenFromIDs(messageIDs)
+	completeNoop := func() error {
+		if messageID == "" {
+			return nil
+		}
+		return operation.CompleteMessageNoop(ctx, client, messageID, ownerToken)
+	}
 	if userID == "" || sessionID == "" {
 		return status.Error(codes.InvalidArgument, "user_id and session_id are required")
 	}
@@ -21,7 +33,7 @@ func HandleDisconnect(ctx context.Context, client *redis.Client, userID, session
 		return err
 	}
 	if !currentSession {
-		return nil
+		return completeNoop()
 	}
 
 	for attempt := 0; attempt < 3; attempt++ {
@@ -30,7 +42,7 @@ func HandleDisconnect(ctx context.Context, client *redis.Client, userID, session
 			return err
 		}
 		if userStatus == nil || userStatus.Status == entity.UserStatusInLobby {
-			return nil
+			return completeNoop()
 		}
 
 		roomID := userStatus.RoomID
@@ -42,25 +54,25 @@ func HandleDisconnect(ctx context.Context, client *redis.Client, userID, session
 		}
 
 		if userStatus.Status == entity.UserStatusInGame {
-			err = operation.MarkUserDisconnected(ctx, client, roomID, userID, sessionID)
+			err = operation.MarkUserDisconnected(ctx, client, roomID, userID, sessionID, messageID, ownerToken)
 			if errors.Is(err, operation.ErrStaleSession) {
-				return nil
+				return completeNoop()
 			}
 			if errors.Is(err, operation.ErrUserNotInGame) {
 				if roomID == "" {
-					err = operation.DeleteUserStatusIfCurrentSession(ctx, client, userID, sessionID)
+					err = operation.DeleteUserStatusIfCurrentSession(ctx, client, userID, sessionID, messageID, ownerToken)
 				} else {
-					err = operation.RemoveDisconnectedUser(ctx, client, roomID, userID, sessionID)
+					err = operation.RemoveDisconnectedUser(ctx, client, roomID, userID, sessionID, messageID, ownerToken)
 					if errors.Is(err, operation.ErrStaleSession) {
-						return nil
+						return completeNoop()
 					}
 					if errors.Is(err, operation.ErrUserIsInGame) {
-						err = operation.MarkUserDisconnected(ctx, client, roomID, userID, sessionID)
+						err = operation.MarkUserDisconnected(ctx, client, roomID, userID, sessionID, messageID, ownerToken)
 					}
 				}
 			}
 			if errors.Is(err, operation.ErrStaleSession) {
-				return nil
+				return completeNoop()
 			}
 			if errors.Is(err, operation.ErrUserNotInGame) || err == redis.TxFailedErr {
 				continue
@@ -69,24 +81,24 @@ func HandleDisconnect(ctx context.Context, client *redis.Client, userID, session
 		}
 
 		if userStatus.Status != entity.UserStatusInRoom {
-			return nil
+			return completeNoop()
 		}
 		if roomID == "" {
-			err = operation.DeleteUserStatusIfCurrentSession(ctx, client, userID, sessionID)
+			err = operation.DeleteUserStatusIfCurrentSession(ctx, client, userID, sessionID, messageID, ownerToken)
 			if errors.Is(err, operation.ErrStaleSession) {
-				return nil
+				return completeNoop()
 			}
 			return err
 		}
 
-		err = operation.RemoveDisconnectedUser(ctx, client, roomID, userID, sessionID)
+		err = operation.RemoveDisconnectedUser(ctx, client, roomID, userID, sessionID, messageID, ownerToken)
 		if errors.Is(err, operation.ErrStaleSession) {
-			return nil
+			return completeNoop()
 		}
 		if errors.Is(err, operation.ErrUserIsInGame) {
-			err = operation.MarkUserDisconnected(ctx, client, roomID, userID, sessionID)
+			err = operation.MarkUserDisconnected(ctx, client, roomID, userID, sessionID, messageID, ownerToken)
 			if errors.Is(err, operation.ErrStaleSession) {
-				return nil
+				return completeNoop()
 			}
 			if errors.Is(err, operation.ErrUserNotInGame) {
 				continue
@@ -104,11 +116,12 @@ func AddUserToRoom(
 	client *redis.Client,
 	roomId string,
 	userId string,
+	messageIDs ...string,
 ) error {
 	var err error
 
 	for i := 0; i < 3; i++ {
-		err = operation.JoinRoom(client, roomId, userId)
+		err = operation.JoinRoom(client, roomId, userId, messageIDs...)
 
 		if err == nil {
 			return nil
@@ -126,14 +139,19 @@ func DeleteUserFromRoom(
 	client *redis.Client,
 	roomId string,
 	userId string,
+	messageIDs ...string,
 ) error {
 	var err error
 
 	for i := 0; i < 3; i++ {
-		err = operation.ExitRoom(client, roomId, userId)
+		err = operation.ExitRoom(client, roomId, userId, messageIDs...)
 
 		if err == nil {
 			return nil
+		}
+
+		if len(messageIDs) > 0 {
+			return err
 		}
 
 		if err != redis.TxFailedErr {
@@ -165,6 +183,7 @@ func SetUserPreparation(
 	roomID string,
 	userId string,
 	targetIfPrepared bool,
+	messageIDs ...string,
 ) error {
 	var err error
 
@@ -174,6 +193,7 @@ func SetUserPreparation(
 			roomID,
 			userId,
 			targetIfPrepared,
+			messageIDs...,
 		)
 
 		if err == nil {

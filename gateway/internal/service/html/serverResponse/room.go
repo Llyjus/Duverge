@@ -22,9 +22,6 @@ type SetPreparationResponse struct {
 }
 
 type StartGameResponse struct {
-	Result bool `json:"result"`
-}
-
-type EndGameResponse struct {
-	Result bool `json:"result"`
+	Result         bool   `json:"result"`
+	GameInstanceID string `json:"gameInstanceId,omitempty"`
 }

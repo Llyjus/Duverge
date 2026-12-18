@@ -109,7 +109,7 @@ request "POST /login_session invalid JSON" POST "/login_session" 400 '{'
 request "POST /room/user invalid JSON" POST "/room/user" 400 '{'
 request "POST /room/userPreparation invalid JSON" POST "/room/userPreparation" 400 '{'
 request "POST /room/room invalid JSON" POST "/room/room" 400 '{'
-request "POST /room/endGame invalid JSON" POST "/room/endGame" 400 '{'
+request "POST /room/endGame removed" POST "/room/endGame" 404 '{'
 
 # Registration and login flow.
 request "POST /login register" POST "/login" 200 \
@@ -176,10 +176,6 @@ if [[ -n "$SESSION_ID" ]]; then
     "{\"type\":\"setPreparation\",\"sessionId\":\"${SESSION_ID}\",\"roomId\":\"${ROOM_ID}\",\"targetStatus\":true}"
   request "POST /room/userPreparation second user ready" POST "/room/userPreparation" 200 \
     "{\"type\":\"setPreparation\",\"sessionId\":\"${SECOND_SESSION_ID}\",\"roomId\":\"${ROOM_ID}\",\"targetStatus\":true}"
-  request "POST /room/room startGame" POST "/room/room" 200 \
-    "{\"type\":\"startGame\",\"sessionId\":\"${SESSION_ID}\",\"roomId\":\"${ROOM_ID}\"}"
-  request "POST /room/endGame endGame" POST "/room/endGame" 200 \
-    "{\"type\":\"endGame\",\"roomId\":\"${ROOM_ID}\"}"
   request "POST /room/room leaveRoom" POST "/room/room" 200 \
     "{\"type\":\"leaveRoom\",\"sessionId\":\"${SECOND_SESSION_ID}\",\"roomId\":\"${ROOM_ID}\"}"
 else

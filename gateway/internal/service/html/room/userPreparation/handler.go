@@ -1,60 +1,82 @@
 package userpreparation
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
-	"gateway/internal/client/room"
-	"gateway/internal/service/auth"
+	"gateway/internal/middleware"
+	"gateway/internal/service/html/httpidempotency"
+	"gateway/internal/service/html/port"
 	serverresponse "gateway/internal/service/html/serverResponse"
+	coreidempotency "gateway/internal/service/httpidempotency"
+	gen "gateway/proto/room/gen"
 	"net/http"
-
-	redis "github.com/redis/go-redis/v9"
 )
 
-func HandleRoom(roomClient *room.Client, redisClient *redis.Client) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		fmt.Println("Received room request")
+type RoomService interface {
+	SetPreparation(context.Context, *gen.SetPreparationRequest) (*gen.SetPreparationResponse, error)
+}
 
-		// Decode the request body into a struct
-		var req struct {
-			Type         string `json:"type"`
-			SessionID    string `json:"sessionId"`
+type Handler struct {
+	rooms       RoomService
+	messageIDs  port.MessageIDGenerator
+	idempotency *coreidempotency.Coordinator
+	retention   coreidempotency.Retention
+}
+
+func NewHandler(rooms RoomService, messageIDs port.MessageIDGenerator) *Handler {
+	var coordinator *coreidempotency.Coordinator
+	if store, ok := messageIDs.(coreidempotency.Store); ok {
+		coordinator = coreidempotency.NewCoordinator(store)
+	}
+	return &Handler{rooms: rooms, messageIDs: messageIDs, idempotency: coordinator, retention: coreidempotency.RetentionFromEnv()}
+}
+
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	fmt.Println("Received room request")
+	var req struct {
+		Type         string `json:"type"`
+		RoomID       string `json:"roomId"`
+		TargetStatus bool   `json:"targetStatus"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeText(w, http.StatusBadRequest, "Invalid request body")
+		return
+	}
+	if req.Type != "setPreparation" {
+		writeText(w, http.StatusBadRequest, "Invalid request type")
+		return
+	}
+	userID, ok := middleware.UserIDFromContext(r.Context())
+	if !ok {
+		writeText(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+	httpidempotency.Execute(
+		w, r, h.idempotency, "user:"+userID, req.Type,
+		struct {
 			RoomID       string `json:"roomId"`
 			TargetStatus bool   `json:"targetStatus"`
-		}
-		err := json.NewDecoder(r.Body).Decode(&req)
-		if err != nil {
-			http.Error(w, "Invalid request body", http.StatusBadRequest)
-			return
-		}
-
-		userId, err := auth.GetUserIDFromSessionID(redisClient, r.Context(), req.SessionID)
-		if err != nil {
-			http.Error(w, "Error occurred while fetching user ID", http.StatusInternalServerError)
-			return
-		}
-
-		switch req.Type {
-
-		case "setPreparation":
-			var res bool
-			res, err = setPreparation(roomClient, r.Context(), req.RoomID, userId, req.TargetStatus, redisClient)
-
-			if err != nil {
-				http.Error(w, "Error occurred while getting room", http.StatusInternalServerError)
-				return
+		}{req.RoomID, req.TargetStatus},
+		h.retention.Authenticated,
+		func() (string, error) { return h.messageIDs.GenerateMessageID(r.Context()) },
+		func(messageID string) (coreidempotency.Response, error) {
+			result, callErr := setPreparation(h.rooms, r.Context(), req.RoomID, userID, req.TargetStatus, messageID)
+			if callErr != nil {
+				return coreidempotency.Response{}, callErr
 			}
+			return coreidempotency.JSONResponse(http.StatusOK, serverresponse.SetPreparationResponse{Status: result}), nil
+		},
+		func(error) coreidempotency.Response {
+			return textResponse(http.StatusInternalServerError, "Error occurred while getting room")
+		},
+	)
+}
 
-			response := serverresponse.SetPreparationResponse{
-				Status: res,
-			}
+func textResponse(status int, body string) coreidempotency.Response {
+	return coreidempotency.Response{Status: status, ContentType: "text/plain; charset=utf-8", Body: []byte(body + "\n")}
+}
 
-			w.Header().Set("Content-Type", "application/json")
-			json.NewEncoder(w).Encode(response)
-
-		default:
-
-			http.Error(w, "Invalid request type", http.StatusBadRequest)
-		}
-	}
+func writeText(w http.ResponseWriter, status int, body string) {
+	coreidempotency.Write(w, textResponse(status, body))
 }

@@ -1,0 +1,163 @@
+"""Disposable six-service Docker test. Run with python3 scripts/match_e2e.py."""
+import json
+import os
+from pathlib import Path
+import secrets
+import socket
+import struct
+import subprocess
+import time
+import urllib.error
+import urllib.request
+from contextlib import ExitStack
+
+PROJECT = 'duverge-match-' + secrets.token_hex(5)
+FILE = Path(__file__).resolve().with_name('compose.match.yml')
+ENV = dict(os.environ, TEST_PASSWORD=secrets.token_hex(16),
+           TEST_ROOT_PASSWORD=secrets.token_hex(16), TEST_JWT=secrets.token_hex(32))
+
+
+def compose(*args, capture=False):
+    cmd = ['docker', 'compose', '--env-file', '/dev/null', '-p', PROJECT, '-f', str(FILE)]
+    return subprocess.run(cmd + list(args), env=ENV, check=True, text=True,
+                          stdout=subprocess.PIPE if capture else None).stdout
+
+
+def check(ok, detail):
+    if not ok:
+        raise RuntimeError(detail)
+
+
+def port(number):
+    return int(compose('port', 'gateway', str(number), capture=True).strip().split(':')[-1])
+
+
+def redis_get(key):
+    return compose('exec', '-T', 'redis', 'redis-cli', '--raw', 'GET', key, capture=True).strip()
+
+
+def post(path, data, token=None, expected=200):
+    req = urllib.request.Request(base + path, json.dumps(data).encode(),
+                                 {'Content-Type': 'application/json'})
+    if token:
+        req.add_header('Authorization', 'Bearer ' + token)
+    try:
+        with urllib.request.urlopen(req, timeout=12) as res:
+            check(res.status == expected, f'{path} expected {expected}, got {res.status}')
+            return json.load(res)
+    except urllib.error.HTTPError as err:
+        if err.code != expected:
+            raise RuntimeError(f'{path} {data["type"]} HTTP {err.code}: {err.read(160)!r}') from err
+
+
+def send(conn, kind, **fields):
+    body = json.dumps(dict(version="1.0", type=kind, data=fields)).encode()
+    conn.sendall(struct.pack('!I', len(body)) + body)
+
+
+def receive(conn, kind):
+    def read(n):
+        buf = bytearray()
+        while len(buf) < n:
+            part = conn.recv(n - len(buf))
+            check(part, 'unexpected TCP EOF')
+            buf.extend(part)
+        return buf
+    n, = struct.unpack('!I', read(4))
+    check(0 < n <= 65536, 'invalid frame size')
+    msg = json.loads(read(n))
+    if kind == 'response':
+        check(msg['type'] == kind and msg['success'], msg)
+        return
+    data = msg['data']
+    check(msg['type'] == 'game' and data['type'] == kind, (kind, msg))
+    return data
+
+
+def play(stack):
+    names = ['player' + secrets.token_hex(5) for _ in range(2)]
+    tokens, clients = [], []
+    for name in names:
+        creds = dict(accountId=name, password=secrets.token_hex(12))
+        check(post('/login', dict(type='register', **creds))['success'], 'register')
+        token = post('/login', dict(type='login', **creds))['accessToken']
+        tokens.append(token)
+        conn = stack.enter_context(socket.create_connection(('127.0.0.1', tcp), timeout=8))
+        send(conn, 'auth', token=token)
+        receive(conn, 'response')
+        clients.append(conn)
+    room = post('/room/user', dict(type='createRoom'), tokens[0])['roomId']
+    check(post('/room/room', dict(type='joinRoom', roomId=room), tokens[1])['result'], 'join')
+    print('PASS two real logins, TCP auth and room', room, flush=True)
+    ids = set()
+    for turn in (1, 2):
+        for token in tokens:
+            check(post('/room/userPreparation', dict(type='setPreparation', roomId=room,
+                                                      targetStatus=True), token)['status'], 'ready')
+        earliest_end = int(time.time()*1000) + 4900
+        start = time.monotonic()
+        match = post('/room/room', dict(type='startGame', roomId=room), tokens[0])['gameInstanceId']
+        check(match and match not in ids, 'reused instance ID')
+        ids.add(match)
+        for token in (None, tokens[0]):
+            post('/room/endGame', dict(type='endGame', roomId=room), token, expected=404)
+        active = json.loads(redis_get('room:' + room))
+        check(active['status']=='in_game' and active['gameInstanceId']==match, active)
+        for index, conn in enumerate(clients):
+            send(conn, 'game', type='playerJoin', room_id=room)
+            reply = receive(conn, 'joinResponse')
+            check(reply['accepted'] and reply['instance_id']==match, reply)
+            state = receive(conn, 'gameStateUpdate')['state']
+            check(state['ends_at_unix_ms'] >= earliest_end, 'unexpected match deadline')
+            check(state['revision']==index+1 and state['players'][names[index]]['sequence']==0, state)
+        check(receive(clients[0], 'gameStateUpdate')['state']==state, 'join sync')
+        for index, conn in enumerate(clients):
+            send(conn, 'game', type='playerAction', room_id=room, instance_id=match,
+                 action_type='move', sequence=1, payload=dict(dx=1-index, dy=index))
+            check(receive(conn, 'actionResponse')['accepted'], 'move')
+            a,b = [receive(c, 'gameStateUpdate')['state'] for c in clients]
+            check(a==b and a['revision']==3+index, (a,b))
+            check(a['players'][names[index]]==dict(x=1-index,y=index,sequence=1), a)
+        print('PASS round', turn, match, 'legacy 404, both moves and broadcasts', flush=True)
+        time.sleep(max(0, start+4-time.monotonic()))
+        check(json.loads(redis_get('room:'+room))['status']=='in_game', 'premature end')
+        while time.monotonic()-start < 15:
+            snapshot = json.loads(redis_get('room:'+room))
+            if snapshot['status']=='waiting':
+                break
+            time.sleep(.25)
+        check(snapshot['status']=='waiting' and not snapshot.get('gameInstanceId')
+              and not snapshot.get('prepared') and set(snapshot['userIds'])==set(names), snapshot)
+        check(redis_get('game_completion:game-completion:'+match)=='completed', 'completion marker')
+        for user, conn in zip(names, clients):
+            status = json.loads(redis_get('user_status:'+user))
+            check(status['status']=='in_room' and status['room_id']==room, status)
+            send(conn,'heartbeat')
+            receive(conn,'response')
+        for _ in range(12):
+            logs = compose('logs','--no-color','game',capture=True)
+            if any('game instance cleanup completed' in line and match in line for line in logs.splitlines()):
+                break
+            time.sleep(.2)
+        else:
+            raise RuntimeError('no Game cleanup ACK: '+logs[-1400:])
+        print('PASS automatic completion, ACK, cleanup, room and players reset', flush=True)
+
+
+if __name__ == '__main__':
+    print('Starting', PROJECT,flush=True)
+    try:
+        compose('up','-d','--build','--quiet-build')
+        base = f'http://127.0.0.1:{port(26526)}'
+        tcp = port(26527)
+        for _ in range(90):
+            logs = compose('logs','--no-color','userdata',capture=True)
+            if 'Started ' in logs and 'Application in ' in logs:
+                break
+            time.sleep(1)
+        else:
+            raise RuntimeError('UserData did not start')
+        with ExitStack() as stack:
+            play(stack)
+    finally:
+        compose('down','--volumes','--rmi','local','--timeout','4')

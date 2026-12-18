@@ -2,52 +2,29 @@ package sessionLogin
 
 import (
 	"encoding/json"
-	"errors"
-	"fmt"
-	internalerrors "gateway/internal/errors"
-	"gateway/internal/service/auth"
+	"gateway/internal/middleware"
 	serverresponse "gateway/internal/service/html/serverResponse"
 	"net/http"
-
-	redis "github.com/redis/go-redis/v9"
 )
 
-func HandleLoginSession(redisClient *redis.Client) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		fmt.Println("Received login request by session")
+// Handler retains the old route as a token validation endpoint. Authentication
+// is performed by the shared JWT middleware before this handler is called.
+type Handler struct{}
 
-		//decode
-		var req struct {
-			SessionID string `json:"sessionId"`
-		}
-		err := json.NewDecoder(r.Body).Decode(&req)
-		if err != nil {
-			http.Error(w, "Invalid request body", http.StatusBadRequest)
-			return
-		}
+func NewHandler() *Handler { return &Handler{} }
 
-		// Authenticate the session ID
-		accountID, err := auth.SessionAuthentication(r.Context(), redisClient, req.SessionID)
-		if err != nil {
-			if errors.Is(err, internalerrors.ErrRedisUnavailable) {
-				http.Error(w, "Session service unavailable", http.StatusServiceUnavailable)
-				return
-			}
-			http.Error(w, "Unable to authenticate session", http.StatusInternalServerError)
-			return
-		}
-
-		// Create the response
-		var response serverresponse.SessionLoginResponse
-		if accountID == "" {
-			http.Error(w, "Invalid session ID or session expired", http.StatusUnauthorized)
-		} else {
-			response = serverresponse.SessionLoginResponse{
-				Success: true,
-			}
-		}
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(response)
-
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		SessionID string `json:"sessionId"`
 	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && r.Body != http.NoBody {
+		http.Error(w, "Invalid request body", http.StatusBadRequest)
+		return
+	}
+	if _, ok := middleware.UserIDFromContext(r.Context()); !ok {
+		http.Error(w, "Unauthorized", http.StatusUnauthorized)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(serverresponse.SessionLoginResponse{Success: true})
 }

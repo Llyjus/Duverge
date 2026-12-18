@@ -6,6 +6,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
+	authservice "gateway/internal/service/auth"
 	connection "gateway/internal/service/tcp/connection"
 	"gateway/internal/service/tcp/handler"
 )
@@ -15,6 +16,7 @@ func TcpServer(
 	redisClient *redis.Client,
 	timeouts connection.Timeouts,
 	roomDisconnectNotifier connection.RoomDisconnectNotifier,
+	tokens *authservice.JWTService,
 ) {
 	tcpListener, err := net.Listen("tcp", ":26527")
 	if err != nil {
@@ -40,6 +42,7 @@ func TcpServer(
 			redisClient,
 			timeouts,
 			disconnectHandler,
+			tokens,
 		)
 	}
 }

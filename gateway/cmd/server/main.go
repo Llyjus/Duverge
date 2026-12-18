@@ -3,24 +3,34 @@ package main
 import (
 	"context"
 	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"gateway/internal/adapter/redisstore"
+	gameclient "gateway/internal/client/game"
 	"gateway/internal/client/redis_client"
 	"gateway/internal/client/retry"
 	"gateway/internal/client/room"
 	"gateway/internal/client/userdata"
 	"gateway/internal/server"
+	"gateway/internal/service/auth"
 	"gateway/internal/service/tcp/connection"
-	"os"
-	"os/signal"
-	"syscall"
-
-	"net/http"
-	"time"
+	tcpgame "gateway/internal/service/tcp/game"
 
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
 func main() {
 	fmt.Println("Gateway is running on port 26526 and 26527...")
+	tokenService, err := auth.NewJWTServiceFromEnv()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "Error configuring JWT authentication:", err)
+		os.Exit(1)
+	}
 
 	// Set the request timeout for HTTP requests, defaulting to 10 seconds if not specified in the environment variable
 	requestTimeout := 10 * time.Second
@@ -63,11 +73,15 @@ func main() {
 	// Create a new redis client
 	redisClient := redis_client.NewClient()
 	defer redisClient.Close()
+	refreshTokens, err := auth.NewRefreshTokenManager(redisstore.NewRefreshTokenStore(redisClient), tokenService)
+	if err != nil {
+		fmt.Println("Error configuring refresh-token service:", err)
+		return
+	}
 
 	// Test the Redis connection
 	if err := redisClient.Ping(context.Background()).Err(); err != nil {
-		fmt.Println("Error connecting to Redis:", err)
-		return
+		fmt.Println("Warning: Redis-backed features are unavailable:", err)
 	}
 
 	// Create a new userdata client
@@ -85,18 +99,52 @@ func main() {
 	}
 	defer roomClient.Close()
 
-	// Start the HTTP server
-	server.HttpServer(userDataClient, redisClient, roomClient, requestTimeout)
 	manager := connection.NewConnectionManager()
+	var gameStream *gameclient.Client
+	var cancelGame context.CancelFunc
+	var gameDone chan struct{}
+	gameAddress := os.Getenv("GATEWAY_GAME_GRPC_ADDR")
+	if gameAddress != "" {
+		gameStream, err = gameclient.NewClient(gameAddress, os.Getenv("GATEWAY_ID"), roomClient, slog.Default())
+		if err != nil {
+			fmt.Println("Error creating Game stream client:", err)
+			return
+		}
+		tcpgame.Bind(manager, redisClient, gameStream)
+		gameContext, stopGame := context.WithCancel(context.Background())
+		cancelGame = stopGame
+		gameDone = make(chan struct{})
+		go func() {
+			defer close(gameDone)
+			if err := gameStream.Run(gameContext); err != nil {
+				fmt.Println("Game stream stopped:", err)
+			}
+		}()
+	}
+
+	// Start the HTTP server
+
+	server.HttpServer(userDataClient, redisClient, roomClient, requestTimeout, tokenService, refreshTokens, manager, gameStream)
 
 	// Start the TCP server
 	// Room currently has no generated RPC that accepts both user_id and
 	// session_id for disconnect notifications; the connection layer exposes an
 	// interface so the RPC adapter can be wired when that API is available.
-	server.TcpServer(manager, redisClient, tcpTimeouts, nil)
+	server.TcpServer(manager, redisClient, tcpTimeouts, nil, tokenService)
 
 	<-quit
 	fmt.Println("Shutting down server...")
+	if cancelGame != nil {
+		cancelGame()
+	}
+	if gameStream != nil {
+		_ = gameStream.Close()
+		select {
+		case <-gameDone:
+		case <-time.After(2 * time.Second):
+			fmt.Println("Timed out waiting for Game stream shutdown")
+		}
+	}
 }
 
 func loadTCPTimeouts() (connection.Timeouts, error) {

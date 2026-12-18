@@ -90,6 +90,20 @@ class UserServiceBehaviorTests {
     }
 
     @Test
+    void duplicateRegistrationReplaysPersistedResultWithoutEncodingOrCreatingAgain() {
+        assertTrue(service.setNewUser("register-replay", "alice", "secret"));
+        User created = users.byAccount.get("alice");
+        int encodes = passwordEncoder.encodeCalls;
+
+        assertTrue(service.setNewUser("register-replay", "alice", "secret"));
+
+        assertSame(created, users.byAccount.get("alice"));
+        assertEquals(encodes, passwordEncoder.encodeCalls);
+        assertEquals("register", messages.byId.get("register-replay").getOperationType());
+        assertEquals(Boolean.TRUE, messages.byId.get("register-replay").getOperationResult());
+    }
+
+    @Test
     void accountCreatedBetweenInitialAndTransactionalChecksIsNotRecreated() {
         User concurrentUser = user("alice", "encoded:other");
         AtomicInteger lookups = new AtomicInteger();
@@ -130,7 +144,7 @@ class UserServiceBehaviorTests {
                 () -> service.setNewUser("register-unconfirmed-race", "alice", "secret")));
 
         assertFalse(messages.byId.containsKey("register-unconfirmed-race"));
-        assertFalse(redis.status.containsKey("register-unconfirmed-race"));
+        assertEquals(RedisService.MESSAGE_ID_UNCOMPLETED, redis.status.get("register-unconfirmed-race"));
     }
 
     @Test
@@ -145,7 +159,7 @@ class UserServiceBehaviorTests {
                 () -> service.setNewUser("register-failure", "alice", "secret")));
 
         assertTrue(users.byAccount.isEmpty());
-        assertFalse(redis.status.containsKey("register-failure"));
+        assertEquals(RedisService.MESSAGE_ID_UNCOMPLETED, redis.status.get("register-failure"));
     }
 
     @Test
@@ -184,6 +198,20 @@ class UserServiceBehaviorTests {
     }
 
     @Test
+    void duplicateLoginReplaysSuccessAndGeneratesAFreshSessionId() {
+        users.byAccount.put("alice", user("alice", "encoded:secret"));
+
+        UserService.LoginOutcome first = service.checkUserWithResponse("login-replay", "alice", "secret");
+        UserService.LoginOutcome replay = service.checkUserWithResponse("login-replay", "alice", "secret");
+
+        assertTrue(first.result());
+        assertTrue(replay.result());
+        assertTrue(replay.sessionId() != null && !replay.sessionId().isBlank());
+        assertEquals(1, passwordEncoder.matchesCalls);
+        assertFalse(first.sessionId().equals(replay.sessionId()));
+    }
+
+    @Test
     void setUserAndReadMethodsHandleFoundAndMissingRecords() {
         User existing = user("alice", "encoded:secret");
         users.byAccount.put("alice", existing);
@@ -208,7 +236,7 @@ class UserServiceBehaviorTests {
         assertThrows(IllegalStateException.class,
                 () -> service.setNewUser("register-message-failure", "alice", "secret"));
 
-        assertFalse(redis.status.containsKey("register-message-failure"));
+        assertEquals(RedisService.MESSAGE_ID_UNCOMPLETED, redis.status.get("register-message-failure"));
     }
 
     private static User user(String accountId, String password) {
@@ -291,6 +319,31 @@ class UserServiceBehaviorTests {
         @Override
         public String getMessageStatus(String messageId) {
             return status.getOrDefault(messageId, MESSAGE_ID_UNCOMPLETED);
+        }
+
+        @Override
+        public String claimMessageId(String messageId) {
+            String current = getMessageStatus(messageId);
+            if (MESSAGE_ID_UNCOMPLETED.equals(current)) {
+                status.put(messageId, MESSAGE_ID_PROCESSING);
+                return MESSAGE_ID_CLAIMED + ":owner-token";
+            }
+            return current;
+        }
+
+        @Override
+        public boolean renewMessageIdLease(String messageId, String ownerToken) {
+            return "owner-token".equals(ownerToken)
+                    && MESSAGE_ID_PROCESSING.equals(status.getOrDefault(messageId, MESSAGE_ID_UNCOMPLETED));
+        }
+
+        @Override
+        public boolean releaseMessageIdClaim(String messageId, String ownerToken) {
+            if (!MESSAGE_ID_PROCESSING.equals(status.getOrDefault(messageId, MESSAGE_ID_UNCOMPLETED))) {
+                return false;
+            }
+            status.put(messageId, MESSAGE_ID_UNCOMPLETED);
+            return true;
         }
 
         @Override

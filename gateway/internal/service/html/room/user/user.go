@@ -2,29 +2,22 @@ package user
 
 import (
 	"context"
-	"gateway/internal/client/room"
-	"gateway/internal/function"
 	gen "gateway/proto/room/gen"
-	redis "github.com/redis/go-redis/v9"
 )
 
 func createRoom(
-	roomClient *room.Client,
+	roomClient RoomService,
 	ctx context.Context,
 	userId string,
-	redisClient *redis.Client) (
+	messageID string) (
 	string,
 	error) {
-	messageID, err := function.GenerateMessageID(ctx, redisClient)
-	if err != nil {
-		return "", err
-	}
 	req := &gen.CreateRoomRequest{
 		UserId:    userId,
 		MessageId: messageID,
 	}
 
-	res, err := roomClient.GetClient().CreateRoom(
+	res, err := roomClient.CreateRoom(
 		ctx,
 		req,
 	)

@@ -1,0 +1,168 @@
+package grpc
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sort"
+	"sync"
+	"time"
+
+	"game/internal/instance"
+	gamev1 "game/proto/gateway/gen"
+	"google.golang.org/protobuf/types/known/timestamppb"
+)
+
+var (
+	ErrNoGatewayStream = errors.New("no Gateway stream is connected")
+	ErrCompletionAck   = errors.New("Gateway did not handle game completion")
+)
+
+type completionAckResult struct {
+	ack *gamev1.GameCompletionAck
+}
+
+// CompletionStreams routes completion events through active Gateway bidi
+// streams and waits for the corresponding Gateway acknowledgement.
+type CompletionStreams struct {
+	mu       sync.Mutex
+	streams  map[string]*GatewayStream
+	lastUsed string
+}
+
+type GatewayStream struct {
+	gatewayID string
+	send      func(*gamev1.GameMessage) error
+	sendMu    sync.Mutex
+	done      chan struct{}
+	closeOnce sync.Once
+	pendingMu sync.Mutex
+	pending   map[string]chan completionAckResult
+}
+
+func NewCompletionStreams() *CompletionStreams {
+	return &CompletionStreams{streams: make(map[string]*GatewayStream)}
+}
+
+func (h *CompletionStreams) Register(gatewayID string, send func(*gamev1.GameMessage) error) (*GatewayStream, error) {
+	if gatewayID == "" || send == nil {
+		return nil, errors.New("Gateway ID and stream sender are required")
+	}
+	session := &GatewayStream{gatewayID: gatewayID, send: send, done: make(chan struct{}), pending: make(map[string]chan completionAckResult)}
+	h.mu.Lock()
+	previous := h.streams[gatewayID]
+	h.streams[gatewayID] = session
+	h.mu.Unlock()
+	if previous != nil {
+		previous.close()
+	}
+	return session, nil
+}
+
+func (h *CompletionStreams) Unregister(session *GatewayStream) {
+	if session == nil {
+		return
+	}
+	h.mu.Lock()
+	if h.streams[session.gatewayID] == session {
+		delete(h.streams, session.gatewayID)
+	}
+	h.mu.Unlock()
+	session.close()
+}
+
+func (h *CompletionStreams) Acknowledge(session *GatewayStream, ack *gamev1.GameCompletionAck) bool {
+	if session == nil || ack == nil || ack.GetCompletionId() == "" {
+		return false
+	}
+	session.pendingMu.Lock()
+	response := session.pending[ack.GetCompletionId()]
+	session.pendingMu.Unlock()
+	if response == nil {
+		return false
+	}
+	select {
+	case response <- completionAckResult{ack: ack}:
+		return true
+	default:
+		return false
+	}
+}
+
+func (h *CompletionStreams) NotifyGameCompleted(ctx context.Context, completion instance.Completion) (bool, error) {
+	if completion.CompletionID == "" || completion.InstanceID == "" || completion.RoomID == "" {
+		return false, errors.New("completion ID, instance ID, and room ID are required")
+	}
+	session := h.nextStream()
+	if session == nil {
+		return false, ErrNoGatewayStream
+	}
+	response := make(chan completionAckResult, 1)
+	session.pendingMu.Lock()
+	if _, exists := session.pending[completion.CompletionID]; exists {
+		session.pendingMu.Unlock()
+		return false, fmt.Errorf("completion %q is already pending on Gateway stream", completion.CompletionID)
+	}
+	session.pending[completion.CompletionID] = response
+	session.pendingMu.Unlock()
+	defer func() {
+		session.pendingMu.Lock()
+		delete(session.pending, completion.CompletionID)
+		session.pendingMu.Unlock()
+	}()
+
+	message := &gamev1.GameMessage{
+		MessageId:       completion.CompletionID,
+		ProtocolVersion: 1,
+		SentAt:          timestamppb.New(time.Now().UTC()),
+		Body: &gamev1.GameMessage_GameCompleted{GameCompleted: &gamev1.GameCompleted{
+			CompletionId:          completion.CompletionID,
+			InstanceId:            completion.InstanceID,
+			RoomId:                completion.RoomID,
+			CompletedAtUnixMillis: completion.CompletedAt.UnixMilli(),
+		}},
+	}
+	if err := session.Send(message); err != nil {
+		return false, fmt.Errorf("send completion to Gateway %q: %w", session.gatewayID, err)
+	}
+	select {
+	case result := <-response:
+		if !result.ack.GetHandled() {
+			return false, fmt.Errorf("%w: retryable=%t: %s", ErrCompletionAck, result.ack.GetRetryable(), result.ack.GetErrorMessage())
+		}
+		return result.ack.GetRoomUpdated(), nil
+	case <-session.done:
+		return false, ErrNoGatewayStream
+	case <-ctx.Done():
+		return false, ctx.Err()
+	}
+}
+
+func (h *CompletionStreams) nextStream() *GatewayStream {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	ids := make([]string, 0, len(h.streams))
+	for id := range h.streams {
+		ids = append(ids, id)
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		if id > h.lastUsed {
+			h.lastUsed = id
+			return h.streams[id]
+		}
+	}
+	h.lastUsed = ids[0]
+	return h.streams[ids[0]]
+}
+
+func (s *GatewayStream) Send(message *gamev1.GameMessage) error {
+	s.sendMu.Lock()
+	defer s.sendMu.Unlock()
+	return s.send(message)
+}
+
+func (s *GatewayStream) close() { s.closeOnce.Do(func() { close(s.done) }) }

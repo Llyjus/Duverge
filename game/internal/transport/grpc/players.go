@@ -1,0 +1,55 @@
+package grpc
+
+import (
+	"game/internal/instance"
+	pb "game/proto/gateway/gen"
+	"google.golang.org/protobuf/types/known/timestamppb"
+)
+
+func (h *GameHandler) player(s *GatewayStream, m *pb.GatewayMessage) error {
+	reply := &pb.GameMessage{RequestId: m.RequestId, ProtocolVersion: m.ProtocolVersion, SentAt: timestamppb.Now()}
+	var update instance.Update
+	var id string
+	if j := m.GetPlayerJoin(); j != nil {
+		id = j.InstanceId
+		i, err := h.instances.GetInstance(id)
+		if err == nil {
+			update, err = i.Join(s.gatewayID, j.RoomId, j.UserId)
+		}
+		r := &pb.JoinResponse{InstanceId: id, UserId: j.UserId, Accepted: err == nil, InitialState: update.State}
+		if err != nil {
+			r.ErrorCode = pb.ErrorCode_ERROR_CODE_FAILED_PRECONDITION
+			r.ErrorMessage = err.Error()
+		}
+		reply.Body = &pb.GameMessage_JoinResponse{JoinResponse: r}
+	} else {
+		a := m.GetPlayerAction()
+		id = a.InstanceId
+		i, err := h.instances.GetInstance(id)
+		if err == nil {
+			update, err = i.Move(s.gatewayID, a.UserId, a.Sequence, a.ActionType, a.Payload)
+		}
+		r := &pb.ActionResponse{InstanceId: id, UserId: a.UserId, Sequence: a.Sequence, Accepted: err == nil}
+		if err != nil {
+			r.ErrorCode = pb.ErrorCode_ERROR_CODE_FAILED_PRECONDITION
+			r.ErrorMessage = err.Error()
+		}
+		reply.Body = &pb.GameMessage_ActionResponse{ActionResponse: r}
+	}
+	sendErr := s.Send(reply)
+	// A failed reply does not undo a committed move. Other gateways still need the snapshot.
+	for gw, users := range update.Targets {
+		h.completions.mu.Lock()
+		target := h.completions.streams[gw]
+		h.completions.mu.Unlock()
+		if target == nil {
+			continue
+		}
+		b := &pb.Broadcast{InstanceId: id, TargetUserIds: users, Topic: "gameStateUpdate", Payload: update.State}
+		err := target.Send(&pb.GameMessage{ProtocolVersion: m.ProtocolVersion, SentAt: timestamppb.Now(), Body: &pb.GameMessage_Broadcast{Broadcast: b}})
+		if err != nil && target == s {
+			sendErr = err
+		}
+	}
+	return sendErr
+}

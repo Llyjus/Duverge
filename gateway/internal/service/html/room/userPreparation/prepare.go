@@ -2,25 +2,18 @@ package userpreparation
 
 import (
 	"context"
-	"gateway/internal/client/room"
-	"gateway/internal/function"
 	gen "gateway/proto/room/gen"
-	redis "github.com/redis/go-redis/v9"
 )
 
 func setPreparation(
-	roomClient *room.Client,
+	roomClient RoomService,
 	ctx context.Context,
 	roomID string,
 	userId string,
 	targetStatus bool,
-	redisClient *redis.Client) (
+	messageID string) (
 	bool,
 	error) {
-	messageID, err := function.GenerateMessageID(ctx, redisClient)
-	if err != nil {
-		return false, err
-	}
 	req := &gen.SetPreparationRequest{
 		RoomId:       roomID,
 		UserId:       userId,
@@ -28,7 +21,7 @@ func setPreparation(
 		MessageId:    messageID,
 	}
 
-	res, err := roomClient.GetClient().SetPreparation(
+	res, err := roomClient.SetPreparation(
 		ctx,
 		req,
 	)

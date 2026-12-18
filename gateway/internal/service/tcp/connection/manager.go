@@ -1,25 +1,63 @@
 package connection
 
 import (
+	"context"
+	"gateway/internal/service/tcp/protocol"
+	"os"
 	"sync"
+	"time"
+
+	"github.com/google/uuid"
 )
 
 type ConnectionManager struct {
-	mu       sync.RWMutex
-	sessions map[string]*Session
+	Game        func(context.Context, *Session, protocol.Message) error
+	mu          sync.RWMutex
+	sessions    map[string]*Session
+	gatewayID   string
+	nextVersion uint64
 }
 
-func NewConnectionManager() *ConnectionManager {
+func NewConnectionManager(gatewayIDs ...string) *ConnectionManager {
+	gatewayID := os.Getenv("GATEWAY_ID")
+	if len(gatewayIDs) > 0 && gatewayIDs[0] != "" {
+		gatewayID = gatewayIDs[0]
+	}
+	if gatewayID == "" {
+		gatewayID = "gateway-local"
+	}
 	return &ConnectionManager{
-		sessions: make(map[string]*Session),
+		sessions:  make(map[string]*Session),
+		gatewayID: gatewayID,
 	}
 }
 
 func (cm *ConnectionManager) Add(session *Session) {
-	cm.mu.Lock()
-	defer cm.mu.Unlock()
+	cm.Replace(session)
+}
 
+// Replace atomically transfers the local account's active game connection to
+// session, then closes the previous socket without holding the manager lock.
+func (cm *ConnectionManager) Replace(session *Session) *Session {
+	cm.mu.Lock()
+	cm.nextVersion++
+	session.OwnershipVersion = cm.nextVersion
+	if session.ConnectionID == "" {
+		session.ConnectionID = uuid.NewString()
+	}
+	if session.GatewayID == "" {
+		session.GatewayID = cm.gatewayID
+	}
+	if session.ConnectedAt.IsZero() {
+		session.ConnectedAt = time.Now().UTC()
+	}
+	previous := cm.sessions[session.UserID]
 	cm.sessions[session.UserID] = session
+	cm.mu.Unlock()
+	if previous != nil && previous != session {
+		_ = previous.Close()
+	}
+	return previous
 }
 
 func (cm *ConnectionManager) Remove(id string, expected *Session) {
@@ -29,7 +67,7 @@ func (cm *ConnectionManager) Remove(id string, expected *Session) {
 	// Check if the connection exists and matches the expected connection
 	// If it doesn't match( maybe new connection ), we don't remove it
 	session, ok := cm.sessions[id]
-	if !ok || session != expected {
+	if !ok || session != expected || session.ConnectionID != expected.ConnectionID || session.OwnershipVersion != expected.OwnershipVersion {
 		return
 	}
 
@@ -41,4 +79,32 @@ func (cm *ConnectionManager) Get(id string) (*Session, bool) {
 	defer cm.mu.RUnlock()
 	session, ok := cm.sessions[id]
 	return session, ok
+}
+
+// DisconnectUser removes and closes the user's current TCP session, if present.
+func (cm *ConnectionManager) DisconnectUser(userID string) {
+	cm.mu.Lock()
+	session, ok := cm.sessions[userID]
+	if ok {
+		delete(cm.sessions, userID)
+	}
+	cm.mu.Unlock()
+	if ok {
+		_ = session.Close()
+	}
+}
+
+// DisconnectSession closes the connection only when this exact login session
+// currently owns the account. Other devices' active sessions are untouched.
+func (cm *ConnectionManager) DisconnectSession(userID, sessionID string) bool {
+	cm.mu.Lock()
+	session, ok := cm.sessions[userID]
+	if !ok || session.SessionID != sessionID || sessionID == "" {
+		cm.mu.Unlock()
+		return false
+	}
+	delete(cm.sessions, userID)
+	cm.mu.Unlock()
+	_ = session.Close()
+	return true
 }

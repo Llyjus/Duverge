@@ -2,14 +2,11 @@ package room
 
 import (
 	"context"
-	"gateway/internal/client/room"
-	"gateway/internal/function"
 	gen "gateway/proto/room/gen"
-	redis "github.com/redis/go-redis/v9"
 )
 
 func getRoomInfo(
-	roomClient *room.Client,
+	roomClient RoomService,
 	ctx context.Context,
 	roomID string) (
 	[]string,
@@ -31,25 +28,21 @@ func getRoomInfo(
 }
 
 func joinRoom(
-	roomClient *room.Client,
+	roomClient RoomService,
 	ctx context.Context,
 	roomID string,
 	userId string,
-	redisClient *redis.Client,
+	messageID string,
 ) (
 	bool,
 	error) {
-	messageID, err := function.GenerateMessageID(ctx, redisClient)
-	if err != nil {
-		return false, err
-	}
 	req := &gen.JoinRoomRequest{
 		RoomId:    roomID,
 		UserId:    userId,
 		MessageId: messageID,
 	}
 
-	res, err := roomClient.GetClient().JoinRoom(
+	res, err := roomClient.JoinRoom(
 		ctx,
 		req,
 	)
@@ -62,25 +55,21 @@ func joinRoom(
 }
 
 func leaveRoom(
-	roomClient *room.Client,
+	roomClient RoomService,
 	ctx context.Context,
 	roomID string,
 	userId string,
-	redisClient *redis.Client,
+	messageID string,
 ) (
 	bool,
 	error) {
-	messageID, err := function.GenerateMessageID(ctx, redisClient)
-	if err != nil {
-		return false, err
-	}
 	req := &gen.LeaveRoomRequest{
 		RoomId:    roomID,
 		UserId:    userId,
 		MessageId: messageID,
 	}
 
-	res, err := roomClient.GetClient().LeaveRoom(
+	res, err := roomClient.LeaveRoom(
 		ctx,
 		req,
 	)
@@ -93,31 +82,26 @@ func leaveRoom(
 }
 
 func startGame(
-	roomClient *room.Client,
+	roomClient RoomService,
 	ctx context.Context,
 	roomID string,
 	userID string,
-	redisClient *redis.Client) (
-	bool,
-	error) {
-	messageID, err := function.GenerateMessageID(ctx, redisClient)
-	if err != nil {
-		return false, err
-	}
+	messageID string,
+) (*gen.StartGameResponse, error) {
 	req := &gen.StartGameRequest{
 		RoomId:    roomID,
 		UserId:    userID,
 		MessageId: messageID,
 	}
 
-	res, err := roomClient.GetClient().StartGame(
+	res, err := roomClient.StartGame(
 		ctx,
 		req,
 	)
 
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 
-	return res.Result, nil
+	return res, nil
 }

@@ -10,23 +10,36 @@ services:
     depends_on:
       - room
       - userdata
+      - game
     networks:
       - game-net
     environment:
       - REDIS_ADDR=redis:6379
+      - JWT_SECRET=${JWT_SECRET:?JWT_SECRET must be set in .env (at least 32 bytes)}
+      - JWT_ISSUER=${JWT_ISSUER:-gateway}
+      - JWT_AUDIENCE=${JWT_AUDIENCE:-game-server}
+      - JWT_ACCESS_TOKEN_TTL=${JWT_ACCESS_TOKEN_TTL:-15m}
+      - JWT_SIGNING_ALGORITHM=${JWT_SIGNING_ALGORITHM:-HS256}
       - GATEWAY_REQUEST_TIMEOUT=${GATEWAY_REQUEST_TIMEOUT:-10s}
       - GATEWAY_GRPC_RETRY_MAX_ATTEMPTS=${GATEWAY_GRPC_RETRY_MAX_ATTEMPTS:-3}
       - GATEWAY_GRPC_RETRY_INTERVAL=${GATEWAY_GRPC_RETRY_INTERVAL:-200ms}
+      - GATEWAY_GAME_GRPC_ADDR=game:26529
+      - GATEWAY_ID=${GATEWAY_ID:-gateway-1}
       - GATEWAY_TCP_UNAUTHENTICATED_TIMEOUT=${GATEWAY_TCP_UNAUTHENTICATED_TIMEOUT:-10s}
       - GATEWAY_TCP_IDLE_TIMEOUT=${GATEWAY_TCP_IDLE_TIMEOUT:-45s}
       - GATEWAY_TCP_OPERATION_TIMEOUT=${GATEWAY_TCP_OPERATION_TIMEOUT:-5s}
       - GATEWAY_TCP_WRITE_TIMEOUT=${GATEWAY_TCP_WRITE_TIMEOUT:-10s}
+      - HTTP_IDEMPOTENCY_HMAC_KEY=${HTTP_IDEMPOTENCY_HMAC_KEY:-${MYSQL_PASSWORD}}
 
-  # game:
-  #   build: ./game
-  #   container_name: game
-  #   networks:
-  #     - game-net
+  game:
+    build: ./game
+    container_name: game
+    environment:
+      GAME_MATCH_DURATION: ${GAME_MATCH_DURATION:-60s}
+    expose:
+      - "26529"
+    networks:
+      - game-net
 
   room:
     build: ./room

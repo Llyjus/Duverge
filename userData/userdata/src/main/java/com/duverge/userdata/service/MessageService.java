@@ -5,6 +5,7 @@ import java.util.function.Supplier;
 import java.time.LocalDateTime;
 
 import org.springframework.stereotype.Service;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.dao.DataIntegrityViolationException;
 
@@ -19,6 +20,8 @@ import io.micrometer.core.instrument.Timer;
 
 @Service
 public class MessageService {
+
+    private static final long MESSAGE_RETENTION_DAYS = 31;
 
     private final MessageRepository messageRepository;
     private final MeterRegistry meterRegistry;
@@ -39,7 +42,14 @@ public class MessageService {
 
     @Transactional
     public Message createMessage(String messageId) {
-        Message message = new Message(messageId);
+        return createMessage(messageId, null, null);
+    }
+
+    @Transactional
+    public Message createMessage(String messageId, String operationType, Boolean result) {
+        Message message = operationType == null
+                ? new Message(messageId)
+                : new Message(messageId, operationType, Boolean.TRUE.equals(result));
         try {
             // Flush here so a duplicate ID is classified at this boundary,
             // rather than leaking out later as an ambiguous commit failure.
@@ -53,9 +63,15 @@ public class MessageService {
     }
 
     @Transactional
-    public int deleteMessagesOlderThanOneDay() {
-        LocalDateTime cutoff = LocalDateTime.now().minusDays(1);
-        return timedDatabase("delete_older_than_one_day", () -> messageRepository.deleteCreatedBefore(cutoff));
+    public int deleteMessagesOlderThanRetention() {
+        LocalDateTime cutoff = LocalDateTime.now().minusDays(MESSAGE_RETENTION_DAYS);
+        return timedDatabase("delete_expired_messages", () -> messageRepository.deleteCreatedBefore(cutoff));
+    }
+
+    @Scheduled(cron = "0 0 3 * * *")
+    @Transactional
+    public void cleanupExpiredMessages() {
+        deleteMessagesOlderThanRetention();
     }
 
     private <T> T timedDatabase(String operation, Supplier<T> action) {

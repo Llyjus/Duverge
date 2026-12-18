@@ -111,8 +111,8 @@ class MessageServiceTests {
     }
 
     @Test
-    void deletesUsingOneDayCutoffAndReturnsDeletedCount() {
-        var beforeCall = LocalDateTime.now().minusDays(1);
+    void deletesUsingRetentionCutoffAndReturnsDeletedCount() {
+        var beforeCall = LocalDateTime.now().minusDays(31);
         var observedCutoff = new AtomicReference<LocalDateTime>();
         var repository = repository(new RepositoryBehavior() {
             @Override
@@ -122,12 +122,12 @@ class MessageServiceTests {
             }
         });
 
-        int deleted = service(repository, new SimpleMeterRegistry()).deleteMessagesOlderThanOneDay();
+        int deleted = service(repository, new SimpleMeterRegistry()).deleteMessagesOlderThanRetention();
 
         assertEquals(3, deleted);
         assertNotNull(observedCutoff.get());
         assertTrue(observedCutoff.get().isAfter(beforeCall.minusSeconds(2)));
-        assertTrue(observedCutoff.get().isBefore(LocalDateTime.now().minusDays(1).plusSeconds(2)));
+        assertTrue(observedCutoff.get().isBefore(LocalDateTime.now().minusDays(31).plusSeconds(2)));
     }
 
     private static MessageService service(MessageRepository repository, SimpleMeterRegistry registry) {

@@ -80,14 +80,14 @@ func TestDoRetriesUnavailableUntilSuccess(t *testing.T) {
 	}
 }
 
-func TestDoDoesNotRetryOtherStatusCodes(t *testing.T) {
+func TestDoDoesNotRetryPermanentStatusCodes(t *testing.T) {
 	var attempts atomic.Int32
 	_, err := retry.Do(context.Background(), retry.Policy{MaxAttempts: 3, Interval: time.Millisecond}, func(context.Context) (string, error) {
 		attempts.Add(1)
-		return "", status.Error(codes.DeadlineExceeded, "deadline")
+		return "", status.Error(codes.PermissionDenied, "permanent")
 	})
-	if status.Code(err) != codes.DeadlineExceeded {
-		t.Fatalf("error = %v, want DeadlineExceeded", err)
+	if status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("error = %v, want PermissionDenied", err)
 	}
 	if got := attempts.Load(); got != 1 {
 		t.Fatalf("attempts = %d, want 1", got)

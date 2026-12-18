@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"room/internal/entity"
+	"room/internal/message"
 
 	redis "github.com/redis/go-redis/v9"
 )
@@ -14,11 +15,20 @@ func StartGame(
 	client *redis.Client,
 	roomID string,
 	userId string,
+	messageIDs ...string,
 ) error {
 	ctx := context.Background()
 	roomKey := "room:" + roomID
+	messageKey := messageKeyFromIDs(messageIDs)
+	watchKeys := []string{roomKey}
+	if messageKey != "" {
+		watchKeys = append(watchKeys, messageKey, message.LeaseKey(messageKey))
+	}
 
 	return client.Watch(ctx, func(tx *redis.Tx) error {
+		if err := message.EnsureProcessing(ctx, tx, messageKey, message.OwnerTokenFromIDs(messageIDs)); err != nil {
+			return err
+		}
 
 		// Read current room
 		roomJSON, err := tx.Get(ctx, roomKey).Result()
@@ -56,6 +66,11 @@ func StartGame(
 
 		// Update room status
 		room.Status = entity.RoomStatusInGame
+		// RPC callers append the generated GameInstance ID after the existing
+		// message-id idempotency tuple. Internal legacy callers may omit it.
+		if len(messageIDs) > 3 {
+			room.GameInstanceID = messageIDs[3]
+		}
 
 		newRoomJSON, err := json.Marshal(room)
 		if err != nil {
@@ -96,10 +111,11 @@ func StartGame(
 					0,
 				)
 			}
+			message.QueueCompletion(ctx, pipe, messageKey, message.ResponseFromIDs(messageIDs))
 
 			return nil
 		})
 
 		return err
-	}, roomKey)
+	}, watchKeys...)
 }

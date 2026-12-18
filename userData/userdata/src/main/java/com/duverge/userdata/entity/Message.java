@@ -34,12 +34,24 @@ public class Message {
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt;
 
+    @Column(name = "operation_type")
+    private String operationType;
+
+    @Column(name = "operation_result")
+    private Boolean operationResult;
+
     protected Message() {
     }
 
     public Message(String messageId) {
         this.messageId = messageId;
         this.createdAt = LocalDateTime.now();
+    }
+
+    public Message(String messageId, String operationType, boolean operationResult) {
+        this(messageId);
+        this.operationType = operationType;
+        this.operationResult = operationResult;
     }
 
     public Long getId() {
@@ -53,4 +65,13 @@ public class Message {
     public LocalDateTime getCreatedAt() {
         return createdAt;
     }
+
+    public String getOperationType() {
+        return operationType;
+    }
+
+    public Boolean getOperationResult() {
+        return operationResult;
+    }
+
 }

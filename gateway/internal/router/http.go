@@ -1,15 +1,20 @@
 package router
 
 import (
+	"gateway/internal/adapter/redisstore"
+	gameclient "gateway/internal/client/game"
 	"gateway/internal/client/room"
 	"gateway/internal/client/userdata"
+	"gateway/internal/middleware"
+	"gateway/internal/service/auth"
+	authhttp "gateway/internal/service/html/auth"
 	"gateway/internal/service/html/health"
 	"gateway/internal/service/html/login"
-	"gateway/internal/service/html/room/endGame"
 	rm "gateway/internal/service/html/room/room"
 	"gateway/internal/service/html/room/user"
 	prep "gateway/internal/service/html/room/userPreparation"
 	"gateway/internal/service/html/sessionLogin"
+	"gateway/internal/service/tcp/connection"
 	"net/http"
 	"time"
 
@@ -20,24 +25,41 @@ func NewHTTPRouter(userDataClient *userdata.Client,
 	redisClient *redis.Client,
 	roomClient *room.Client,
 	requestTimeout time.Duration,
+	tokens *auth.JWTService,
+	refreshTokens *auth.RefreshTokenManager,
+	connections *connection.ConnectionManager,
+	games ...*gameclient.Client,
 ) http.Handler {
 	mux := http.NewServeMux()
+	sessions := redisstore.NewHTTPStore(redisClient)
 
-	mux.HandleFunc("/login", login.HandleLogin(userDataClient, redisClient))
-	mux.HandleFunc("/health", health.HandleHealth)
+	// Request timeout is configured centrally; health checks stay lightweight and
+	// do not need an additional request deadline.
+	policy := RoutePolicy{Timeout: requestTimeout}
+	RegisterRoute(mux, "/login", login.NewHandler(userDataClient, sessions, tokens, refreshTokens), policy)
+	RegisterRoute(mux, "/health", http.HandlerFunc(health.HandleHealth), RoutePolicy{})
+	RegisterRoute(mux, "/auth/refresh", authhttp.NewRefreshHandler(refreshTokens), policy)
+	RegisterRoute(mux, "/auth/logout", authhttp.NewLogoutHandler(refreshTokens, connections), policy)
 
-	mux.HandleFunc("/login_session", sessionLogin.HandleLoginSession(redisClient))
+	RegisterRoute(mux, "/login_session", middleware.JWTWithLegacyBodyToken(tokens, sessionLogin.NewHandler()), policy)
 
 	// createRoom
-	mux.HandleFunc("/room/user", user.HandleRoom(roomClient, redisClient))
+	RegisterRoute(mux, "/room/user", middleware.JWTWithLegacyBodyToken(tokens, user.NewHandler(roomClient, sessions)), policy)
 
 	// setPreparation
-	mux.HandleFunc("/room/userPreparation", prep.HandleRoom(roomClient, redisClient))
-
-	// endGame
-	mux.HandleFunc("/room/endGame", endGame.HandleRoom(roomClient, redisClient))
+	RegisterRoute(mux, "/room/userPreparation", middleware.JWTWithLegacyBodyToken(tokens, prep.NewHandler(roomClient, sessions)), policy)
 
 	// getRoomInfo, joinRoom, leaveRoom, startGame
-	mux.HandleFunc("/room/room", rm.HandleRoom(roomClient, redisClient))
-	return http.TimeoutHandler(mux, requestTimeout, "Request timed out\n")
+	RegisterRoute(mux, "/room/room", middleware.JWTWithLegacyBodyToken(tokens, rm.NewHandler(roomClient, sessions, games...)), policy)
+	return mux
+}
+
+// RoutePolicy describes middleware policies applied when registering one route.
+type RoutePolicy struct {
+	Timeout time.Duration
+}
+
+// RegisterRoute applies the route's middleware and registers it on mux.
+func RegisterRoute(mux *http.ServeMux, pattern string, handler http.Handler, policy RoutePolicy) {
+	mux.Handle(pattern, middleware.Timeout(policy.Timeout, handler))
 }

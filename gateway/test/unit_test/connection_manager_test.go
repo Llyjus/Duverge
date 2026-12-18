@@ -3,6 +3,8 @@ package unittest
 import (
 	"context"
 	"errors"
+	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -59,8 +61,8 @@ func TestConnectionManagerDoesNotRemoveReplacementWithStaleSession(t *testing.T)
 	if !ok || got != currentSession {
 		t.Fatalf("Get() = (%p, %v), want replacement session (%p, true)", got, ok, currentSession)
 	}
-	if oldConn.closeCount != 0 || currentConn.closeCount != 0 {
-		t.Fatalf("Remove(stale) closed connections: old=%d current=%d, want both 0", oldConn.closeCount, currentConn.closeCount)
+	if oldConn.closeCount != 1 || currentConn.closeCount != 0 {
+		t.Fatalf("connection close counts after replace/stale remove: old=%d current=%d, want 1 and 0", oldConn.closeCount, currentConn.closeCount)
 	}
 }
 
@@ -74,6 +76,88 @@ func TestConnectionManagerRemoveUnknownSessionIsNoop(t *testing.T) {
 
 	if unregisteredConn.closeCount != 0 {
 		t.Fatalf("unregistered connection close count = %d, want 0", unregisteredConn.closeCount)
+	}
+}
+
+func TestConnectionManagerDisconnectUserRemovesAndClosesSession(t *testing.T) {
+	manager := connection.NewConnectionManager()
+	conn := newMemoryConn(nil)
+	session := connection.NewSession(conn, time.Second)
+	session.UserID = "logout-user"
+	manager.Add(session)
+
+	manager.DisconnectUser("logout-user")
+	if _, ok := manager.Get("logout-user"); ok {
+		t.Fatal("session still present after logout disconnect")
+	}
+	if conn.closeCount != 1 {
+		t.Fatalf("connection close count=%d, want 1", conn.closeCount)
+	}
+}
+
+func TestConnectionManagerLogoutDisconnectIsSessionScoped(t *testing.T) {
+	manager := connection.NewConnectionManager("gw-1")
+	conn := newMemoryConn(nil)
+	session := connection.NewSession(conn, time.Second)
+	session.UserID = "alice"
+	session.SessionID = "login-session-b"
+	manager.Add(session)
+
+	if manager.DisconnectSession("alice", "login-session-a") {
+		t.Fatal("logout for another login session disconnected the active connection")
+	}
+	if conn.closeCount != 0 {
+		t.Fatal("non-owner logout closed the active connection")
+	}
+	if !manager.DisconnectSession("alice", "login-session-b") {
+		t.Fatal("logout for the active login session did not disconnect it")
+	}
+	if manager.DisconnectSession("alice", "login-session-b") {
+		t.Fatal("second disconnect unexpectedly removed an absent owner")
+	}
+	if conn.closeCount != 1 {
+		t.Fatalf("connection close count=%d, want 1", conn.closeCount)
+	}
+}
+
+func TestConnectionManagerReplaceLeavesExactlyOneConcurrentOwner(t *testing.T) {
+	manager := connection.NewConnectionManager("gateway-test")
+	const attempts = 24
+	sessions := make([]*connection.Session, attempts)
+	conns := make([]*memoryConn, attempts)
+	var wg sync.WaitGroup
+	wg.Add(attempts)
+	for i := range attempts {
+		conns[i] = newMemoryConn(nil)
+		sessions[i] = connection.NewSession(conns[i], time.Second)
+		sessions[i].UserID = "alice"
+		sessions[i].SessionID = "login-session-" + strconv.Itoa(i)
+		go func(session *connection.Session) {
+			defer wg.Done()
+			manager.Replace(session)
+		}(sessions[i])
+	}
+	wg.Wait()
+	active, ok := manager.Get("alice")
+	if !ok {
+		t.Fatal("no active owner after concurrent replacements")
+	}
+	open := 0
+	for i, session := range sessions {
+		if session == active {
+			open++
+			if conns[i].closeCount != 0 {
+				t.Fatal("active connection was closed")
+			}
+			if session.GatewayID != "gateway-test" || session.ConnectionID == "" || session.OwnershipVersion == 0 {
+				t.Fatalf("active ownership metadata incomplete: %+v", session)
+			}
+		} else if conns[i].closeCount != 1 {
+			t.Errorf("replaced connection %d closed %d times, want 1", i, conns[i].closeCount)
+		}
+	}
+	if open != 1 {
+		t.Fatalf("open active connection count=%d, want one", open)
 	}
 }
 

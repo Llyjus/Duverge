@@ -1,0 +1,88 @@
+package instance
+
+import (
+	"encoding/json"
+	"errors"
+	"time"
+)
+
+type Player struct {
+	Gateway  string `json:"-"`
+	X        int64  `json:"x"`
+	Y        int64  `json:"y"`
+	Sequence uint64 `json:"sequence"`
+}
+type Update struct {
+	Revision uint64
+	State    []byte
+	Targets  map[string][]string
+}
+
+func (i *GameInstance) Join(gateway, room, user string) (Update, error) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if !i.acceptsInput() || room == "" || i.roomID != room || gateway == "" || user == "" || len(user) > 128 {
+		return Update{}, errors.New("invalid player, room or instance")
+	}
+	if i.players == nil {
+		i.players = make(map[string]Player)
+	}
+	p, ok := i.players[user]
+	if !ok {
+		// Reserve space for the TCP envelope and worst-case int64 coordinates.
+		// The JSON-encoded IDs include any escaping required on the wire.
+		cost := func(id string) int { key, _ := json.Marshal(id); return len(key) + 128 }
+		size := cost(user)
+		for id := range i.players {
+			size += cost(id)
+		}
+		if size > 60*1024 {
+			return Update{}, errors.New("instance full")
+		}
+		i.revision++
+	}
+	p.Gateway = gateway
+	i.players[user] = p
+	return i.snapshotPlayers(), nil
+}
+
+// Move uses integer steps. The server owns position and rejects gaps and replay.
+func (i *GameInstance) Move(gateway, user string, seq uint64, kind string, data []byte) (Update, error) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	p, ok := i.players[user]
+	if !i.acceptsInput() || !ok || p.Gateway != gateway {
+		return Update{}, errors.New("join required")
+	}
+	if seq == 0 || seq != p.Sequence+1 {
+		return Update{}, errors.New("unexpected sequence")
+	}
+	var step struct {
+		DX int64 `json:"dx"`
+		DY int64 `json:"dy"`
+	}
+	if kind != "move" || len(data) > 256 || json.Unmarshal(data, &step) != nil || step.DX < -1 || step.DX > 1 || step.DY < -1 || step.DY > 1 || (step.DX == 0 && step.DY == 0) {
+		return Update{}, errors.New("invalid move")
+	}
+	p.X += step.DX
+	p.Y += step.DY
+	p.Sequence = seq
+	i.players[user] = p
+	i.revision++
+	return i.snapshotPlayers(), nil
+}
+
+// Called while holding mu. No networking takes place under the state lock.
+func (i *GameInstance) snapshotPlayers() Update {
+	i.updatedAt = time.Now().UTC()
+	targets := map[string][]string{}
+	for user, p := range i.players {
+		targets[p.Gateway] = append(targets[p.Gateway], user)
+	}
+	data, _ := json.Marshal(struct {
+		Revision uint64            `json:"revision"`
+		EndsAt   int64             `json:"ends_at_unix_ms,omitempty"`
+		Players  map[string]Player `json:"players"`
+	}{i.revision, i.endsAtMillis(), i.players})
+	return Update{i.revision, data, targets}
+}

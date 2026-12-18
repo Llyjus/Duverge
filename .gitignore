@@ -9,6 +9,8 @@ mysql/
 
 #### go proto generate ###
 *.pb.go
+!game/proto/gateway/gen/*.pb.go
+!gateway/proto/game/gen/*.pb.go
 !gateway/proto/room/gen/*.pb.go
 !room/proto/gen/*.pb.go
 
