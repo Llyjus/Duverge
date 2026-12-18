@@ -52,10 +52,10 @@ func TestPhase4EResetAndRestore(t *testing.T) {
 	row := b.Tiles[c.Width:]
 	row[3].Terrain = tile.Hills
 	row[4].InfiniteCrop = true
-	row[5].Mine.CrystalOre = 50
+	row[5].Mine.CrystalOre = 25
 	row[6].Occupant = tile.Worker{OwnerID: "u"}
 	row[9].Terrain = tile.Water
-	row[10].Mine.OriginOre = 80
+	row[10].Mine.OriginOre = 28
 	base := b.Bases[0]
 	f, err := fog.New(b, "u", base)
 	if err != nil {
@@ -88,7 +88,7 @@ func TestPhase4EResetAndRestore(t *testing.T) {
 		t.Fatal(changed, err)
 	}
 	snap := f.Snapshot()
-	if snap.History[c.Width+5].CrystalOre != 50 || snap.History[c.Width+10].OriginOre != 80 {
+	if snap.History[c.Width+5].CrystalOre != 25 || snap.History[c.Width+10].OriginOre != 28 {
 		t.Fatal(snap.History)
 	}
 	restored, err := fog.Restore(b, "u", base, snap)

@@ -8,6 +8,7 @@ import (
 	"game/internal/recruitment"
 	"game/internal/scheduler"
 	"game/internal/survival"
+	"game/internal/tile"
 	"game/internal/visibility"
 	"maps"
 	"math"
@@ -20,6 +21,7 @@ type Wallet struct {
 	Recruitment recruitment.Account
 }
 type privateState struct {
+	Production  map[string]productionState
 	Events      eventState
 	Life        map[string]life
 	Exploration map[string]exploration.State
@@ -30,9 +32,10 @@ type privateState struct {
 }
 
 func newPrivate(r config.Rules) privateState {
-	return privateState{Life: map[string]life{}, Exploration: make(map[string]exploration.State), Rules: r, Wallets: map[string]Wallet{}, Grants: visibility.Grants{}}
+	return privateState{Production: map[string]productionState{}, Life: map[string]life{}, Exploration: make(map[string]exploration.State), Rules: r, Wallets: map[string]Wallet{}, Grants: visibility.Grants{}}
 }
 func (p privateState) clone() privateState {
+	p.Production = maps.Clone(p.Production)
 	p.Events = p.Events.clone()
 	p.Life = maps.Clone(p.Life)
 	p.Exploration = maps.Clone(p.Exploration) // States are copied before mutation.
@@ -45,7 +48,7 @@ const incomePrefix = "game/recruitment/"
 const expiryPrefix = "game/visibility/"
 
 func reserved(id string) bool {
-	return id == resourceTask || strings.HasPrefix(id, waterPrefix) || strings.HasPrefix(id, explorationPrefix) || strings.HasPrefix(id, incomePrefix) || strings.HasPrefix(id, expiryPrefix)
+	return strings.HasPrefix(id, productionPrefix) || id == resourceTask || strings.HasPrefix(id, waterPrefix) || strings.HasPrefix(id, explorationPrefix) || strings.HasPrefix(id, incomePrefix) || strings.HasPrefix(id, expiryPrefix)
 }
 
 func (i *GameInstance) initWallet(user string, now time.Time) error {
@@ -137,6 +140,11 @@ func (i *GameInstance) transact(user string, now time.Time, edit func(time.Time)
 		err = i.commitPrivate()
 	}
 	if err != nil {
+		for n, w := range old.Events.Sites {
+			if w.OwnerID == user {
+				i.board.Tiles[n].Occupant = w
+			}
+		}
 		i.private = old
 		i.tasks, _ = scheduler.Restore(queue)
 		i.players[user], i.gameplay[user] = p, s
@@ -271,6 +279,14 @@ func (i *GameInstance) Revoke(viewer, target string, source visibility.Source) e
 	})
 }
 func (i *GameInstance) stopPlayer(user string) {
+	_ = i.tasks.Cancel(productionPrefix + user)
+	delete(i.private.Production, user)
+	for n, w := range i.private.Events.Sites {
+		if w.OwnerID == user {
+			i.board.Tiles[n].Occupant = tile.Worker{}
+			delete(i.private.Events.Sites, n)
+		}
+	}
 	_ = i.tasks.Cancel(explorationPrefix + user)
 	_ = i.tasks.Cancel(waterPrefix + user)
 	delete(i.private.Exploration, user)
@@ -304,6 +320,9 @@ func (i *GameInstance) restorePrivate(saved *privateState, defaults config.Rules
 		return err
 	}
 	if err := i.restoreEvents(expected); err != nil {
+		return err
+	}
+	if err := i.restoreProduction(now, expected); err != nil {
 		return err
 	}
 	if err := i.restoreLife(now, expected); err != nil {

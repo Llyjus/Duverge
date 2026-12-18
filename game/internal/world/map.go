@@ -23,7 +23,7 @@ type Config struct {
 }
 
 func DefaultConfig() Config {
-	return Config{SeaPercent: 50, CropPercent: 5, MinePercent: 8, Width: 21, Height: 21, MinBaseDistance: 8, ResourceRadius: 4, OriginOre: 100, CrystalOre: 100}
+	return Config{SeaPercent: 50, CropPercent: 5, MinePercent: 8, Width: 21, Height: 21, MinBaseDistance: 8, ResourceRadius: 4, OriginOre: 30, CrystalOre: 30}
 }
 func (c Config) Valid() bool {
 	// Each corner requires a one-cell margin. Bound allocations before multiplying.

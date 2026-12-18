@@ -8,74 +8,93 @@ import (
 	"time"
 )
 
-// Trusted production hooks. Sites, unlike permanent water bindings, may
-// release their worker once the owner has regained access.
+// These trusted hooks share one atomic edit path. A rejected transfer leaves
+// both the previous assignment and its unrounded production intact.
 func (i *GameInstance) AssignProducer(user, id string, p tile.Position) error {
+	if id == "" {
+		return ErrInvalidState
+	}
+	return i.editSite(user, id, nil, &p)
+}
+func (i *GameInstance) RecallProducer(user string, p tile.Position) error {
+	return i.editSite(user, "", &p, nil)
+}
+func (i *GameInstance) TransferProducer(user string, from, to tile.Position) error {
+	if from == to {
+		return ErrInvalidState
+	}
+	return i.editSite(user, "", &from, &to)
+}
+
+func (i *GameInstance) editSite(user, id string, from, to *tile.Position) error {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	if !i.acceptsInput() || i.gameplay[user].Status() != player.Active {
 		return ErrInvalidState
 	}
-	t, ok := i.board.At(p)
-	if !ok || t.Terrain == tile.Water {
-		return ErrInvalidState
-	}
-	n := i.cell(p)
-	err := i.transact(user, time.Now(), func(time.Time) error {
-		if !i.knowledge[user].Fog.CanUse(i.board, p) {
-			return ErrInvalidState
+	old := map[int]tile.Worker{}
+	err := i.transact(user, time.Now(), func(now time.Time) error {
+		if err := i.accrue(user, now); err != nil {
+			return err
 		}
 		state := i.gameplay[user]
-		for _, c := range state.Roster() {
-			if c.ID != id {
+		sites := i.private.Events.Sites
+		if sites == nil {
+			sites = map[int]tile.Worker{}
+			i.private.Events.Sites = sites
+		}
+		for _, p := range []*tile.Position{from, to} {
+			if p == nil {
 				continue
 			}
-			if err := i.board.Assign(p, c); err != nil {
+			t, ok := i.board.At(*p)
+			if !ok || t.Terrain == tile.Water || !i.knowledge[user].Fog.CanUse(i.board, *p) {
+				return ErrInvalidState
+			}
+			old[i.cell(*p)] = t.Occupant
+		}
+		if from != nil {
+			n := i.cell(*from)
+			w, ok := sites[n]
+			if !ok || w.OwnerID != user {
+				return ErrInvalidState
+			}
+			id = w.CharacterID
+			if err := i.board.Recall(*from, id); err != nil {
+				return err
+			}
+			if err := state.SetStatus(id, character.Idle); err != nil {
+				return err
+			}
+			delete(sites, n)
+		}
+		if to != nil {
+			var worker character.Instance
+			for _, c := range state.Roster() {
+				if c.ID == id {
+					worker = c
+					break
+				}
+			}
+			if err := i.board.Assign(*to, worker); err != nil {
 				return err
 			}
 			if err := state.SetStatus(id, character.Working); err != nil {
 				return err
 			}
-			if i.private.Events.Sites == nil {
-				i.private.Events.Sites = map[int]tile.Worker{}
+			n := i.cell(*to)
+			sites[n] = i.board.Tiles[n].Occupant
+			if err := i.startProduction(user, now); err != nil {
+				return err
 			}
-			i.private.Events.Sites[n] = i.board.Tiles[n].Occupant
-			i.gameplay[user] = state
-			return nil
 		}
-		return ErrInvalidState
-	})
-	if err != nil {
-		i.board.Tiles[n].Occupant = t.Occupant
-	}
-	return err
-}
-func (i *GameInstance) RecallProducer(user string, p tile.Position) error {
-	i.mu.Lock()
-	defer i.mu.Unlock()
-	t, ok := i.board.At(p)
-	if !ok || !i.acceptsInput() || i.gameplay[user].Status() != player.Active {
-		return ErrInvalidState
-	}
-	n := i.cell(p)
-	err := i.transact(user, time.Now(), func(time.Time) error {
-		w, ok := i.private.Events.Sites[n]
-		if !ok || w.OwnerID != user || !i.knowledge[user].Fog.CanUse(i.board, p) {
-			return ErrInvalidState
-		}
-		if err := i.board.Recall(p, w.CharacterID); err != nil {
-			return err
-		}
-		state := i.gameplay[user]
-		if err := state.SetStatus(w.CharacterID, character.Idle); err != nil {
-			return err
-		}
-		delete(i.private.Events.Sites, n)
 		i.gameplay[user] = state
 		return nil
 	})
 	if err != nil {
-		i.board.Tiles[n].Occupant = t.Occupant
+		for n, w := range old {
+			i.board.Tiles[n].Occupant = w
+		}
 	}
 	return err
 }
@@ -90,10 +109,13 @@ func (i *GameInstance) boundWorker(user, id string) bool {
 	}
 	return false
 }
-func (i *GameInstance) setProducer(user string, p tile.Position, status character.Status) error {
+func (i *GameInstance) setProducer(user string, p tile.Position, status character.Status, at time.Time) error {
 	w, ok := i.private.Events.Sites[i.cell(p)]
 	if !ok || w.OwnerID != user {
 		return nil
+	}
+	if err := i.accrue(user, at); err != nil {
+		return err
 	}
 	state := i.gameplay[user]
 	if err := state.SetStatus(w.CharacterID, status); err != nil {
@@ -107,7 +129,7 @@ func (i *GameInstance) resetWorkers(user string, prev, next *fog.Fog, region []t
 		if prev.Knowledge(p) != fog.Scouted || next.Knowledge(p) == fog.Scouted {
 			continue
 		}
-		if err := i.setProducer(user, p, character.Trapped); err != nil {
+		if err := i.setProducer(user, p, character.Trapped, at); err != nil {
 			return err
 		}
 		l := i.private.Life[user]
@@ -126,7 +148,7 @@ func (i *GameInstance) restoreSites() error {
 			return ErrInvalidState
 		}
 		t := &i.board.Tiles[n]
-		if _, mined := i.mineChanges[n]; !mined && !t.InfiniteCrop && t.Mine == (tile.Deposit{}) {
+		if !t.InfiniteCrop && t.Mine == (tile.Deposit{}) {
 			return ErrInvalidState
 		}
 		for _, c := range i.gameplay[w.OwnerID].Roster() {

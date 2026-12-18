@@ -88,7 +88,7 @@ func (i *GameInstance) finishExploration(user string, due time.Time) error {
 			return err
 		}
 	}
-	if err := i.setProducer(user, p, character.Working); err != nil {
+	if err := i.setProducer(user, p, character.Working, due); err != nil {
 		return err
 	}
 	return i.scoutWater(user, p, due)

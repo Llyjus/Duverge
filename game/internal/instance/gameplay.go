@@ -7,6 +7,7 @@ import (
 	"game/internal/player"
 	"game/internal/power"
 	"game/internal/visibility"
+	"maps"
 	"time"
 )
 
@@ -62,6 +63,11 @@ func (i *GameInstance) RemoveCharacter(user, id string) error {
 		}
 		if err := s.Remove(id); err != nil {
 			return err
+		}
+		if prod, ok := i.private.Production[user]; ok {
+			prod.Efficiency = maps.Clone(prod.Efficiency)
+			delete(prod.Efficiency, id)
+			i.private.Production[user] = prod
 		}
 		i.revokeSource(user, visibility.Source{Kind: visibility.Character, ID: id})
 		return nil

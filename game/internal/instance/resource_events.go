@@ -50,16 +50,7 @@ func (i *GameInstance) spawnResource(at time.Time) error {
 	if !at.Equal(s.Due) {
 		return ErrInvalidState
 	}
-	// A depleted mine still occupies its original site.
-	blocked := s.Pending
-	if len(i.mineChanges) > 0 {
-		blocked = make(map[int]economy.ID, len(s.Pending)+len(i.mineChanges))
-		maps.Copy(blocked, s.Pending)
-		for n := range i.mineChanges {
-			blocked[n] = 0
-		}
-	}
-	region, p, ok := resourceevent.Select(i.board, i.worldRecord.Seed, s.Index, blocked)
+	region, p, ok := resourceevent.Select(i.board, i.worldRecord.Seed, s.Index, s.Pending)
 	if !ok {
 		return i.scheduleResource(at.Add(retryDelay))
 	}
@@ -168,7 +159,13 @@ func (i *GameInstance) flushResources(now time.Time) error {
 	}
 	for {
 		due := !i.private.Events.Due.After(now)
-		if !due && len(i.private.Events.Pending) > 0 {
+		for user := range i.private.Production {
+			if t, ok := i.tasks.Get(productionPrefix + user); ok && !t.Due.After(now) {
+				due = true
+				break
+			}
+		}
+		if !due && (len(i.private.Events.Pending) > 0 || len(i.private.Events.Sites) > 0) {
 			for user := range i.private.Exploration {
 				if t, ok := i.tasks.Get(explorationPrefix + user); ok && !t.Paused && !t.Due.After(now) {
 					due = true
@@ -228,9 +225,7 @@ func (i *GameInstance) restoreEvents(expected map[string]bool) error {
 			return ErrInvalidState
 		}
 		counts[id]++
-		if _, mined := i.mineChanges[n]; mined {
-			return ErrInvalidState
-		}
+
 		for user, k := range i.knowledge {
 			if i.gameplay[user].Status() == player.Active && k.Fog.Knowledge(i.position(n)) == fog.Scouted {
 				return ErrInvalidState

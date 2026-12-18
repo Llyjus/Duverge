@@ -88,7 +88,7 @@ func TestPhase4BMapDelivery(t *testing.T) {
 		}
 		a, _ := i.MapView("a")
 		b, _ := i.MapView("b")
-		checkFog(t, i.SetMineRemaining(mine, tile.Deposit{OriginOre: 37}))
+		checkFog(t, i.SetMineRemaining(mine, tile.Deposit{OriginOre: 17}))
 		checkFog(t, i.DiscoverTile("b", mine))
 		synctest.Wait()
 		if len(out) != 1 {
@@ -97,7 +97,7 @@ func TestPhase4BMapDelivery(t *testing.T) {
 		d := <-out
 		var diff MapView
 		checkFog(t, json.Unmarshal(d.Payload, &diff))
-		if d.Topic != "mapUpdate" || d.Viewer != "a" || diff.BaseRevision != a.Revision || len(diff.Tiles) != 1 || diff.Tiles[0].OriginOre != 37 {
+		if d.Topic != "mapUpdate" || d.Viewer != "a" || diff.BaseRevision != a.Revision || len(diff.Tiles) != 1 || diff.Tiles[0].OriginOre != 17 {
 			t.Fatal(d.Topic, diff)
 		}
 		if got, _ := i.MapView("b"); !reflect.DeepEqual(got, b) || i.CanUseTile("b", mine) {
@@ -154,7 +154,7 @@ func TestPhase4BCheckpointAndRollback(t *testing.T) {
 	checkFog(t, i.ScoutTile("a", mine))
 	checkFog(t, i.DiscoverTile("b", mine))
 	checkFog(t, i.SetRiverCrossing("a", "bridge", true))
-	checkFog(t, i.SetMineRemaining(mine, tile.Deposit{OriginOre: 33}))
+	checkFog(t, i.SetMineRemaining(mine, tile.Deposit{OriginOre: 13}))
 	a, _ := i.MapView("a")
 	b, _ := i.MapView("b")
 	frontier := i.ExplorationFrontier("a")

@@ -5,7 +5,7 @@ import (
 	"game/internal/fog"
 	"game/internal/tile"
 	"game/internal/traversal"
-	"maps"
+
 	"math"
 	"slices"
 	"time"
@@ -51,6 +51,9 @@ func (i *GameInstance) restoreMaps(record *mapRecord) error {
 				return fog.ErrInvalid
 			}
 			i.board.Tiles[index].Mine = deposit
+			if deposit == (tile.Deposit{}) {
+				i.board.Tiles[index] = tile.Tile{Terrain: tile.Plains}
+			}
 		}
 		i.mineChanges = record.Mines
 	}
@@ -71,6 +74,16 @@ func (i *GameInstance) restoreMaps(record *mapRecord) error {
 		}
 		if err != nil {
 			return err
+		}
+		// Migrate old mine reports without deleting newly discovered empty plains.
+		if record != nil {
+			for n, v := range record.Players[user].Knowledge.History {
+				if d, changed := i.mineChanges[n]; changed && d == (tile.Deposit{}) && (v.OriginOre > 0 || v.CrystalOre > 0 || v.Terrain != tile.Plains) {
+					if err := p.Fog.Hide(i.board, i.position(n)); err != nil {
+						return err
+					}
+				}
+			}
 		}
 		i.knowledge[user] = p
 	}
@@ -123,7 +136,7 @@ func (i *GameInstance) editKnowledge(user string, scouted *tile.Position, hidden
 				if err := i.claim(user, *scouted); err != nil {
 					return err
 				}
-				if err := i.setProducer(user, *scouted, character.Working); err != nil {
+				if err := i.setProducer(user, *scouted, character.Working, now); err != nil {
 					return err
 				}
 				if err := i.scoutWater(user, *scouted, now); err != nil {
@@ -182,50 +195,4 @@ func (i *GameInstance) SetRiverCrossing(user, source string, enabled bool) error
 
 func canDeplete(old, next tile.Deposit) bool {
 	return old != (tile.Deposit{}) && next.OriginOre >= 0 && next.CrystalOre >= 0 && next.OriginOre <= old.OriginOre && next.CrystalOre <= old.CrystalOre
-}
-
-// SetMineRemaining updates the shared board, but only current scouts learn
-// the new balance. An intelligence report is frozen until actual scouting.
-func (i *GameInstance) SetMineRemaining(p tile.Position, next tile.Deposit) error {
-	i.mu.Lock()
-	defer i.mu.Unlock()
-	t, ok := i.board.At(p)
-	if !ok || !i.acceptsInput() || !canDeplete(t.Mine, next) {
-		return ErrInvalidState
-	}
-	if next == t.Mine {
-		return nil
-	}
-	revised := maps.Clone(i.knowledge)
-	for user, known := range revised {
-		if known.Fog.Knowledge(p) != fog.Scouted {
-			continue
-		}
-		if known.Revision == math.MaxUint64 {
-			return ErrInvalidState
-		}
-		known.Revision++
-		revised[user] = known
-	}
-	index := p.Y*i.board.Config.Width + p.X
-	prev := i.knowledge
-	i.knowledge = revised
-	old, exists := i.mineChanges[index]
-	if i.mineChanges == nil {
-		i.mineChanges = map[int]tile.Deposit{}
-	}
-	i.mineChanges[index] = next
-	i.board.Tiles[index].Mine = next
-	if err := i.persistLocked(); err != nil {
-		i.knowledge = prev
-		i.board.Tiles[index].Mine = t.Mine
-		if exists {
-			i.mineChanges[index] = old
-		} else {
-			delete(i.mineChanges, index)
-		}
-		return err
-	}
-	i.notifyLocked()
-	return nil
 }

@@ -187,12 +187,14 @@ func (i *GameInstance) stepLocked(replayPending bool, now time.Time) (time.Time,
 		return next, false, nil
 	}
 	before := i.tasks.Snapshot()
+	undo := mineUndo{}
 	original := i.private.clone()
 	rosters := maps.Clone(i.gameplay)
 	known := maps.Clone(i.knowledge)
 	changed := false
 	previous := make(map[string]TaskResult)
 	rollback := func() {
+		undo.restore(i)
 		i.gameplay = rosters
 		i.knowledge = known
 		i.private = original
@@ -213,6 +215,14 @@ func (i *GameInstance) stepLocked(replayPending bool, now time.Time) (time.Time,
 			break
 		}
 		task := due[0]
+		if strings.HasPrefix(task.ID, productionPrefix) {
+			if err := i.collect(task.OwnerID, task.Due, undo); err != nil {
+				rollback()
+				return i.deadline, false, err
+			}
+			changed = true
+			continue
+		}
 		if task.ID == resourceTask {
 			if err := i.spawnResource(task.Due); err != nil {
 				rollback()
