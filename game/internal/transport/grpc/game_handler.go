@@ -2,6 +2,7 @@ package grpc
 
 import (
 	"errors"
+	"game/internal/instance"
 	"io"
 	"log/slog"
 
@@ -13,15 +14,22 @@ import (
 
 type GameHandler struct {
 	gamev1.UnimplementedGameServiceServer
+	instances   *instance.Manager
 	logger      *slog.Logger
 	completions *CompletionStreams
 }
 
-func NewGameHandler(logger *slog.Logger, completions *CompletionStreams) *GameHandler {
+func NewGameHandler(logger *slog.Logger, completions *CompletionStreams, managers ...*instance.Manager) *GameHandler {
 	if completions == nil {
 		completions = NewCompletionStreams()
 	}
-	return &GameHandler{logger: logger, completions: completions}
+	var manager *instance.Manager
+	if len(managers) > 0 {
+		manager = managers[0]
+	} else {
+		manager = instance.NewManager()
+	}
+	return &GameHandler{instances: manager, logger: logger, completions: completions}
 }
 
 func (h *GameHandler) Connect(stream gamev1.GameService_ConnectServer) error {
@@ -52,6 +60,13 @@ func (h *GameHandler) Connect(stream gamev1.GameService_ConnectServer) error {
 		if session.gatewayID != message.GetGatewayId() {
 			return status.Error(codes.InvalidArgument, "gateway_id changed within Connect stream")
 		}
+		if control := message.GetGameControl(); control != nil {
+			result := h.control(control)
+			if err := session.Send(&gamev1.GameMessage{RequestId: message.RequestId, ProtocolVersion: message.ProtocolVersion, SentAt: timestamppb.Now(), Body: &gamev1.GameMessage_InstanceStatus{InstanceStatus: result}}); err != nil {
+				return err
+			}
+			continue
+		}
 		if heartbeat := message.GetHeartbeat(); heartbeat != nil {
 			if err := session.Send(&gamev1.GameMessage{
 				ProtocolVersion: message.GetProtocolVersion(),
@@ -75,4 +90,45 @@ func (h *GameHandler) Connect(stream gamev1.GameService_ConnectServer) error {
 			)
 		}
 	}
+}
+
+func (h *GameHandler) control(c *gamev1.GameControl) *gamev1.InstanceStatus {
+	r := &gamev1.InstanceStatus{InstanceId: c.InstanceId, State: instance.StateFailed}
+	if c.RoomId == "" || c.InstanceId == "" {
+		r.Detail = "missing room or instance"
+		return r
+	}
+	switch c.Action {
+	case gamev1.ControlAction_CONTROL_ACTION_START:
+		i, err := h.instances.CreateInstanceForRoom(c.InstanceId, c.RoomId)
+		if errors.Is(err, instance.ErrInstanceExists) {
+			i, err = h.instances.GetInstance(c.InstanceId)
+		}
+		if err != nil {
+			r.Detail = err.Error()
+			return r
+		}
+		if i.RoomID() != c.RoomId || i.GetState() != instance.StateRunning {
+			r.Detail = "instance conflict"
+			return r
+		}
+		r.State = instance.StateRunning
+	case gamev1.ControlAction_CONTROL_ACTION_STOP:
+		i, err := h.instances.GetInstance(c.InstanceId)
+		if err == nil {
+			if i.RoomID() != c.RoomId {
+				r.Detail = "instance conflict"
+				return r
+			}
+			err = h.instances.RemoveInstance(c.InstanceId)
+		}
+		if err != nil && !errors.Is(err, instance.ErrInstanceNotFound) {
+			r.Detail = err.Error()
+			return r
+		}
+		r.State = instance.StateStopped
+	default:
+		r.Detail = "unsupported control"
+	}
+	return r
 }

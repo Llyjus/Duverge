@@ -2,6 +2,7 @@ package server
 
 import (
 	"fmt"
+	gameclient "gateway/internal/client/game"
 	"gateway/internal/client/room"
 	"gateway/internal/client/userdata"
 	"gateway/internal/router"
@@ -20,11 +21,12 @@ func HttpServer(userDataClient *userdata.Client,
 	tokens *auth.JWTService,
 	refreshTokens *auth.RefreshTokenManager,
 	connections *connection.ConnectionManager,
+	games ...*gameclient.Client,
 ) {
 	// HTTP server transferred from nginx
 	httpServer := &http.Server{
 		Addr:    "0.0.0.0:26526",
-		Handler: router.NewHTTPRouter(userDataClient, redisClient, roomClient, requestTimeout, tokens, refreshTokens, connections),
+		Handler: router.NewHTTPRouter(userDataClient, redisClient, roomClient, requestTimeout, tokens, refreshTokens, connections, games...),
 	}
 
 	go func() {

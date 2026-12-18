@@ -116,6 +116,7 @@ message GameControl {
   string instance_id = 1;
   ControlAction action = 2;
   string reason = 3;
+  string room_id = 4; // Required for START and compensating STOP.
 }
 
 enum ControlAction {

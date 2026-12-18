@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	gameclient "gateway/internal/client/game"
 	"gateway/internal/middleware"
 	"gateway/internal/service/html/httpidempotency"
 	"gateway/internal/service/html/port"
@@ -21,18 +22,23 @@ type RoomService interface {
 }
 
 type Handler struct {
+	game        *gameclient.Client
 	rooms       RoomService
 	messageIDs  port.MessageIDGenerator
 	idempotency *coreidempotency.Coordinator
 	retention   coreidempotency.Retention
 }
 
-func NewHandler(rooms RoomService, messageIDs port.MessageIDGenerator) *Handler {
+func NewHandler(rooms RoomService, messageIDs port.MessageIDGenerator, games ...*gameclient.Client) *Handler {
+	var game *gameclient.Client
+	if len(games) > 0 {
+		game = games[0]
+	}
 	var coordinator *coreidempotency.Coordinator
 	if store, ok := messageIDs.(coreidempotency.Store); ok {
 		coordinator = coreidempotency.NewCoordinator(store)
 	}
-	return &Handler{rooms: rooms, messageIDs: messageIDs, idempotency: coordinator, retention: coreidempotency.RetentionFromEnv()}
+	return &Handler{game: game, rooms: rooms, messageIDs: messageIDs, idempotency: coordinator, retention: coreidempotency.RetentionFromEnv()}
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -88,6 +94,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return coreidempotency.JSONResponse(http.StatusOK, serverresponse.LeaveRoomResponse{Result: true}), nil
 		}, "Error occurred while leaving room")
 	case "startGame":
+		if h.game == nil {
+			writeText(w, http.StatusServiceUnavailable, "Game unavailable")
+			return
+		}
 		h.runMutation(w, r, userID, req.Type, struct {
 			RoomID string `json:"roomId"`
 		}{req.RoomID}, func(messageID string) (coreidempotency.Response, error) {
@@ -97,6 +107,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			if result == nil || !result.GetResult() {
 				return textResponse(http.StatusUnauthorized, "Failed to start game"), nil
+			}
+			if result.GetGameInstanceId() == "" {
+				return textResponse(http.StatusBadGateway, "Room did not provide instance ID"), nil
+			}
+			if err := h.game.StartInstance(r.Context(), req.RoomID, result.GetGameInstanceId()); err != nil {
+				return textResponse(http.StatusServiceUnavailable, "Game start failed; check room before starting again"), nil
 			}
 			return coreidempotency.JSONResponse(http.StatusOK, serverresponse.StartGameResponse{Result: true, GameInstanceID: result.GetGameInstanceId()}), nil
 		}, "Error occurred while starting game")

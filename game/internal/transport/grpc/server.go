@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"game/internal/instance"
 	"log/slog"
 	"net"
 	"strconv"
@@ -22,9 +23,9 @@ type Server struct {
 	logger  *slog.Logger
 }
 
-func NewServer(cfg config.GRPCConfig, logger *slog.Logger, completions *CompletionStreams) *Server {
+func NewServer(cfg config.GRPCConfig, logger *slog.Logger, completions *CompletionStreams, managers ...*instance.Manager) *Server {
 	server := grpcserver.NewServer()
-	gamev1.RegisterGameServiceServer(server, NewGameHandler(logger, completions))
+	gamev1.RegisterGameServiceServer(server, NewGameHandler(logger, completions, managers...))
 	return &Server{
 		server:  server,
 		address: net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)),

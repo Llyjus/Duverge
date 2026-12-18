@@ -185,3 +185,6 @@ func (i *GameInstance) GetUpdatedAt() time.Time {
 }
 
 func (i *GameInstance) Context() context.Context { return i.ctx }
+
+// RoomID is immutable for the lifetime of an instance.
+func (i *GameInstance) RoomID() string { return i.roomID }

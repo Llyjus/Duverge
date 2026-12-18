@@ -12,31 +12,33 @@ import (
 )
 
 type Server struct {
-	grpc       *transportgrpc.Server
-	instances  *instance.Manager
-	logger     *slog.Logger
-	config               config.Config
-	completionNotifier   instance.CompletionNotifier
+	grpc               *transportgrpc.Server
+	instances          *instance.Manager
+	logger             *slog.Logger
+	config             config.Config
+	completionNotifier instance.CompletionNotifier
 }
 
 func New(cfg config.Config, logger *slog.Logger) *Server {
 	streams := transportgrpc.NewCompletionStreams()
+	manager := instance.NewManager()
 	return &Server{
-		grpc: transportgrpc.NewServer(cfg.Server.GRPC, logger, streams),
-		instances: instance.NewManager(),
-		logger: logger,
-		config: cfg,
+		grpc:               transportgrpc.NewServer(cfg.Server.GRPC, logger, streams, manager),
+		instances:          manager,
+		logger:             logger,
+		config:             cfg,
 		completionNotifier: streams,
 	}
 }
 
 func NewWithCompletionNotifier(cfg config.Config, logger *slog.Logger, notifier instance.CompletionNotifier) *Server {
 	streams := transportgrpc.NewCompletionStreams()
+	manager := instance.NewManager()
 	return &Server{
-		grpc: transportgrpc.NewServer(cfg.Server.GRPC, logger, streams),
-		instances: instance.NewManager(),
-		logger: logger,
-		config: cfg,
+		grpc:               transportgrpc.NewServer(cfg.Server.GRPC, logger, streams, manager),
+		instances:          manager,
+		logger:             logger,
+		config:             cfg,
 		completionNotifier: notifier,
 	}
 }

@@ -32,6 +32,7 @@ type Client struct {
 	rooms     RoomEndGame
 	logger    *slog.Logger
 	closeOnce sync.Once
+	commands  chan command
 }
 
 func NewClient(address, gatewayID string, rooms RoomEndGame, logger *slog.Logger) (*Client, error) {
@@ -49,7 +50,7 @@ func NewClient(address, gatewayID string, rooms RoomEndGame, logger *slog.Logger
 	if err != nil {
 		return nil, fmt.Errorf("create Game gRPC client: %w", err)
 	}
-	return &Client{conn: conn, gatewayID: gatewayID, rooms: rooms, logger: logger}, nil
+	return &Client{commands: make(chan command), conn: conn, gatewayID: gatewayID, rooms: rooms, logger: logger}, nil
 }
 
 // Run maintains one long-lived Gateway-to-Game stream. It reconnects after
@@ -101,12 +102,19 @@ func (c *Client) runStream(ctx context.Context) error {
 			msg, err := stream.Recv()
 			select {
 			case received <- receive{msg, err}:
-			case <-ctx.Done():
+			case <-streamCtx.Done():
 				return
 			}
 			if err != nil {
 				return
 			}
+		}
+	}()
+	// Only this loop writes to the stream, including heartbeats and completion ACKs.
+	pending := map[string]command{}
+	defer func() {
+		for _, q := range pending {
+			close(q.reply)
 		}
 	}()
 	ticker := time.NewTicker(10 * time.Second)
@@ -115,13 +123,34 @@ func (c *Client) runStream(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case q := <-c.commands:
+			if q.ctx.Err() != nil {
+				continue
+			}
+			pending[q.msg.RequestId] = q
+			if err := stream.Send(q.msg); err != nil {
+				return err
+			}
 		case <-ticker.C:
+			for key, q := range pending {
+				if q.ctx.Err() != nil {
+					delete(pending, key)
+				}
+			}
 			if err := stream.Send(c.heartbeat()); err != nil {
 				return err
 			}
 		case item := <-received:
 			if item.err != nil {
 				return item.err
+			}
+			if res := item.message.GetInstanceStatus(); res != nil {
+				key := item.message.GetRequestId()
+				if q, ok := pending[key]; ok && res.InstanceId == q.msg.GetGameControl().InstanceId {
+					delete(pending, key)
+					q.reply <- res
+				}
+				continue
 			}
 			if completed := item.message.GetGameCompleted(); completed != nil {
 				if err := c.handleCompletion(ctx, stream, completed); err != nil && c.logger != nil {
@@ -207,4 +236,70 @@ func (c *Client) Close() error {
 	var err error
 	c.closeOnce.Do(func() { err = c.conn.Close() })
 	return err
+}
+
+type command struct {
+	ctx   context.Context
+	msg   *gamev1.GatewayMessage
+	reply chan *gamev1.InstanceStatus
+}
+
+func (c *Client) control(ctx context.Context, room, id string, action gamev1.ControlAction) (*gamev1.InstanceStatus, error) {
+	msg := c.baseMessage()
+	msg.RequestId = uuid.NewString()
+	msg.Body = &gamev1.GatewayMessage_GameControl{GameControl: &gamev1.GameControl{InstanceId: id, RoomId: room, Action: action}}
+	q := command{ctx, msg, make(chan *gamev1.InstanceStatus, 1)}
+	select {
+	case c.commands <- q:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	select {
+	case result := <-q.reply:
+		if result == nil {
+			return nil, errors.New("game stream disconnected")
+		}
+		return result, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// StartInstance compensates an already committed Room.StartGame. A lost reply
+// can mean Game created the instance, so send an ordered STOP in that case.
+func (c *Client) StartInstance(parent context.Context, room, id string) error {
+	ctx, cancel := context.WithTimeout(parent, 3*time.Second)
+	defer cancel()
+	res, err := c.control(ctx, room, id, gamev1.ControlAction_CONTROL_ACTION_START)
+	if err == nil && res.State == gamev1.InstanceState_INSTANCE_STATE_RUNNING {
+		return nil
+	}
+	if err == nil {
+		err = fmt.Errorf("game refused start: %s", res.Detail)
+	}
+	slog.Warn("game start failed", "instance", id, "error", err)
+	cleanup, stop := context.WithTimeout(context.WithoutCancel(parent), 4*time.Second)
+	defer stop()
+	if res == nil {
+		short, done := context.WithTimeout(cleanup, time.Second)
+		stopped, e := c.control(short, room, id, gamev1.ControlAction_CONTROL_ACTION_STOP)
+		done()
+		if e != nil || stopped.GetState() != gamev1.InstanceState_INSTANCE_STATE_STOPPED {
+			slog.Error("game cleanup unconfirmed", "instance", id, "error", e)
+		}
+	}
+	req := &roomv1.EndGameRequest{RoomId: room, GameInstanceId: id, MessageId: "start-rollback:" + id}
+	for n := 0; n < 3; n++ {
+		reply, e := c.rooms.EndGame(cleanup, req)
+		if e == nil && reply != nil {
+			return err
+		} // false means this instance no longer owns the room.
+		slog.Error("room rollback failed", "instance", id, "error", e)
+		select {
+		case <-cleanup.Done():
+			return errors.Join(err, cleanup.Err())
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	return fmt.Errorf("room rollback unconfirmed: %w", err)
 }

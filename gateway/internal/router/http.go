@@ -2,6 +2,7 @@ package router
 
 import (
 	"gateway/internal/adapter/redisstore"
+	gameclient "gateway/internal/client/game"
 	"gateway/internal/client/room"
 	"gateway/internal/client/userdata"
 	"gateway/internal/middleware"
@@ -28,6 +29,7 @@ func NewHTTPRouter(userDataClient *userdata.Client,
 	tokens *auth.JWTService,
 	refreshTokens *auth.RefreshTokenManager,
 	connections *connection.ConnectionManager,
+	games ...*gameclient.Client,
 ) http.Handler {
 	mux := http.NewServeMux()
 	sessions := redisstore.NewHTTPStore(redisClient)
@@ -52,7 +54,7 @@ func NewHTTPRouter(userDataClient *userdata.Client,
 	RegisterRoute(mux, "/room/endGame", endGame.NewHandler(roomClient, sessions), policy)
 
 	// getRoomInfo, joinRoom, leaveRoom, startGame
-	RegisterRoute(mux, "/room/room", middleware.JWTWithLegacyBodyToken(tokens, rm.NewHandler(roomClient, sessions)), policy)
+	RegisterRoute(mux, "/room/room", middleware.JWTWithLegacyBodyToken(tokens, rm.NewHandler(roomClient, sessions, games...)), policy)
 	return mux
 }
 

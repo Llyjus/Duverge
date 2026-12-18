@@ -121,7 +121,7 @@ func main() {
 
 	// Start the HTTP server
 	manager := connection.NewConnectionManager()
-	server.HttpServer(userDataClient, redisClient, roomClient, requestTimeout, tokenService, refreshTokens, manager)
+	server.HttpServer(userDataClient, redisClient, roomClient, requestTimeout, tokenService, refreshTokens, manager, gameStream)
 
 	// Start the TCP server
 	// Room currently has no generated RPC that accepts both user_id and
