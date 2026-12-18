@@ -17,7 +17,7 @@
 | 顺序 | 组件 | 工作与验收 |
 |---|---|---|
 | 1 | instance（已有）、scheduler | 扩展 loop.go 的 runMatch，按最近到期时间唤醒。区分玩法事件与对局结束，保留 Complete 和完成通知重试。模拟时钟验证恢复后不会重复结算。 |
-| 2 | character、loadout、player、population | 定义角色模板和独立角色实例，校验并锁定阵容，初始化四人。验证相同角色可以独立工作，同类全局被动只生效一次。 |
+| 2 | character、loadout、player、population、power | 定义角色模板和独立角色实例，校验并锁定阵容，初始化四人。验证相同角色可以独立工作，同类全局被动只生效一次。 |
 | 3 | economy、recruitment | 建立库存及独立的招募点余额。正常状态下推进 30 秒增加 1 点，招募一名 1 费角色后余额归零、人口加一。余额不足时两者都不变。 |
 | 4 | tile、world、fog、exploration | 用固定种子生成地块和出生点，按玩家构建视图。验证甲探索完成后能看到资源，未探索的乙收到的数据中没有资源详情。 |
 | 5 | production、survival | 按周期结算产粮和人口消耗。用普通农田与三人口验证每 10 秒产 15、耗 15。断粮后验证暂停招募点增长，恢复后正常增长。 |
@@ -46,3 +46,29 @@ err := match.RegisterTask(scheduler.Task{
 - GetTask 和 GetTasksByOwner 返回副本。CancelTask 和 CancelByOwner 同时清理堆与索引，包括暂停任务。GetProgress 返回 0 至 1。周期任务 UpdateInterval 保留完成比例，剩余时间向上取整至纳秒。BaseInterval 记录初始周期。Pause 冻结进度，暂停中仍可改周期，Resume 从剩余时间继续。Reschedule 传入未来绝对时间，重置当前轮时长 Cycle，下轮恢复 Interval。到期时暂停、改周期或重排返回 ErrDue，等当前轮执行后再修改。
 - 默认仅记录次数和最近一次计划时间。需要分发时使用 NewTimedManagerWithHandler，在纯函数中按 Task.Type 处理，返回新的结果数据。回调持有实例锁，必须快速返回，不得回调实例或产生外部副作用。失败会重试，同一回调可能再次运行。
 - 每批最多执行 64 次，按原到期时间和 ID 排序。对局截止优先。启用 Redis 时，队列和结果一起写入原 V1 检查点，失败整批回滚。旧记录按空队列恢复。恢复时已暂停的任务保持冻结，其他任务计入离线时间。完成通知仍沿用原重试流程。
+
+## 阶段二角色、阵容与玩家
+
+GameInstance 的 players 管理网关、坐标与动作序号，gameplay 单独保存局内玩法。房间最多四人，无需等满员才初始化。首次 Join 会使用 loadout.Default()。已有可信预设时，服务端可通过下列调用替换首次加入的默认阵容。当前网络协议没有提交预设的字段。
+
+```go
+catalog, err := character.NewCatalog(templates)
+if err != nil {
+    return err
+}
+preset, err := loadout.Lock(catalog, draft)
+if err != nil {
+    return err
+}
+_, err = match.JoinWithLoadout(gateway, room, user, preset)
+return err
+```
+
+- draft 指定主角色 HeroID 和 15 个 Slot。军事、生产、探索各有 1 至 5 费槽位，模板的职业和费用必须与槽位相符。目录和预设在边界复制模板与 PassiveIDs。重入和 Reconnect 保留已锁定阵容、角色 ID、任务与动作序号。
+- 玩家从 Initializing 进入 Active，基地生命值为 10。每个职业从锁定阵容取一个一费角色。仅 Active 能编辑名册，允许转为 Eliminated 或 Finished，Eliminated 只能转为 Finished。状态转换由后续规则显式触发。
+- match.Gameplay(user) 返回内部只读用途的状态副本。Attributes().Population 统计三职人数，Total() 求和。每个普通角色占一人，空闲与工作状态都计入，主角不占人口。Attributes().Power 按职业汇总基础值 Base 和生效值 Effective。每个角色的生效值为基础值加当前修正，SetCharacterModifier 覆盖修正量。负生效值和整数溢出会被拒绝。
+- power.One 为 1000，1.8 点存为 1800。示例模板由 character.DefaultTemplates 提供，军事基础值依次为 1、1、2、2、4，生产为 1、1.8、2.8、3.8、5，探索暂用 1、2、3、4、5。费用仅用于定位槽位和后续招募，能力直接读取模板。
+- 通过实例的 AddCharacter、RemoveCharacter、SetCharacterStatus 和 SetCharacterModifier 编辑名册。角色 ID 在局内按玩家和递增序号唯一分配，删除后不复用。重复角色独立计数，职业固定。GlobalPassives() 按当前主角及名册中的效果 ID 去重并排序，最后一个来源移除后该效果消失。此阶段只提供数据与内部操作，招募点结算、技能效果、饥荒和战斗规则留待后续阶段。
+- 玩法变更与移动共用实例锁。Redis V1 检查点新增 Gameplay，保存完整阵容、玩家状态、角色及序号。恢复时校验归属、模板和 ID，并从名册重算属性。旧 V1 缺少该字段时按已有用户建立默认状态，下一次保存时补齐。写入失败会回滚本次修改。广播仍只发送原移动快照，私有修改不推进移动版本号。
+
+从 game 目录运行 `go test -count=1 ./...` 回归全部测试，运行 `go test -race -count=1 -run '^TestPhase2' ./test/unit ./test/integration` 检查本阶段并发场景。

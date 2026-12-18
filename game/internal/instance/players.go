@@ -3,6 +3,8 @@ package instance
 import (
 	"encoding/json"
 	"errors"
+	"game/internal/loadout"
+	"game/internal/player"
 	"time"
 )
 
@@ -19,6 +21,11 @@ type Update struct {
 }
 
 func (i *GameInstance) Join(gateway, room, user string) (Update, error) {
+	return i.JoinWithLoadout(gateway, room, user, loadout.Default())
+}
+
+// JoinWithLoadout uses a trusted locked preset only on first admission.
+func (i *GameInstance) JoinWithLoadout(gateway, room, user string, preset loadout.Locked) (Update, error) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	if !i.acceptsInput() || room == "" || i.roomID != room || gateway == "" || user == "" || len(user) > 128 {
@@ -30,16 +37,14 @@ func (i *GameInstance) Join(gateway, room, user string) (Update, error) {
 	p, ok := i.players[user]
 	old := p
 	if !ok {
-		// Reserve space for the TCP envelope and worst-case int64 coordinates.
-		// The JSON-encoded IDs include any escaping required on the wire.
-		cost := func(id string) int { key, _ := json.Marshal(id); return len(key) + 128 }
-		size := cost(user)
-		for id := range i.players {
-			size += cost(id)
+		if len(i.players) >= MaxPlayers {
+			return Update{}, ErrFull
 		}
-		if size > 60*1024 {
-			return Update{}, errors.New("instance full")
+		state, err := player.New(user, preset)
+		if err != nil {
+			return Update{}, err
 		}
+		i.gameplay[user] = state
 		i.revision++
 	}
 	p.Gateway = gateway
@@ -49,6 +54,7 @@ func (i *GameInstance) Join(gateway, room, user string) (Update, error) {
 			i.players[user] = old
 		} else {
 			delete(i.players, user)
+			delete(i.gameplay, user)
 			i.revision--
 		}
 		return Update{}, err

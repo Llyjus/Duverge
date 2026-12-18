@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"game/internal/player"
 	"game/internal/scheduler"
 	"log/slog"
 	"time"
@@ -17,8 +18,9 @@ const matchPrefix = "game_match:"
 // A FINISHING record is also the durable outbox. No second write is needed
 // between committing the result and making it available for delivery.
 type checkpoint struct {
-	Tasks                scheduler.Snapshot    `json:",omitempty"`
-	Results              map[string]TaskResult `json:",omitempty"`
+	Gameplay             map[string]player.Snapshot `json:",omitempty"`
+	Tasks                scheduler.Snapshot         `json:",omitempty"`
+	Results              map[string]TaskResult      `json:",omitempty"`
 	Version              int
 	ID, RoomID           string
 	CreatedAt, UpdatedAt time.Time
@@ -59,6 +61,10 @@ func (i *GameInstance) persistLocked() error {
 	if i.tasks != nil {
 		cp.Tasks = i.tasks.Snapshot()
 		cp.Results = i.results
+	}
+	cp.Gameplay = make(map[string]player.Snapshot, len(i.gameplay))
+	for user, state := range i.gameplay {
+		cp.Gameplay[user] = state.Snapshot()
 	}
 	for user, p := range i.players {
 		cp.Routes[user] = p.Gateway
@@ -137,6 +143,11 @@ func (m *Manager) Recover(ctx context.Context, db *redis.Client) error {
 		for user, p := range i.players {
 			p.Gateway = cp.Routes[user]
 			i.players[user] = p
+		}
+		if err := i.restoreGameplay(cp.Gameplay); err != nil {
+			i.cancel()
+			slog.Error("invalid gameplay snapshot left for inspection", "key", key, "error", err)
+			continue
 		}
 		i.state = StateRunning
 		if cp.Pending != nil {

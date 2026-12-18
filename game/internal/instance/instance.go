@@ -3,6 +3,7 @@ package instance
 import (
 	"context"
 	"errors"
+	"game/internal/player"
 	"game/internal/scheduler"
 	"github.com/redis/go-redis/v9"
 	"strings"
@@ -56,6 +57,7 @@ type GameInstance struct {
 	saved        string
 	deadline     time.Time // Immutable after registration. Retains the monotonic clock.
 	players      map[string]Player
+	gameplay     map[string]player.State
 	revision     uint64
 	mu           sync.RWMutex
 	completionMu sync.Mutex
@@ -83,6 +85,7 @@ func NewGameInstanceForRoom(id, roomID string) (*GameInstance, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &GameInstance{
 		id:        id,
+		gameplay:  make(map[string]player.State),
 		roomID:    strings.TrimSpace(roomID),
 		state:     StateStarting,
 		createdAt: now,
