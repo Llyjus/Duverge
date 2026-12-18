@@ -18,6 +18,7 @@ const matchPrefix = "game_match:"
 // A FINISHING record is also the durable outbox. No second write is needed
 // between committing the result and making it available for delivery.
 type checkpoint struct {
+	Private              *privateState              `json:",omitempty"`
 	Gameplay             map[string]player.Snapshot `json:",omitempty"`
 	Tasks                scheduler.Snapshot         `json:",omitempty"`
 	Results              map[string]TaskResult      `json:",omitempty"`
@@ -63,7 +64,7 @@ func (i *GameInstance) persistLocked() error {
 	if i.lease != nil {
 		return i.persistMemoryLocked()
 	}
-	cp := checkpoint{Version: 1, ID: i.id, RoomID: i.roomID, CreatedAt: i.createdAt, UpdatedAt: i.updatedAt,
+	cp := checkpoint{Private: &i.private, Version: 1, ID: i.id, RoomID: i.roomID, CreatedAt: i.createdAt, UpdatedAt: i.updatedAt,
 		DeadlineMS: i.deadline.UnixMilli(), Revision: i.revision, Players: i.players, Routes: map[string]string{}}
 	if i.tasks != nil {
 		cp.Tasks = i.tasks.Snapshot()
@@ -175,6 +176,11 @@ func (m *Manager) Recover(ctx context.Context, db *redis.Client) error {
 		if err := i.restoreGameplay(cp.Gameplay); err != nil {
 			i.cancel()
 			slog.Error("invalid gameplay snapshot left for inspection", "key", key, "error", err)
+			continue
+		}
+		if err := i.restorePrivate(cp.Private, m.rules, now); err != nil {
+			i.cancel()
+			slog.Error("invalid private snapshot left for inspection", "key", key, "error", err)
 			continue
 		}
 		i.state = StateRunning

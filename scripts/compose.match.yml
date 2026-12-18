@@ -36,7 +36,11 @@ services:
     volumes: ["${TEST_CERTS:?}/game:/run/service:ro"]
     build: ../game
     depends_on: [redis]
-    environment: {GAME_STATE_MODE: "${TEST_STATE_MODE:-checkpoint}", GAME_MATCH_DURATION: "${TEST_DURATION:-5s}", GAME_REDIS_ADDR: "redis:6379"}
+    environment:
+      GAME_STATE_MODE: "${TEST_STATE_MODE:-checkpoint}"
+      GAME_MATCH_DURATION: "${TEST_DURATION:-5s}"
+      GAME_RECRUITMENT_INTERVAL: "${TEST_RECRUITMENT_INTERVAL:-30s}"
+      GAME_REDIS_ADDR: "redis:6379"
   gateway:
     volumes: ["${TEST_CERTS:?}/gateway:/run/service:ro", "./probe.go:/tmp/probe.go:ro"]
     build: ../gateway

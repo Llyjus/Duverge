@@ -404,6 +404,28 @@ The components live together in `gateway/internal/service/tcp/handler`:
 
 Authentication failure and version mismatch still send their existing error packet and close that connection. Ordinary message errors keep the connection open. Session identity remains on the individual `connection.Session`; no connection state is shared between processors. `DisconnectHandler` still owns one-time local cleanup and the best-effort Room notification.
 
+## Recruitment and private updates
+
+Opt in with `private_updates: true` on every `playerJoin` or `playerReconnect`. Omitting the flag keeps the legacy public stream. The flag subscribes the authenticated connection to views the server has already authorized. It grants no access to other players.
+
+```json
+{"version":"1.0","type":"game","request_id":"j1","data":{"type":"playerJoin","room_id":"12345","private_updates":true}}
+```
+
+Use the instance ID from the join response. Movement and recruitment share one sequence per player. Rejections leave it unchanged. If the result is uncertain, reconnect and read your authoritative sequence before retrying.
+
+```json
+{"version":"1.0","type":"game","request_id":"r1","data":{"type":"playerAction","room_id":"12345","instance_id":"match","sequence":1,"action_type":"recruit","payload":{"profession":"production","cost":2,"quantity":1}}}
+```
+
+- The server selects the locked slot by profession (`military`, `production`, `exploration`) and cost (1–5). Each request creates 1–100 characters from one slot. The batch succeeds or fails as a unit. The example spends 2 points for one producer. With the default roster this raises production population from 1 to 2 and production power from 1 to 2.8.
+- `GAME_INITIAL_FOOD` defaults to 150. Other starting balances are zero. `food`, `origin_ore`, `crystal_ore`, `tier1_core`, `tier2_core`, `tier3_core` and `mana_stone` are whole units. Recruitment points are separate. `GAME_RECRUITMENT_AMOUNT` defaults to 1 per `GAME_RECRUITMENT_INTERVAL` (30s). A late first join includes the completed cycles since match creation. Pausing freezes progress and still permits spending.
+- `actionResponse` identifies the accepted or rejected request. Asynchronous pushes can arrive before or after it. `privateStateUpdate` carries your own state. `playerViewUpdate` carries the authorized subset for one other player. Neither uses the public `gameStateUpdate` revision. In `data.state`, keep the latest `revision` per instance, `viewer_id` and `target_id`. Clear local views on join or reconnect. Replace the entire target view on each newer update. Missing fields are unknown, explicit zeros are known, and an empty `view` revokes all previous fields.
+- The owner's `view.recruitment` includes `balance`, `total_earned`, `total_spent`, `amount`, `interval_ms`, `next_at_unix_ms` and `paused`. A stopped timer has no next payment. An authorized observer sees only the balance. Each profession has a population count and a separate effective power in thousandths, so 2800 represents 2.8. Clients cannot grant visibility.
+- If an update exceeds the 64 KiB TCP frame limit, its type gains a `Part` suffix. Group parts by instance, type, viewer, target and revision. Decode each `data.state.data` from base64 and concatenate in zero-based `index` order. Only parse and apply the JSON state after all `total` parts arrive. Discard incomplete groups on reconnect.
+
+Run `python3 scripts/match_e2e.py --recruitment` for a two-client test with a one-second recruitment period in a disposable Docker project.
+
 ## TCP disconnect handling
 
 TCP authentication requires Room.UserConnected to register ownership in Redis. A reconnect with a valid JWT returns room_id and instance_id in the auth response data when membership survives. For a previously joined match, send this frame with the returned IDs.

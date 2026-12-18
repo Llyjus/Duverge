@@ -6,6 +6,8 @@ import (
 	"game/internal/loadout"
 	"game/internal/player"
 	"game/internal/power"
+	"game/internal/visibility"
+	"time"
 )
 
 const MaxPlayers = 4
@@ -28,16 +30,17 @@ func (i *GameInstance) editPlayer(user string, edit func(*player.State) error) e
 	if !ok || !i.acceptsInput() {
 		return ErrInvalidState
 	}
-	next := previous
-	if err := edit(&next); err != nil {
-		return err
-	}
-	i.gameplay[user] = next
-	if err := i.persistLocked(); err != nil {
-		i.gameplay[user] = previous
-		return err
-	}
-	return nil
+	return i.transact(user, time.Now(), func(time.Time) error {
+		next := previous
+		if err := edit(&next); err != nil {
+			return err
+		}
+		i.gameplay[user] = next
+		if next.Status() != player.Active {
+			i.stopPlayer(user)
+		}
+		return nil
+	})
 }
 
 func (i *GameInstance) AddCharacter(user string, p character.Profession, cost int) (character.Instance, error) {
@@ -53,7 +56,13 @@ func (i *GameInstance) AddCharacter(user string, p character.Profession, cost in
 	return c, nil
 }
 func (i *GameInstance) RemoveCharacter(user, id string) error {
-	return i.editPlayer(user, func(s *player.State) error { return s.Remove(id) })
+	return i.editPlayer(user, func(s *player.State) error {
+		if err := s.Remove(id); err != nil {
+			return err
+		}
+		i.revokeSource(user, visibility.Source{Kind: visibility.Character, ID: id})
+		return nil
+	})
 }
 func (i *GameInstance) SetCharacterModifier(user, id string, delta power.Points) error {
 	return i.editPlayer(user, func(s *player.State) error { return s.SetModifier(id, delta) })

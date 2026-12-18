@@ -16,12 +16,19 @@ type Timeouts struct {
 	Write           time.Duration
 }
 
+type queuedUpdate struct {
+	frames [][]byte
+	size   int
+}
+
 type Session struct {
 	ResumeRoom, ResumeInstance string
 	gameMu                     sync.Mutex
 	gameInstance               string
 	gameRevision               uint64
-	gameQueue                  [][]byte
+	viewRevisions              map[string]uint64 // nil until the client opts in on join
+	gameQueue                  []queuedUpdate
+	gameQueueBytes             int
 	Conn                       net.Conn
 	UserID                     string
 	SessionID                  string
@@ -78,30 +85,76 @@ func (s *Session) Close() error {
 	return err
 }
 
-// QueueGame serializes per-connection pushes without blocking the shared gRPC
-// reader on a slow socket. A new login must explicitly join before receiving state.
-func (s *Session) QueueGame(body []byte, instance string, join bool, revision uint64) {
+// QueueJoin binds subscription and response under one lock, before any push.
+func (s *Session) QueueJoin(body []byte, instance string, private bool) {
 	s.gameMu.Lock()
 	defer s.gameMu.Unlock()
-	if join {
-		s.gameInstance = instance
-		s.gameRevision = 0
+	s.gameInstance = instance
+	s.gameRevision = 0
+	s.viewRevisions = nil
+	if private {
+		s.viewRevisions = make(map[string]uint64)
 	}
+	s.enqueueGame(body)
+}
+
+// QueueGame serializes the public timeline and correlated replies.
+func (s *Session) QueueGame(body []byte, instance string, revision uint64) {
+	s.gameMu.Lock()
+	defer s.gameMu.Unlock()
 	if revision != 0 {
 		if instance != s.gameInstance || revision <= s.gameRevision {
 			return
 		}
 		s.gameRevision = revision
 	}
-	if len(s.gameQueue) >= 32 || len(body) > MaxMessageSize {
+	s.enqueueGame(body)
+}
+
+// WantsViews avoids encoding private frames for legacy clients. QueueView
+// checks the subscription again under the session lock before enqueueing.
+func (s *Session) WantsViews(instance string) bool {
+	s.gameMu.Lock()
+	defer s.gameMu.Unlock()
+	return s.viewRevisions != nil && s.gameInstance == instance
+}
+
+// Each target has its own revision. An empty view is an authoritative revocation.
+func (s *Session) QueueView(instance, target string, revision uint64, frames [][]byte) {
+	s.gameMu.Lock()
+	defer s.gameMu.Unlock()
+	if instance == "" || instance != s.gameInstance || s.viewRevisions == nil ||
+		target == "" || revision <= s.viewRevisions[target] || len(frames) == 0 {
+		return
+	}
+	s.viewRevisions[target] = revision
+	s.enqueueGame(frames...)
+}
+
+// Limit queued bytes as well as messages. One large view may span several
+// frames. Admit all of them together so another push cannot interleave.
+func (s *Session) enqueueGame(frames ...[]byte) {
+	const maxQueuedBytes = 8 << 20
+	size := 0
+	for _, body := range frames {
+		if len(body) == 0 || len(body) > MaxMessageSize {
+			_ = s.Close()
+			return
+		}
+		size += len(body)
+	}
+	if len(s.gameQueue) >= 32 || s.gameQueueBytes+size > maxQueuedBytes {
 		_ = s.Close()
 		return
 	}
-	s.gameQueue = append(s.gameQueue, body)
-	if len(s.gameQueue) == 1 {
+	idle := len(s.gameQueue) == 0
+	s.gameQueue = append(s.gameQueue, queuedUpdate{frames, size})
+	s.gameQueueBytes += size
+	if idle {
 		go s.drainGame()
 	}
 }
+
 func (s *Session) Joined(id string) bool {
 	s.gameMu.Lock()
 	defer s.gameMu.Unlock()
@@ -111,14 +164,21 @@ func (s *Session) drainGame() {
 	s.gameMu.Lock()
 	defer s.gameMu.Unlock()
 	for len(s.gameQueue) > 0 {
-		body := s.gameQueue[0]
+		update := s.gameQueue[0]
 		s.gameMu.Unlock()
-		err := s.WriteMessage(body)
+		var err error
+		for _, body := range update.frames {
+			if err = s.WriteMessage(body); err != nil {
+				break
+			}
+		}
 		s.gameMu.Lock()
-		s.gameQueue[0] = nil
+		s.gameQueueBytes -= update.size
+		s.gameQueue[0] = queuedUpdate{}
 		s.gameQueue = s.gameQueue[1:]
 		if err != nil {
 			s.gameQueue = nil
+			s.gameQueueBytes = 0
 			return
 		}
 	}

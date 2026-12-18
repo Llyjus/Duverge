@@ -1,0 +1,61 @@
+package game
+
+import (
+	"encoding/json"
+
+	"gateway/internal/service/tcp/connection"
+	pb "gateway/proto/game/gen"
+)
+
+type viewHeader struct {
+	Revision uint64 `json:"revision"`
+	Viewer   string `json:"viewer_id"`
+	Target   string `json:"target_id"`
+}
+
+// The server has already filtered the fields. Reject malformed or ambiguous
+// destinations before dispatching to the current authenticated socket.
+func deliverView(manager *connection.ConnectionManager, b *pb.Broadcast) {
+	if b.ToAllPlayers || len(b.TargetUserIds) != 1 || b.InstanceId == "" {
+		return
+	}
+	session, ok := manager.Get(b.TargetUserIds[0])
+	if !ok || !session.WantsViews(b.InstanceId) {
+		return
+	}
+	var update struct {
+		viewHeader
+		View json.RawMessage `json:"view"`
+	}
+	if json.Unmarshal(b.Payload, &update) != nil || update.Revision == 0 || update.Viewer == "" ||
+		update.Target == "" || update.Viewer != b.TargetUserIds[0] || len(update.View) == 0 || update.View[0] != '{' ||
+		(b.Topic == "privateStateUpdate") != (update.Viewer == update.Target) {
+		return
+	}
+	session.QueueView(b.InstanceId, update.Target, update.Revision, viewFrames(b, update.viewHeader))
+}
+
+func viewFrames(b *pb.Broadcast, h viewHeader) [][]byte {
+	if len(b.Payload) <= connection.MaxMessageSize {
+		body := frame("", output{Type: b.Topic, Instance: b.InstanceId, State: b.Payload})
+		if len(body) <= connection.MaxMessageSize {
+			return [][]byte{body}
+		}
+	}
+	// 32 KiB leaves space for base64 expansion and the envelope. Split the
+	// original JSON bytes, including any multibyte characters crossing a boundary.
+	const chunk = 32 * 1024
+	count := (len(b.Payload) + chunk - 1) / chunk
+	frames := make([][]byte, 0, count)
+	for n := 0; n < count; n++ {
+		part := struct {
+			viewHeader
+			Index int    `json:"index"`
+			Total int    `json:"total"`
+			Data  []byte `json:"data"`
+		}{h, n, count, b.Payload[n*chunk : min(len(b.Payload), (n+1)*chunk)]}
+		data, _ := json.Marshal(part)
+		frames = append(frames, frame("", output{Type: b.Topic + "Part", Instance: b.InstanceId, State: data}))
+	}
+	return frames
+}

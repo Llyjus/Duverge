@@ -82,3 +82,41 @@ return err
 - SIGTERM 或 SIGINT 后拒绝新局，保持既有对局和确认通道，直至全部清理或达到 `GAME_DRAIN_TIMEOUT`（默认 `GAME_MATCH_DURATION` 加 15 秒）。超时退出时未完成的内存局按异常失联处理。Compose 的 `GAME_STOP_GRACE_PERIOD` 默认 22 分钟，调整时为排空后关闭连接和循环另留至少 20 秒。排空期间需保持网关、Room 和 Redis 可用。
 
 在 game 目录运行 `go test -race -count=1 ./...`，以及 `go test -run '^$' -bench BenchmarkMemoryMatches -benchmem ./test/integration`。基准统计各并发工作线程独立对局的移动和快照分配，不包含网络耗时。Redis 命令计数和 32 局四人并发覆盖见 test/integration/memory_test.go。
+
+## 阶段 3B 资源、招募与视野
+
+### 数值与时间
+
+- `GAME_INITIAL_FOOD` 默认 150，`GAME_RECRUITMENT_INTERVAL` 默认 30s，最小 1ms，`GAME_RECRUITMENT_AMOUNT` 默认 1。初始粮食和每次发放量可设为非负 int64。新局按开局配置初始化，V1 恢复沿用存档中的规则。
+- `economy.Inventory` 按 ID 1 至 7 存储 Food、OriginOre、CrystalOre、Tier1Core、Tier2Core、Tier3Core、ManaStone。除粮食外初始均为零。Get 查询单项，Add、Spend、AddBatch、SpendBatch 接受正整数，CanAfford 模拟整批扣款。Apply 用带符号的变化量顺序试算，任一中间值越界则整批不生效。Scale(value,n,d) 计算非负整数比例，分母为正，半数向上取整，不收交易费。
+- `match.Wallet(user)` 返回库存和独立招募点账户副本。余额等于累计获得减累计花费。可信玩法通过 ApplyResources 修改库存。招募点从 0 开始，首次加入补发自开局以来完整周期的点数。玩家各有一个 Scheduler 循环任务，同一时刻先结算到期点数，再处理招募和周期调整。重复加入、重连不会重置账户。
+- SetRecruitmentInterval 按已完成比例改变周期，SetRecruitmentAmount 改变后续发放量。PauseRecruitment、ResumeRecruitment 保留进度，暂停期间仍可花存点，GetRecruitmentProgress 读取 0 至 1 的进度。淘汰或结束时停止该玩家发放。保留任务前缀 `game/recruitment/` 与 `game/visibility/`，通用任务编辑不操作这些任务。
+
+### 招募动作
+
+`PlayerAction.action_type` 使用 `recruit`，payload 为至多 256 字节的 JSON。例如下面的动作花费 4 点，从玩家已锁定的生产二费槽位创建两个独立角色。
+
+```json
+{"profession":"production","cost":2,"quantity":2}
+```
+
+职业可选 military、production 或 exploration，费用为 1 至 5，数量为 1 至 100。单批限额用于控制一次请求的工作量。模板、基础能力和被动均由服务端读取。批次一次提交并重算人口与能力，相同被动沿用 GlobalPassives 去重规则。招募和移动共用连续动作序号。成功后公共版本随序号递增，公共 gameStateUpdate 仍仅含原位置快照及元数据。失败不扣点、不消耗序号、不新增角色。无客户端解雇动作。
+
+### 权限与消息
+
+- `visibility.Mask` 以 uint64 低 18 位依次表示上述 7 项库存、招募点、军事/生产/探索人口、军事/生产/探索能力、预设、角色、科技预留和基地生命值。ResolvePermissions 解析已注册玩家间的权限，CanView 判断所需的全部位。自己全量，其他人默认空。
+- Grant 的身份由查看者、目标、来源类型和来源 ID 确定。同一身份再次授予会替换字段和期限，不同来源取并集。来源支持 Hero、Character、Tech、Exploration、Diplomacy、Event、System。Revoke 移除单项授权，RevokeBySource 移除该查看者同一来源对各目标的授权。角色来源 ID 使用完整角色 ID，移除角色同步撤销。玩家淘汰清除双向授权。Expires 为零表示整局，否则在绝对时刻失效。读取时检查有效期，调度器负责回收。
+- Game 在成功加入或重连响应之后通过单收件人 Broadcast 发出 privateStateUpdate（自己）与 playerViewUpdate（其他目标）。Gateway 按客户端 `private_updates` 选择是否转发。每条都是完整替换，按实例、viewer_id、target_id 识别，revision 独立于公共版本。未授权字段省略，已知零值保留，最后一项权限消失时发送空对象。异步发送合并待处理变化，跳过内容相同的视图，重连强制全量重发。
+- resources 按资源名使用小写蛇形键，population 和 power 按职业分组，power 为千分单位的生效能力。自己可见 recruitment 中的 balance、total_earned、total_spent、amount、interval_ms、paused、next_at_unix_ms，暂停或停止时下次时间为零。其他人获授权时仅见 balance。characters 中 id 是所属玩家的角色 ID 数字后缀字符串，另有 template_id、status 和 modifier。preset 保存已锁定的模板，technology 暂为空数组，base_hp 为基地生命值。
+
+例如，只获授权查看对手源矿的玩家会收到如下替换视图。
+
+```json
+{"revision":7,"viewer_id":"a","target_id":"b","view":{"resources":{"origin_ore":0}}}
+```
+
+### 持久化和回归
+
+V1 增加 Private，保存规则、钱包、授权和私有版本，周期进度和授权到期任务沿用 Tasks。旧 V1 缺少 Private 时按已有玩家及开局时间补建，缺少开局时间时从恢复时起算。恢复检查账户恒等式、任务归属和到期时间。检查点写入失败会回滚任务、账户、角色、授权和版本。V2 仍仅写入原有对局元数据，局内变更不访问 Redis。
+
+在 game 目录运行 `go test -race -count=1 ./...`。单独复验招募、授权、调度事务及 gRPC 路由可运行 `go test -race -count=5 -run '^TestPhase3B' ./...`。

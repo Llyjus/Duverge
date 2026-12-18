@@ -13,12 +13,13 @@ import (
 )
 
 type input struct {
-	Type     string          `json:"type"`
-	Room     string          `json:"room_id"`
-	Instance string          `json:"instance_id"`
-	Sequence uint64          `json:"sequence"`
-	Action   string          `json:"action_type"`
-	Payload  json.RawMessage `json:"payload"`
+	PrivateUpdates bool            `json:"private_updates"`
+	Type           string          `json:"type"`
+	Room           string          `json:"room_id"`
+	Instance       string          `json:"instance_id"`
+	Sequence       uint64          `json:"sequence"`
+	Action         string          `json:"action_type"`
+	Payload        json.RawMessage `json:"payload"`
 }
 type output struct {
 	Type     string          `json:"type"`
@@ -38,6 +39,10 @@ func frame(request string, data output) []byte {
 // Bind installs both directions before starting the shared stream.
 func Bind(manager *connection.ConnectionManager, store *redis.Client, client *gameclient.Client) {
 	client.OnBroadcast = func(b *pb.Broadcast) {
+		if b.Topic == "privateStateUpdate" || b.Topic == "playerViewUpdate" {
+			deliverView(manager, b)
+			return
+		}
 		var snapshot struct {
 			Revision uint64 `json:"revision"`
 		}
@@ -47,7 +52,7 @@ func Bind(manager *connection.ConnectionManager, store *redis.Client, client *ga
 		body := frame("", output{Type: b.Topic, Instance: b.InstanceId, State: b.Payload})
 		for _, user := range b.TargetUserIds {
 			if s, ok := manager.Get(user); ok {
-				s.QueueGame(body, b.InstanceId, false, snapshot.Revision)
+				s.QueueGame(body, b.InstanceId, snapshot.Revision)
 			}
 		}
 	}
@@ -119,7 +124,12 @@ func Bind(manager *connection.ConnectionManager, store *redis.Client, client *ga
 				out.Accepted = &a.Accepted
 				out.Error = a.ErrorMessage
 			}
-			s.QueueGame(frame(msg.RequestID, out), in.Instance, joined, 0)
+			body := frame(msg.RequestID, out)
+			if joined {
+				s.QueueJoin(body, in.Instance, in.PrivateUpdates)
+			} else {
+				s.QueueGame(body, in.Instance, 0)
+			}
 		}
 		if in.Type == "playerReconnect" {
 			err = client.Reconnect(ctx, s.UserID, in.Instance, deliver)

@@ -14,6 +14,7 @@ const DefaultMatchDuration = time.Minute
 const DrainAllowance = 15 * time.Second
 
 type Config struct {
+	Rules         Rules
 	StateMode     string
 	DrainTimeout  time.Duration
 	MatchDuration time.Duration
@@ -125,5 +126,34 @@ func Load(path string) (Config, error) {
 		}
 		cfg.DrainTimeout = d
 	}
-	return cfg, nil
+	cfg.Rules, err = loadRules()
+	return cfg, err
+}
+
+type Rules struct {
+	InitialFood int64
+	Interval    time.Duration
+	Amount      int64
+}
+
+func Defaults() Rules { return Rules{150, 30 * time.Second, 1} }
+func loadRules() (Rules, error) {
+	r := Defaults()
+	for key, dst := range map[string]*int64{"GAME_INITIAL_FOOD": &r.InitialFood, "GAME_RECRUITMENT_AMOUNT": &r.Amount} {
+		if raw := os.Getenv(key); raw != "" {
+			v, err := strconv.ParseInt(raw, 10, 64)
+			if err != nil || v < 0 {
+				return r, fmt.Errorf("%s must be a nonnegative integer", key)
+			}
+			*dst = v
+		}
+	}
+	if raw := os.Getenv("GAME_RECRUITMENT_INTERVAL"); raw != "" {
+		d, err := time.ParseDuration(raw)
+		if err != nil || d < time.Millisecond {
+			return r, fmt.Errorf("GAME_RECRUITMENT_INTERVAL must be at least 1ms")
+		}
+		r.Interval = d
+	}
+	return r, nil
 }

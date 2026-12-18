@@ -58,7 +58,7 @@ def send(conn, kind, **fields):
     conn.sendall(struct.pack('!I', len(body)) + body)
 
 
-def receive(conn, kind):
+def read_frame(conn):
     def read(n):
         buf = bytearray()
         while len(buf) < n:
@@ -68,7 +68,11 @@ def receive(conn, kind):
         return buf
     n, = struct.unpack('!I', read(4))
     check(0 < n <= 65536, 'invalid frame size')
-    msg = json.loads(read(n))
+    return json.loads(read(n))
+
+
+def receive(conn, kind):
+    msg = read_frame(conn)
     if kind == 'error':
         check(not msg['success'], msg)
         return msg['data']['error_code']
@@ -83,7 +87,7 @@ def receive(conn, kind):
     return data
 
 
-def play(stack, recovery=False, memory_crash=False):
+def play(stack, recovery=False, memory_crash=False, recruitment=False):
     names = ['player' + secrets.token_hex(5) for _ in range(2)]
     tokens, clients = [], []
     for name in names:
@@ -107,6 +111,8 @@ def play(stack, recovery=False, memory_crash=False):
     receive(clients[1], 'response')
     print('PASS room authorization and broadcast', flush=True)
     print('PASS two real logins, TCP auth and room', room, flush=True)
+    if recruitment:
+        return recruitment_cases(room, names, tokens, clients)
     if recovery or memory_crash:
         return recovery_cases(room, names, tokens, clients, memory_crash)
     ids = set()
@@ -245,6 +251,77 @@ def reconnect_cases(stack, room, names, tokens, clients):
 
 
 
+def recruitment_cases(room, names, tokens, clients):
+    """Check opted-in views across two authenticated sockets and a real Game."""
+    for token in tokens:
+        check(post('/room/userPreparation', dict(type='setPreparation', roomId=room,
+                                                  targetStatus=True), token)['status'], 'ready')
+    match = post('/room/room', dict(type='startGame', roomId=room), tokens[0])['gameInstanceId']
+    metadata = redis_get('game_match:' + match)
+    latest = [{}, {}]
+
+    def until(index, predicate):
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            msg = read_frame(clients[index])
+            check(msg['type'] == 'game', msg)
+            data = msg['data']
+            check(data['instance_id'] == match, data)
+            kind = data['type']
+            state = data.get('state', {})
+            if kind in ('privateStateUpdate', 'playerViewUpdate'):
+                check(state['viewer_id'] == names[index], 'wrong recipient')
+                if kind == 'privateStateUpdate':
+                    check(state['target_id'] == names[index], 'wrong owner')
+                    latest[index] = state['view']
+                else:
+                    check(state['target_id'] == names[1-index] and state['view'] == {},
+                          'ungranted foreign fields')
+            elif 'players' in state:
+                for p in state['players'].values():
+                    check(set(p) == {'x', 'y', 'sequence'}, 'private fields in public state')
+            if predicate(kind, data):
+                return data
+        raise RuntimeError('missing recruitment response')
+
+    for index, conn in enumerate(clients):
+        send(conn, 'game', type='playerJoin', room_id=room, private_updates=True)
+        check(until(index, lambda k, d: k == 'joinResponse')['accepted'], 'join')
+        until(index, lambda k, d: k == 'privateStateUpdate')
+        view = latest[index]
+        check(view['resources']['food'] == 150 and len(view['resources']) == 7, view)
+        check(all(value == 1 for value in view['population'].values()), view)
+    if latest[0]['recruitment']['balance'] < 2:
+        until(0, lambda k, d: k == 'privateStateUpdate' and latest[0]['recruitment']['balance'] >= 2)
+
+    def recruit(seq, quantity):
+        send(clients[0], 'game', type='playerAction', instance_id=match, room_id=room,
+             action_type='recruit', sequence=seq,
+             payload=dict(profession='production', cost=2, quantity=quantity))
+        return until(0, lambda k, d: k == 'actionResponse')['accepted']
+
+    check(not recruit(1, 100), 'overspent')
+    check(recruit(1, 1), 'valid recruitment failed')
+    if latest[0]['recruitment']['total_spent'] == 0:
+        until(0, lambda k, d: k == 'privateStateUpdate' and latest[0]['recruitment']['total_spent'] == 2)
+    check(not recruit(1, 1), 'replay accepted')
+    send(clients[0], 'game', type='playerReconnect', instance_id=match, room_id=room,
+         private_updates=True)
+    check(until(0, lambda k, d: k == 'reconnectResponse')['accepted'], 'resume')
+    until(0, lambda k, d: k == 'privateStateUpdate')
+    owner = latest[0]
+    check(owner['recruitment']['total_spent'] == 2 and len(owner['characters']) == 4, owner)
+    check(owner['population']['production'] == 2 and owner['power']['production'] == 2800, owner)
+    send(clients[1], 'game', type='playerReconnect', instance_id=match, room_id=room,
+         private_updates=True)
+    check(until(1, lambda k, d: k == 'reconnectResponse')['accepted'], 'second resume')
+    until(1, lambda k, d: k == 'privateStateUpdate')
+    check(latest[1]['recruitment']['total_spent'] == 0 and len(latest[1]['characters']) == 3,
+          'cross-player mutation')
+    check(redis_get('game_match:' + match) == metadata, 'memory match rewrote its record')
+    print('PASS timed recruitment, whole inventory, privacy, replay rejection and reconnect', flush=True)
+
+
 def recovery_cases(room, names, tokens, clients, memory_crash):
     """Fault injection is restricted to the disposable Compose project."""
     def start_match():
@@ -352,7 +429,18 @@ def recovery_cases(room, names, tokens, clients, memory_crash):
     for user in names:
         check(json.loads(redis_get('user_status:'+user))['status']=='in_room','orphan player')
     restart_game()
-    time.sleep(2)
+    # Gateway backs off for up to 30s after repeated crashes. Wait for its
+    # Game connection before sending a non-idempotent start request.
+    deadline = time.monotonic() + 40
+    while time.monotonic() < deadline:
+        sockets = compose('exec', '-T', 'gateway', 'cat', '/proc/net/tcp', '/proc/net/tcp6',
+                          capture=True)
+        if any(fields[2].endswith(f':{26531:04X}') and fields[3] == '01'
+               for fields in map(str.split, sockets.splitlines()) if len(fields) >= 4):
+            break
+        time.sleep(.5)
+    else:
+        raise AssertionError('Gateway did not reconnect to Game')
     fresh = start_match()
     check(fresh not in (orphan, match), 'stale room reused')
     print('PASS orphan grace, cleanup, same-room restart', fresh, flush=True)
@@ -361,12 +449,15 @@ def recovery_cases(room, names, tokens, clients, memory_crash):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--recruitment', action='store_true', help='exercise private views and timed recruitment')
     modes.add_argument('--memory-crash', action='store_true', help='kill Game and verify Room releases the lost match')
     modes.add_argument('--recovery',action='store_true',help='inject Game crashes and a Room outage')
     args = parser.parse_args()
     ENV.update(TEST_STATE_MODE='checkpoint' if args.recovery else 'memory',
                TEST_DURATION='90s' if args.memory_crash else ('12s' if args.recovery else '5s'),
                TEST_IDLE='90s' if args.recovery or args.memory_crash else '10s')
+    if args.recruitment:
+        ENV.update(TEST_DURATION='30s', TEST_IDLE='30s', TEST_RECRUITMENT_INTERVAL='1s')
     certs = tempfile.TemporaryDirectory()
     ENV['TEST_CERTS'] = str(Path(certs.name) / 'tls')
     generate(Path(ENV['TEST_CERTS']))
@@ -410,7 +501,7 @@ if __name__ == '__main__':
                 raise AssertionError('frame flood accepted')
         print('PASS port isolation and TCP throttling', flush=True)
         with ExitStack() as stack:
-            play(stack, args.recovery, args.memory_crash)
+            play(stack, args.recovery, args.memory_crash, args.recruitment)
     except Exception:
         print(compose('logs', '--tail', '35', 'userdata', 'gateway', capture=True))
         raise

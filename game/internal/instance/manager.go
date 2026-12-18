@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"game/internal/config"
 	"github.com/redis/go-redis/v9"
 	"sort"
 	"strings"
@@ -18,6 +19,7 @@ var (
 )
 
 type Manager struct {
+	rules     config.Rules
 	lease     *serverLease
 	handler   TaskHandler
 	db        *redis.Client
@@ -37,7 +39,7 @@ type Snapshot struct {
 }
 
 func NewManager() *Manager {
-	return &Manager{instances: make(map[string]*GameInstance)}
+	return &Manager{rules: config.Defaults(), instances: make(map[string]*GameInstance)}
 }
 
 // CreateInstance starts and registers an instance. Startup is completed before
@@ -68,6 +70,7 @@ func (m *Manager) CreateInstanceForRoom(id, roomID string) (*GameInstance, error
 		_ = instance.Stop()
 		return nil, fmt.Errorf("%w: %s", ErrInstanceExists, id)
 	}
+	instance.private = newPrivate(m.rules)
 	if m.finish != nil && instance.roomID != "" {
 		instance.deadline = time.Now().Add(m.duration)
 		instance.db = m.db
@@ -245,4 +248,13 @@ func (m *Manager) Drain(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// Configure sets defaults for matches created or migrated after startup.
+func (m *Manager) Configure(r config.Rules) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if r.InitialFood >= 0 && r.Amount >= 0 && r.Interval >= time.Millisecond {
+		m.rules = r
+	}
 }

@@ -39,7 +39,11 @@ func (h *GameHandler) player(s *GatewayStream, m *pb.GatewayMessage) error {
 		id = a.InstanceId
 		i, err := h.instances.GetInstance(id)
 		if err == nil {
-			update, err = i.Move(s.gatewayID, a.UserId, a.Sequence, a.ActionType, a.Payload)
+			if a.ActionType == "recruit" {
+				update, err = i.Recruit(s.gatewayID, a.UserId, a.Sequence, a.Payload)
+			} else {
+				update, err = i.Move(s.gatewayID, a.UserId, a.Sequence, a.ActionType, a.Payload)
+			}
 		}
 		r := &pb.ActionResponse{InstanceId: id, UserId: a.UserId, Sequence: a.Sequence, Accepted: err == nil}
 		if err != nil {
@@ -63,5 +67,23 @@ func (h *GameHandler) player(s *GatewayStream, m *pb.GatewayMessage) error {
 			sendErr = err
 		}
 	}
+	if r := reply.GetJoinResponse(); sendErr == nil && r.GetAccepted() {
+		if match, err := h.instances.GetInstance(id); err == nil {
+			match.EnableViews(r.UserId, s.gatewayID, h.sendView)
+		}
+	}
 	return sendErr
+}
+
+func (h *GameHandler) sendView(d instance.Delivery) {
+	h.completions.mu.Lock()
+	target := h.completions.streams[d.Gateway]
+	h.completions.mu.Unlock()
+	if target == nil {
+		return
+	}
+	b := &pb.Broadcast{InstanceId: d.Instance, TargetUserIds: []string{d.Viewer}, Topic: d.Topic, Payload: d.Payload}
+	if err := target.Send(&pb.GameMessage{ProtocolVersion: 1, SentAt: timestamppb.Now(), Body: &pb.GameMessage_Broadcast{Broadcast: b}}); err != nil && h.logger != nil {
+		h.logger.Warn("failed to deliver player view", "instance", d.Instance, "error", err)
+	}
 }

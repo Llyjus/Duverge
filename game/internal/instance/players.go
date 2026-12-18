@@ -5,6 +5,7 @@ import (
 	"errors"
 	"game/internal/loadout"
 	"game/internal/player"
+	"game/internal/scheduler"
 	"time"
 )
 
@@ -36,6 +37,8 @@ func (i *GameInstance) JoinWithLoadout(gateway, room, user string, preset loadou
 	}
 	p, ok := i.players[user]
 	old := p
+	prev, queue := i.private.clone(), i.tasks.Snapshot()
+	now := time.Now()
 	if !ok {
 		if len(i.players) >= MaxPlayers {
 			return Update{}, ErrFull
@@ -45,11 +48,20 @@ func (i *GameInstance) JoinWithLoadout(gateway, room, user string, preset loadou
 			return Update{}, err
 		}
 		i.gameplay[user] = state
+		if err := i.initWallet(user, now); err != nil {
+			delete(i.gameplay, user)
+			return Update{}, err
+		}
 		i.revision++
+	}
+	if err := i.settle(user, now); err != nil {
+		return Update{}, err
 	}
 	p.Gateway = gateway
 	i.players[user] = p
-	if err := i.persistLocked(); err != nil {
+	if err := i.commitPrivate(); err != nil {
+		i.private = prev
+		i.tasks, _ = scheduler.Restore(queue)
 		if ok {
 			i.players[user] = old
 		} else {
@@ -58,6 +70,9 @@ func (i *GameInstance) JoinWithLoadout(gateway, room, user string, preset loadou
 			i.revision--
 		}
 		return Update{}, err
+	}
+	if i.dispatch != nil {
+		delete(i.dispatch.ready, user)
 	}
 	return i.snapshotPlayers(), nil
 }
@@ -116,14 +131,24 @@ func (i *GameInstance) Reconnect(gateway, user string) (Update, error) {
 	defer i.mu.Unlock()
 	p, ok := i.players[user]
 	old := p
+	prev, queue := i.private.clone(), i.tasks.Snapshot()
+	now := time.Now()
 	if !ok || gateway == "" || !i.acceptsInput() {
 		return Update{}, errors.New("no active player to resume")
 	}
+	if err := i.settle(user, now); err != nil {
+		return Update{}, err
+	}
 	p.Gateway = gateway
 	i.players[user] = p
-	if err := i.persistLocked(); err != nil {
+	if err := i.commitPrivate(); err != nil {
+		i.private = prev
+		i.tasks, _ = scheduler.Restore(queue)
 		i.players[user] = old
 		return Update{}, err
+	}
+	if i.dispatch != nil {
+		delete(i.dispatch.ready, user)
 	}
 	return i.snapshotPlayers(), nil
 }

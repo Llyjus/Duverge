@@ -44,6 +44,9 @@ services:
     restart: on-failure
     depends_on: [redis]
     environment:
+      GAME_INITIAL_FOOD: ${GAME_INITIAL_FOOD:-150}
+      GAME_RECRUITMENT_INTERVAL: ${GAME_RECRUITMENT_INTERVAL:-30s}
+      GAME_RECRUITMENT_AMOUNT: ${GAME_RECRUITMENT_AMOUNT:-1}
       GAME_STATE_MODE: ${GAME_STATE_MODE:-memory}
       GAME_DRAIN_TIMEOUT: ${GAME_DRAIN_TIMEOUT:-}
       GAME_REDIS_ADDR: redis:6379

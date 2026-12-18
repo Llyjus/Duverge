@@ -3,6 +3,7 @@ package instance
 import (
 	"bytes"
 	"context"
+	"strings"
 	"time"
 
 	"game/internal/scheduler"
@@ -58,6 +59,9 @@ func (i *GameInstance) editTasks(edit func(*scheduler.Scheduler, time.Time) erro
 }
 func (i *GameInstance) RegisterTask(t scheduler.Task) error {
 	return i.editTasks(func(s *scheduler.Scheduler, now time.Time) error {
+		if reserved(t.ID) {
+			return scheduler.ErrInvalid
+		}
 		if _, used := i.results[t.ID]; used {
 			return scheduler.ErrDuplicate
 		}
@@ -65,27 +69,60 @@ func (i *GameInstance) RegisterTask(t scheduler.Task) error {
 	})
 }
 func (i *GameInstance) CancelTask(id string) error {
-	return i.editTasks(func(s *scheduler.Scheduler, _ time.Time) error { return s.Cancel(id) })
+	return i.editTasks(func(s *scheduler.Scheduler, _ time.Time) error {
+		if reserved(id) {
+			return scheduler.ErrInvalid
+		}
+		return s.Cancel(id)
+	})
 }
 func (i *GameInstance) CancelByOwner(kind scheduler.OwnerType, id string) (int, error) {
 	var n int
-	err := i.editTasks(func(s *scheduler.Scheduler, _ time.Time) error { n = s.CancelByOwner(kind, id); return nil })
+	err := i.editTasks(func(s *scheduler.Scheduler, _ time.Time) error {
+		for _, t := range s.GetTasksByOwner(kind, id) {
+			if !reserved(t.ID) {
+				s.Cancel(t.ID)
+				n++
+			}
+		}
+		return nil
+	})
 	if err != nil {
 		return 0, err
 	}
 	return n, nil
 }
 func (i *GameInstance) UpdateInterval(id string, d time.Duration) error {
-	return i.editTasks(func(s *scheduler.Scheduler, now time.Time) error { return s.UpdateInterval(id, d, now) })
+	return i.editTasks(func(s *scheduler.Scheduler, now time.Time) error {
+		if reserved(id) {
+			return scheduler.ErrInvalid
+		}
+		return s.UpdateInterval(id, d, now)
+	})
 }
 func (i *GameInstance) Pause(id string) error {
-	return i.editTasks(func(s *scheduler.Scheduler, now time.Time) error { return s.Pause(id, now) })
+	return i.editTasks(func(s *scheduler.Scheduler, now time.Time) error {
+		if reserved(id) {
+			return scheduler.ErrInvalid
+		}
+		return s.Pause(id, now)
+	})
 }
 func (i *GameInstance) Resume(id string) error {
-	return i.editTasks(func(s *scheduler.Scheduler, now time.Time) error { return s.Resume(id, now) })
+	return i.editTasks(func(s *scheduler.Scheduler, now time.Time) error {
+		if reserved(id) {
+			return scheduler.ErrInvalid
+		}
+		return s.Resume(id, now)
+	})
 }
 func (i *GameInstance) Reschedule(id string, due time.Time) error {
-	return i.editTasks(func(s *scheduler.Scheduler, now time.Time) error { return s.Reschedule(id, due, now) })
+	return i.editTasks(func(s *scheduler.Scheduler, now time.Time) error {
+		if reserved(id) {
+			return scheduler.ErrInvalid
+		}
+		return s.Reschedule(id, due, now)
+	})
 }
 func (i *GameInstance) GetProgress(id string) (float64, error) {
 	i.mu.RLock()
@@ -146,12 +183,12 @@ func (i *GameInstance) step(replayPending bool) (time.Time, error) {
 	if now.Before(next) {
 		return next, nil
 	}
-	var before scheduler.Snapshot
-	if i.db != nil && i.lease == nil || i.handler != nil {
-		before = i.tasks.Snapshot()
-	}
+	before := i.tasks.Snapshot()
+	original := i.private.clone()
+	changed := false
 	previous := make(map[string]TaskResult)
 	rollback := func() {
+		i.private = original
 		i.tasks, _ = scheduler.Restore(before)
 		for id, r := range previous {
 			if r.Count == 0 {
@@ -162,6 +199,25 @@ func (i *GameInstance) step(replayPending bool) (time.Time, error) {
 		}
 	}
 	for _, task := range i.tasks.PopDue(now, batchLimit) {
+		if strings.HasPrefix(task.ID, incomePrefix) {
+			w := i.private.Wallets[task.OwnerID]
+			if err := w.Recruitment.Credit(1); err != nil {
+				rollback()
+				return i.deadline, err
+			}
+			i.private.Wallets[task.OwnerID] = w
+			if err := i.settle(task.OwnerID, now); err != nil {
+				rollback()
+				return i.deadline, err
+			}
+			changed = true
+			continue
+		}
+		if key, ok := strings.CutPrefix(task.ID, expiryPrefix); ok {
+			delete(i.private.Grants, key)
+			changed = true
+			continue
+		}
 		r := i.results[task.ID]
 		if _, seen := previous[task.ID]; !seen {
 			previous[task.ID] = r
@@ -179,7 +235,11 @@ func (i *GameInstance) step(replayPending bool) (time.Time, error) {
 		r.LastDue = task.Due
 		i.results[task.ID] = r
 	}
-	if err := i.persistLocked(); err != nil {
+	persist := i.persistLocked
+	if changed {
+		persist = i.commitPrivate
+	}
+	if err := persist(); err != nil {
 		rollback()
 		return i.deadline, err
 	}

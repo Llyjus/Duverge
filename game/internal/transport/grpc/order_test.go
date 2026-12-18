@@ -60,6 +60,7 @@ func TestPipelinedMatches(t *testing.T) {
 	}
 	seen := map[string]uint64{}
 	broadcasts := 0
+	private := 0
 	for _, m := range p.out {
 		if a := m.GetActionResponse(); a != nil {
 			seen[m.RequestId]++
@@ -67,11 +68,18 @@ func TestPipelinedMatches(t *testing.T) {
 				t.Fatalf("out of order: %v", a)
 			}
 		}
-		if m.GetBroadcast() != nil {
+		if b := m.GetBroadcast(); b != nil {
+			if b.Topic == "privateStateUpdate" {
+				if len(b.TargetUserIds) != 1 || b.TargetUserIds[0] != "u" || b.ToAllPlayers {
+					t.Fatalf("bad route %v", b)
+				}
+				private++
+				continue
+			}
 			broadcasts++
 		}
 	}
-	if len(p.out) != matches*(4+2*moves) || broadcasts != matches*(moves+1) || handler.instances.GetInstanceCount() != 0 {
+	if len(p.out)-private != matches*(4+2*moves) || broadcasts != matches*(moves+1) || handler.instances.GetInstanceCount() != 0 {
 		t.Fatalf("incomplete stream: %d messages, %d broadcasts", len(p.out), broadcasts)
 	}
 }

@@ -701,6 +701,28 @@ Game 通过 Broadcast 按网关和已加入用户定向发送完整快照。客�
 
 Game 和 Gateway 通过现有的 `GameService.Connect` 双向流传递实例完成通知。Game 发送 `GameCompleted`，Gateway 调用 Room 的 `RoomService.EndGame`，再通过同一条流返回 `GameCompletionAck`。Gateway 会使用相同幂等 ID 对 `UNAVAILABLE` 错误进行有限次重试，并在 Stream 断开后退避重连；通知失败时，Game 在 `FINISHING` 状态自动重试。Room 在开始游戏时返回 `game_instance_id`，Game 将其与 room ID 关联。Game 会在发送前持久化结束事件，重启后继续投递。
 
+#### 招募与私人视图
+
+每次加入或重连时传入 `private_updates: true` 订阅私人更新。省略该字段时继续使用旧版公共消息。订阅只控制是否接收推送，查看其他玩家的权限由 Game 服务判定。
+
+```json
+{"version":"1.0","type":"game","request_id":"j1","data":{"type":"playerJoin","room_id":"12345","private_updates":true}}
+```
+
+使用加入回执中的实例 ID。移动和招募共用每名玩家的操作序号。失败不消耗序号，超时后应重连确认已接受的序号，再决定是否重试。
+
+```json
+{"version":"1.0","type":"game","request_id":"r1","data":{"type":"playerAction","room_id":"12345","instance_id":"match","sequence":1,"action_type":"recruit","payload":{"profession":"production","cost":2,"quantity":1}}}
+```
+
+- 服务器按职业（`military`、`production`、`exploration`）和费用（1 至 5）查询锁定阵容。每次从同一槽位招募 1 至 100 名角色，整批成功或失败。上例花费 2 点，按默认阵容计算，生产人口从 1 增至 2，生产点从 1 增至 2.8。
+- 初始粮食由 `GAME_INITIAL_FOOD` 指定，默认 150，其余库存为 0。粮食、源矿、晶矿、一级核心、二级核心、三级核心和魔石分别使用 `food`、`origin_ore`、`crystal_ore`、`tier1_core`、`tier2_core`、`tier3_core`、`mana_stone`，数量均为整数。招募点独立计算。默认每 30 秒（`GAME_RECRUITMENT_INTERVAL`）获得 1 点（`GAME_RECRUITMENT_AMOUNT`）。首次晚加入按开局以来的完整周期补发，暂停时冻结进度，已有余额仍可使用。
+- 以 `actionResponse` 判断操作成败，异步推送可能在回执之前或之后到达。`privateStateUpdate` 发送本人状态，`playerViewUpdate` 发送获准查看的某个玩家的状态。两者与公共 `gameStateUpdate` 的版本独立。按实例、`viewer_id` 和 `target_id` 分别记录 `data.state.revision`。加入或重连时清空旧视图，之后用较新消息的 `view` 整体覆盖该目标的视图。缺失字段表示未知，显式的 0 表示已知数量为零，空对象表示撤销之前可见的全部信息。
+- 本人 `view.recruitment` 包含余额 `balance`、累计获得 `total_earned`、累计消耗 `total_spent`、每次发放量 `amount`、周期 `interval_ms`、下次发放时间 `next_at_unix_ms` 和暂停状态 `paused`。获授权的观察者只能看余额。每个职业的 `population` 为人数，`power` 为实际能力点的千分值，例如 2800 表示 2.8 点。客户端不能自行授予权限。
+- 单条更新超过 64 KiB 时，消息类型加 `Part` 后缀。按实例、类型、观察者、目标和版本分组，将每个 `data.state.data` 做 Base64 解码，按从 0 开始的 `index` 拼接。收齐 `total` 个分片后再解析完整 JSON 状态。重连时丢弃未收齐的分片。
+
+运行 `python3 scripts/match_e2e.py --recruitment` 在独立 Docker 环境中验证两名玩家的招募和数据隔离，测试用发点周期为 1 秒。
+
 #### 对局状态、故障恢复和排空
 
 Compose 默认运行单个 Game 进程，通过 `GAME_REDIS_ADDR=redis:6379` 与 Room 共用 Redis。启动时可选择 `GAME_STATE_MODE`。

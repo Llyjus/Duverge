@@ -3,6 +3,7 @@ package instance
 import (
 	"context"
 	"errors"
+	"game/internal/config"
 	"game/internal/player"
 	"game/internal/scheduler"
 	"github.com/redis/go-redis/v9"
@@ -49,6 +50,8 @@ type CompletionNotifier interface {
 }
 
 type GameInstance struct {
+	private      privateState
+	dispatch     *dispatch
 	tasks        *scheduler.Scheduler
 	handler      TaskHandler
 	results      map[string]TaskResult
@@ -85,7 +88,8 @@ func NewGameInstanceForRoom(id, roomID string) (*GameInstance, error) {
 
 	now := time.Now().UTC()
 	ctx, cancel := context.WithCancel(context.Background())
-	return &GameInstance{
+	i := &GameInstance{
+		private:   newPrivate(config.Defaults()),
 		id:        id,
 		gameplay:  make(map[string]player.State),
 		roomID:    strings.TrimSpace(roomID),
@@ -94,7 +98,9 @@ func NewGameInstanceForRoom(id, roomID string) (*GameInstance, error) {
 		updatedAt: now,
 		ctx:       ctx,
 		cancel:    cancel,
-	}, nil
+	}
+	i.initSchedule(nil)
+	return i, nil
 }
 
 // Start transitions a newly created instance to Running. A running instance

@@ -92,3 +92,20 @@ func (s *Scheduler) PopDue(now time.Time, limit int) []Task {
 	}
 	return out
 }
+
+// Advance coalesces due cycles for recurring counters with no intermediate
+// side effects. Keep the original phase even after a long pause in delivery.
+func (s *Scheduler) Advance(id string, now time.Time) error {
+	e := s.byID[id]
+	if e == nil || !e.Recurring || e.Paused || !validTime(now) || now.Before(e.Due) {
+		return ErrInvalid
+	}
+	due := now.UTC().Add(e.Interval - now.Sub(e.Due)%e.Interval)
+	if !validTime(due) {
+		return ErrInvalid
+	}
+	e.Due = due
+	e.Cycle = e.Interval
+	heap.Fix(&s.active, e.index)
+	return nil
+}

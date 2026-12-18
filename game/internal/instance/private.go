@@ -1,0 +1,332 @@
+package instance
+
+import (
+	"game/internal/config"
+	"game/internal/economy"
+	"game/internal/player"
+	"game/internal/recruitment"
+	"game/internal/scheduler"
+	"game/internal/visibility"
+	"maps"
+	"math"
+	"strings"
+	"time"
+)
+
+type Wallet struct {
+	Resources   economy.Inventory
+	Recruitment recruitment.Account
+}
+type privateState struct {
+	Rules    config.Rules
+	Wallets  map[string]Wallet
+	Grants   visibility.Grants
+	Revision uint64
+}
+
+func newPrivate(r config.Rules) privateState {
+	return privateState{Rules: r, Wallets: map[string]Wallet{}, Grants: visibility.Grants{}}
+}
+func (p privateState) clone() privateState {
+	p.Wallets = maps.Clone(p.Wallets)
+	p.Grants = maps.Clone(p.Grants)
+	return p
+}
+
+const incomePrefix = "game/recruitment/"
+const expiryPrefix = "game/visibility/"
+
+func reserved(id string) bool {
+	return strings.HasPrefix(id, incomePrefix) || strings.HasPrefix(id, expiryPrefix)
+}
+
+func (i *GameInstance) initWallet(user string, now time.Time) error {
+	r := i.private.Rules
+	w := Wallet{Resources: economy.Inventory{r.InitialFood}, Recruitment: recruitment.Account{Amount: r.Amount}}
+	if i.gameplay[user].Status() == player.Active {
+		start := i.createdAt
+		if start.IsZero() {
+			start = now
+		}
+		cycles := max(0, int64(now.Sub(start)/r.Interval))
+		if cycles > 0 {
+			if err := w.Recruitment.Credit(cycles); err != nil {
+				return err
+			}
+		}
+		task := scheduler.Task{ID: incomePrefix + user, Type: "recruitment", OwnerType: scheduler.Player, OwnerID: user, Recurring: true, Interval: r.Interval}
+		if err := i.tasks.Register(task, start.Add(time.Duration(cycles)*r.Interval)); err != nil {
+			return err
+		}
+	}
+	i.private.Wallets[user] = w
+	return nil
+}
+
+func (i *GameInstance) Wallet(user string) (Wallet, bool) {
+	i.mu.RLock()
+	defer i.mu.RUnlock()
+	w, ok := i.private.Wallets[user]
+	return w, ok
+}
+
+// Settle exactly the cycles due at the command's clock sample, including
+// the boundary. The scheduler and wallet are committed together.
+func (i *GameInstance) settle(user string, now time.Time) error {
+	id := incomePrefix + user
+	t, ok := i.tasks.Get(id)
+	if !ok || t.Paused || now.Before(t.Due) {
+		return nil
+	}
+	cycles := 1 + int64(now.Sub(t.Due)/t.Interval)
+	w := i.private.Wallets[user]
+	if err := w.Recruitment.Credit(cycles); err != nil {
+		return err
+	}
+	if err := i.tasks.Advance(id, now); err != nil {
+		return err
+	}
+	i.private.Wallets[user] = w
+	return nil
+}
+
+// privateEdit holds the same lock as Move. Player values are copy-on-write.
+func (i *GameInstance) privateEdit(user string, edit func(time.Time) error) error {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	now := time.Now()
+	if !i.acceptsInput() || i.gameplay[user].Status() != player.Active {
+		return ErrInvalidState
+	}
+	return i.transact(user, now, edit)
+}
+
+func (i *GameInstance) transact(user string, now time.Time, edit func(time.Time) error) error {
+	old, queue := i.private.clone(), i.tasks.Snapshot()
+	p, s := i.players[user], i.gameplay[user]
+	revision := i.revision
+	err := i.settle(user, now)
+	if err == nil {
+		err = edit(now)
+	}
+	if err == nil {
+		err = i.commitPrivate()
+	}
+	if err != nil {
+		i.private = old
+		i.tasks, _ = scheduler.Restore(queue)
+		i.players[user], i.gameplay[user] = p, s
+		i.revision = revision
+	}
+	return err
+}
+func (i *GameInstance) commitPrivate() error {
+	if i.private.Revision == math.MaxUint64 {
+		return ErrInvalidState
+	}
+	i.private.Revision++
+	if err := i.persistLocked(); err != nil {
+		return err
+	}
+	select {
+	case i.wake <- struct{}{}:
+	default:
+	}
+	i.notifyLocked()
+	return nil
+}
+func (i *GameInstance) ApplyResources(user string, changes ...economy.Change) error {
+	return i.privateEdit(user, func(time.Time) error {
+		w := i.private.Wallets[user]
+		if err := w.Resources.Apply(changes...); err != nil {
+			return err
+		}
+		i.private.Wallets[user] = w
+		return nil
+	})
+}
+func (i *GameInstance) SetRecruitmentAmount(user string, amount int64) error {
+	if amount < 0 {
+		return recruitment.ErrInvalid
+	}
+	return i.privateEdit(user, func(time.Time) error {
+		w := i.private.Wallets[user]
+		w.Recruitment.Amount = amount
+		i.private.Wallets[user] = w
+		return nil
+	})
+}
+func (i *GameInstance) SetRecruitmentInterval(user string, d time.Duration) error {
+	if d < time.Millisecond {
+		return scheduler.ErrInvalid
+	}
+	return i.privateEdit(user, func(now time.Time) error { return i.tasks.UpdateInterval(incomePrefix+user, d, now) })
+}
+func (i *GameInstance) PauseRecruitment(user string) error {
+	return i.privateEdit(user, func(now time.Time) error { return i.tasks.Pause(incomePrefix+user, now) })
+}
+func (i *GameInstance) ResumeRecruitment(user string) error {
+	return i.privateEdit(user, func(now time.Time) error { return i.tasks.Resume(incomePrefix+user, now) })
+}
+func (i *GameInstance) Recruit(gateway, user string, seq uint64, data []byte) (Update, error) {
+	r, err := recruitment.Parse(data)
+	if err != nil {
+		return Update{}, err
+	}
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	route := i.players[user]
+	if !i.acceptsInput() || i.gameplay[user].Status() != player.Active || gateway == "" || route.Gateway != gateway || seq == 0 || seq != route.Sequence+1 || i.revision == math.MaxUint64 {
+		return Update{}, ErrInvalidState
+	}
+	err = i.transact(user, time.Now(), func(time.Time) error {
+		i.revision++
+		w := i.private.Wallets[user]
+		if err := w.Recruitment.Spend(int64(r.Cost * r.Quantity)); err != nil {
+			return err
+		}
+		s := i.gameplay[user]
+		if err := s.AddBatch(r.Profession, r.Cost, r.Quantity); err != nil {
+			return err
+		}
+		route.Sequence = seq
+		i.players[user] = route
+		i.private.Wallets[user] = w
+		i.gameplay[user] = s
+		return nil
+	})
+
+	if err != nil {
+		return Update{}, err
+	}
+	return i.snapshotPlayers(), nil
+}
+func (i *GameInstance) Grant(g visibility.Grant) error {
+	if !g.Valid() {
+		return ErrInvalidState
+	}
+	return i.privateEdit(g.Viewer, func(now time.Time) error {
+		if i.gameplay[g.Target].Status() != player.Active {
+			return ErrInvalidState
+		}
+		i.removeGrant(g.Key())
+		if !g.Expires.IsZero() {
+			// Scheduler storage and checkpoint timestamps use wall time. Strip both
+			// monotonic readings before computing the persisted absolute deadline.
+			now = now.UTC()
+			g.Expires = g.Expires.UTC()
+			if !g.Expires.After(now) || !now.Add(g.Expires.Sub(now)).Equal(g.Expires) {
+				return scheduler.ErrInvalid
+			}
+			task := scheduler.Task{ID: expiryPrefix + g.Key(), Type: "visibility", OwnerType: scheduler.Player, OwnerID: g.Viewer, Interval: g.Expires.Sub(now)}
+			if err := i.tasks.Register(task, now); err != nil {
+				return err
+			}
+		}
+		i.private.Grants[g.Key()] = g
+		return nil
+	})
+}
+func (i *GameInstance) removeGrant(key string) {
+	delete(i.private.Grants, key)
+	_ = i.tasks.Cancel(expiryPrefix + key)
+}
+func (i *GameInstance) Revoke(viewer, target string, source visibility.Source) error {
+	return i.privateEdit(viewer, func(time.Time) error {
+		key := (visibility.Grant{Viewer: viewer, Target: target, Source: source}).Key()
+		if _, ok := i.private.Grants[key]; !ok {
+			return ErrInvalidState
+		}
+		i.removeGrant(key)
+		return nil
+	})
+}
+func (i *GameInstance) stopPlayer(user string) {
+	_ = i.tasks.Cancel(incomePrefix + user)
+	for key, g := range i.private.Grants {
+		if g.Viewer == user || g.Target == user {
+			i.removeGrant(key)
+		}
+	}
+}
+
+func (i *GameInstance) restorePrivate(saved *privateState, defaults config.Rules, now time.Time) error {
+	if saved == nil {
+		i.private = newPrivate(defaults)
+		for user := range i.players {
+			if err := i.initWallet(user, now); err != nil {
+				return err
+			}
+		}
+	} else {
+		i.private = *saved
+	}
+	p := i.private
+	if p.Rules.InitialFood < 0 || p.Rules.Interval < time.Millisecond || p.Rules.Amount < 0 || p.Wallets == nil || p.Grants == nil || len(p.Wallets) != len(i.players) || p.Revision == math.MaxUint64 {
+		return ErrInvalidState
+	}
+	expected := map[string]bool{}
+	for user := range i.players {
+		w, ok := p.Wallets[user]
+		if !ok || !w.Resources.Valid() || !w.Recruitment.Valid() {
+			return ErrInvalidState
+		}
+		if i.gameplay[user].Status() != player.Active {
+			continue
+		}
+		id := incomePrefix + user
+		t, ok := i.tasks.Get(id)
+		if !ok || t.Type != "recruitment" || !t.Recurring || t.OwnerType != scheduler.Player || t.OwnerID != user || t.Interval < time.Millisecond {
+			return ErrInvalidState
+		}
+		expected[id] = true
+	}
+	for key, g := range p.Grants {
+		if !g.Valid() || g.Key() != key || i.gameplay[g.Viewer].Status() != player.Active || i.gameplay[g.Target].Status() != player.Active {
+			return ErrInvalidState
+		}
+		if g.Expires.IsZero() {
+			continue
+		}
+		id := expiryPrefix + key
+		t, ok := i.tasks.Get(id)
+		if !ok || t.Type != "visibility" || t.Recurring || t.OwnerType != scheduler.Player || t.OwnerID != g.Viewer || !t.Due.Equal(g.Expires) {
+			return ErrInvalidState
+		}
+		expected[id] = true
+	}
+	for _, t := range i.tasks.Snapshot() {
+		if reserved(t.ID) && !expected[t.ID] {
+			return ErrInvalidState
+		}
+	}
+	return nil
+}
+
+func (i *GameInstance) GetRecruitmentProgress(user string) (float64, error) {
+	return i.GetProgress(incomePrefix + user)
+}
+func (i *GameInstance) ResolvePermissions(viewer, target string) visibility.Mask {
+	i.mu.RLock()
+	defer i.mu.RUnlock()
+	if _, ok := i.players[viewer]; !ok {
+		return 0
+	}
+	if _, ok := i.players[target]; !ok {
+		return 0
+	}
+	return i.private.Grants.Allowed(viewer, target, time.Now())
+}
+func (i *GameInstance) CanView(viewer, target string, fields visibility.Mask) bool {
+	return fields != 0 && i.ResolvePermissions(viewer, target)&fields == fields
+}
+func (i *GameInstance) revokeSource(viewer string, source visibility.Source) {
+	for key, g := range i.private.Grants {
+		if g.Viewer == viewer && g.Source == source {
+			i.removeGrant(key)
+		}
+	}
+}
+func (i *GameInstance) RevokeBySource(viewer string, source visibility.Source) error {
+	return i.privateEdit(viewer, func(time.Time) error { i.revokeSource(viewer, source); return nil })
+}

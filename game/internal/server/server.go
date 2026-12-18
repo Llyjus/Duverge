@@ -38,6 +38,7 @@ func NewWithCompletionNotifier(cfg config.Config, logger *slog.Logger, notifier 
 	}
 	s := &Server{logger: logger, config: cfg, completionNotifier: notifier}
 	s.instances = instance.NewTimedManager(cfg.MatchDuration, s.CompleteInstance)
+	s.instances.Configure(cfg.Rules)
 	s.grpc = transportgrpc.NewServer(cfg.Server.GRPC, logger, streams, s.instances)
 	return s
 }

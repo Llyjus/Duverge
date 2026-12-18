@@ -108,3 +108,23 @@ func Restore(cp Snapshot) (State, error) {
 	}
 	return s, nil
 }
+
+// AddBatch creates a distinct copy per slot and recalculates totals once.
+func (s *State) AddBatch(p character.Profession, cost, n int) error {
+	if s.status != Active || n <= 0 || n > 100 || uint64(n) > math.MaxUint64-s.serial {
+		return ErrInvalid
+	}
+	roster := slices.Grow(slices.Clip(s.roster), n)
+	for j := 1; j <= n; j++ {
+		t, ok := s.preset.Lookup(p, cost)
+		if !ok {
+			return ErrInvalid
+		}
+		roster = append(roster, character.Instance{ID: idFor(s.owner, s.serial+uint64(j)), OwnerID: s.owner, Template: t, Status: character.Idle})
+	}
+	if err := s.replace(roster); err != nil {
+		return err
+	}
+	s.serial += uint64(n)
+	return nil
+}
