@@ -6,10 +6,14 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 )
 
+const DefaultMatchDuration = time.Minute
+
 type Config struct {
-	Server ServerConfig
+	MatchDuration time.Duration
+	Server        ServerConfig
 }
 
 type ServerConfig struct {
@@ -92,6 +96,14 @@ func Load(path string) (Config, error) {
 	}
 	if cfg.Server.GRPC.Host == "" || cfg.Server.GRPC.Port == 0 {
 		return Config{}, fmt.Errorf("config %q: server.grpc.host and server.grpc.port are required", path)
+	}
+	cfg.MatchDuration = DefaultMatchDuration
+	if raw := os.Getenv("GAME_MATCH_DURATION"); raw != "" {
+		d, err := time.ParseDuration(raw)
+		if err != nil || d <= 0 {
+			return Config{}, fmt.Errorf("GAME_MATCH_DURATION must be a positive duration, got %q", raw)
+		}
+		cfg.MatchDuration = d
 	}
 	return cfg, nil
 }

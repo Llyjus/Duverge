@@ -21,7 +21,7 @@ type Update struct {
 func (i *GameInstance) Join(gateway, room, user string) (Update, error) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	if i.state != StateRunning || room == "" || i.roomID != room || gateway == "" || user == "" || len(user) > 128 {
+	if !i.acceptsInput() || room == "" || i.roomID != room || gateway == "" || user == "" || len(user) > 128 {
 		return Update{}, errors.New("invalid player, room or instance")
 	}
 	if i.players == nil {
@@ -51,7 +51,7 @@ func (i *GameInstance) Move(gateway, user string, seq uint64, kind string, data 
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	p, ok := i.players[user]
-	if i.state != StateRunning || !ok || p.Gateway != gateway {
+	if !i.acceptsInput() || !ok || p.Gateway != gateway {
 		return Update{}, errors.New("join required")
 	}
 	if seq == 0 || seq != p.Sequence+1 {
@@ -81,7 +81,8 @@ func (i *GameInstance) snapshotPlayers() Update {
 	}
 	data, _ := json.Marshal(struct {
 		Revision uint64            `json:"revision"`
+		EndsAt   int64             `json:"ends_at_unix_ms,omitempty"`
 		Players  map[string]Player `json:"players"`
-	}{i.revision, i.players})
+	}{i.revision, i.endsAtMillis(), i.players})
 	return Update{i.revision, data, targets}
 }

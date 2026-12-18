@@ -693,7 +693,17 @@ Game 通过 Broadcast 按网关和已加入用户定向发送完整快照。客�
 
 在 gateway 目录运行 `go test -race ./test/integration_test -run TestPlayerStream -count=1`。测试需要同级 game 模块，使用临时 Game 进程、内存 Redis 和带帧协议的双向管道。
 
-Game 和 Gateway 通过现有的 `GameService.Connect` 双向流传递实例完成通知。Game 发送 `GameCompleted`，Gateway 调用 Room 的 `RoomService.EndGame`，再通过同一条流返回 `GameCompletionAck`。Gateway 会使用相同幂等 ID 对 `UNAVAILABLE` 错误进行有限次重试，并在 Stream 断开后退避重连；单次 RPC 超时会直接返回，由 Game 保留 `FINISHING` 状态供调用方用相同 ID 再次通知。目前支持基础移动，尚无自动结束规则；未来游戏逻辑在权威状态确认结束后显式调用 `Server.CompleteInstance`。Room 在开始游戏时返回 `game_instance_id`，Game 将其与 room ID 关联。完成状态暂存在内存中，Game 进程崩溃后的持久化恢复仍待实现。
+Game 和 Gateway 通过现有的 `GameService.Connect` 双向流传递实例完成通知。Game 发送 `GameCompleted`，Gateway 调用 Room 的 `RoomService.EndGame`，再通过同一条流返回 `GameCompletionAck`。Gateway 会使用相同幂等 ID 对 `UNAVAILABLE` 错误进行有限次重试，并在 Stream 断开后退避重连；通知失败时，Game 在 `FINISHING` 状态自动重试。Room 在开始游戏时返回 `game_instance_id`，Game 将其与 room ID 关联。完成状态暂存在内存中，Game 进程崩溃后的持久化恢复仍待实现。
+
+#### 对局计时与结束
+
+Game 成功注册关联房间的实例后开始计时，默认 60 秒。用环境变量 `GAME_MATCH_DURATION` 指定正时长，例如 `90s`、`3m`。重复 START、玩家加入和重连均不重置计时。即使无人加入，实例也会到期。已运行的实例不会读取配置变更。
+
+加入回执和状态广播中的 `data.state.ends_at_unix_ms` 为服务器给出的截止时间（Unix 毫秒）。客户端可计算倒计时，服务器使用单调时钟判定到期。移动按事件处理，计时器独立运行，无需每秒推送快照。
+
+到时立即拒绝新加入和移动，实例从 RUNNING 进入 FINISHING。每次完成通知使用 8 秒上下文，失败后从 250 毫秒开始倍增退避，最长间隔 10 秒，沿用原始完成 ID 和时间。Gateway 确认处理后，实例进入 FINISHED 并移除。开局回滚的 STOP 会取消运行中的计时器，不发送正常完成事件。当前只判断时间，不计算胜负或奖励。
+
+在 gateway 目录运行 `go test -race ./test/integration_test -run TestTimedMatchThroughGateway -count=1`，使用真实 Game 进程和模拟 Room gRPC 服务验证自动结束。
 
 启动 Game Server：
 
@@ -876,7 +886,7 @@ Proto：[`proto/game/game_4_game.proto`](proto/game/game_4_game.proto)（Gateway
 |---|---|
 | `Connect` | Gateway 与 Game Server 建立长期双向流，承载多玩家/多实例消息、心跳和 Game 完成事件 ACK |
 
-Game Server 通过已有的 `GameService.Connect` 双向流连接 Gateway，Compose 已配置 Gateway 连接 Game 的地址。Game 将完成事件发给 Gateway，Gateway 调用 Room 的 `EndGame` 并在同一条流 ACK；遇到 `UNAVAILABLE` 会以稳定 completion ID 有限次重试，Stream 断开时 Gateway 会退避重连。Game 当前支持基础移动，尚无自动完成规则；未来游戏逻辑在权威状态判断完成后显式调用 `Server.CompleteInstance`。通知失败时实例保留在 `FINISHING`。完成状态目前只保存在内存，进程崩溃后的持久化恢复仍需后续实现。双向流协议见 [`game/proto/README.md`](game/proto/README.md)。
+Game Server 通过已有的 `GameService.Connect` 双向流连接 Gateway，Compose 已配置 Gateway 连接 Game 的地址。Game 将完成事件发给 Gateway，Gateway 调用 Room 的 `EndGame` 并在同一条流 ACK；遇到 `UNAVAILABLE` 会以稳定 completion ID 有限次重试，Stream 断开时 Gateway 会退避重连。Game 在对局到时后自动调用 `Server.CompleteInstance`。通知失败时实例保留在 `FINISHING`。完成状态目前只保存在内存，进程崩溃后的持久化恢复仍需后续实现。双向流协议见 [`game/proto/README.md`](game/proto/README.md)。
 
 ## Redis 数据字典
 
@@ -1226,7 +1236,7 @@ go run scripts/heartbeat_blackbox.go
 - UserData 使用 `ddl-auto: update`，生产环境应使用正式 migration；
 - 应增加请求体大小、字段长度、账号格式和速率限制；
 - 无状态 Access Token 在过期前不能即时撤销；若需要强制注销，应另行设计短 TTL、密钥轮换或撤销机制；
-- Game 已加入 Compose，并通过 `GameService.Connect` 与 Gateway 建立双向流；完成事件由 Gateway 转发到 Room，Game 支持基础移动和状态同步，尚未定义胜负规则和自动完成检测；
+- Game 已加入 Compose，并通过 `GameService.Connect` 与 Gateway 建立双向流；完成事件由 Gateway 转发到 Room，Game 支持基础移动和状态同步，支持定时结束，尚未定义胜负与积分规则；
 - 当前若客户端正常关闭 TCP，服务端会记录 EOF 日志，这是连接生命周期日志，不等同于业务失败。
 
 ## License

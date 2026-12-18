@@ -17,6 +17,9 @@ var (
 )
 
 type Manager struct {
+	duration  time.Duration
+	finish    func(context.Context, string) error
+	loops     sync.WaitGroup
 	mu        sync.RWMutex
 	instances map[string]*GameInstance
 	closed    bool
@@ -62,6 +65,11 @@ func (m *Manager) CreateInstanceForRoom(id, roomID string) (*GameInstance, error
 		return nil, fmt.Errorf("%w: %s", ErrInstanceExists, id)
 	}
 	m.instances[id] = instance
+	if m.finish != nil && instance.roomID != "" {
+		instance.deadline = time.Now().Add(m.duration)
+		m.loops.Add(1)
+		go m.runMatch(instance)
+	}
 	m.mu.Unlock()
 	return instance, nil
 }
@@ -161,8 +169,7 @@ func (m *Manager) GetInstanceCount() int {
 
 // StopAll permanently closes the manager and stops a snapshot of all current
 // instances without holding the manager lock during lifecycle operations.
-// Instance stops are currently local and non-blocking, so the context bounds
-// future stop work while still ensuring every current instance receives Stop.
+// The context bounds the wait for loop exit after cancellation.
 func (m *Manager) StopAll(ctx context.Context) error {
 	m.mu.Lock()
 	m.closed = true
@@ -175,8 +182,17 @@ func (m *Manager) StopAll(ctx context.Context) error {
 	var stopErrors []error
 	for _, instance := range instances {
 		if err := instance.Stop(); err != nil {
+			// A pending completion cannot be discarded as a normal STOP. Cancel
+			// its delivery on server shutdown and surface the outstanding error.
+			instance.cancel()
 			stopErrors = append(stopErrors, fmt.Errorf("stop instance %q: %w", instance.GetID(), err))
 		}
+	}
+	done := make(chan struct{})
+	go func() { m.loops.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-ctx.Done():
 	}
 	if err := ctx.Err(); err != nil {
 		stopErrors = append(stopErrors, err)

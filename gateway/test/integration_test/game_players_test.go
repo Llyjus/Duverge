@@ -22,7 +22,8 @@ import (
 )
 
 // Run Game as a separate process, as the two modules generate the same protobuf package.
-func launchGame(t *testing.T) string {
+func launchGame(t *testing.T) string { return launchTimedGame(t, "60s") }
+func launchTimedGame(t *testing.T, duration string) string {
 	t.Helper()
 	if testing.Short() {
 		t.Skip("requires sibling game module")
@@ -46,7 +47,7 @@ func launchGame(t *testing.T) string {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(bin)
-	cmd.Env = append(os.Environ(), "GAME_CONFIG="+config)
+	cmd.Env = append(os.Environ(), "GAME_CONFIG="+config, "GAME_MATCH_DURATION="+duration)
 	cmd.Stderr = os.Stderr
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)

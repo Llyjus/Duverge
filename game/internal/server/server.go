@@ -20,27 +20,21 @@ type Server struct {
 }
 
 func New(cfg config.Config, logger *slog.Logger) *Server {
-	streams := transportgrpc.NewCompletionStreams()
-	manager := instance.NewManager()
-	return &Server{
-		grpc:               transportgrpc.NewServer(cfg.Server.GRPC, logger, streams, manager),
-		instances:          manager,
-		logger:             logger,
-		config:             cfg,
-		completionNotifier: streams,
-	}
+	return NewWithCompletionNotifier(cfg, logger, nil)
 }
 
 func NewWithCompletionNotifier(cfg config.Config, logger *slog.Logger, notifier instance.CompletionNotifier) *Server {
 	streams := transportgrpc.NewCompletionStreams()
-	manager := instance.NewManager()
-	return &Server{
-		grpc:               transportgrpc.NewServer(cfg.Server.GRPC, logger, streams, manager),
-		instances:          manager,
-		logger:             logger,
-		config:             cfg,
-		completionNotifier: notifier,
+	if notifier == nil {
+		notifier = streams
 	}
+	if cfg.MatchDuration <= 0 {
+		cfg.MatchDuration = config.DefaultMatchDuration
+	}
+	s := &Server{logger: logger, config: cfg, completionNotifier: notifier}
+	s.instances = instance.NewTimedManager(cfg.MatchDuration, s.CompleteInstance)
+	s.grpc = transportgrpc.NewServer(cfg.Server.GRPC, logger, streams, s.instances)
+	return s
 }
 
 func (s *Server) Run(ctx context.Context) (runErr error) {

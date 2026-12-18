@@ -46,6 +46,7 @@ type CompletionNotifier interface {
 }
 
 type GameInstance struct {
+	deadline     time.Time // Immutable after registration. Retains the monotonic clock.
 	players      map[string]Player
 	revision     uint64
 	mu           sync.RWMutex
@@ -102,7 +103,7 @@ func (i *GameInstance) Start() error {
 }
 
 // Stop is idempotent. It cancels the instance context and marks the instance
-// stopped; there is no game loop to wait for at this stage.
+// stopped. The match loop observes cancellation.
 func (i *GameInstance) Stop() error {
 	i.mu.Lock()
 	defer i.mu.Unlock()

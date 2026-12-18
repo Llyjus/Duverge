@@ -34,6 +34,8 @@ services:
   game:
     build: ./game
     container_name: game
+    environment:
+      GAME_MATCH_DURATION: ${GAME_MATCH_DURATION:-60s}
     expose:
       - "26529"
     networks:
