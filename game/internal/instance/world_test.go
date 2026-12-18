@@ -42,7 +42,7 @@ func TestUnlimitedMatchSleepsAndResumes(t *testing.T) {
 		time.Sleep(90 * time.Second)
 		synctest.Wait()
 		w, ok := j.Wallet("a")
-		if !ok || w.Recruitment.TotalEarned != 3 {
+		if !ok || w.Recruitment.TotalEarned != 1 || w.FoodDebt != 120 {
 			t.Fatal(w)
 		}
 	})

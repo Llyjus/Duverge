@@ -391,6 +391,34 @@ def recruitment_cases(room, names, tokens, clients):
     until(0, lambda k, d: k == 'explorationUpdate' and d['state']['mode'] == 'random')
     check(redis_get('game_match:' + match) == metadata, 'exploration rewrote memory metadata')
     print('PASS shared sequence, private exploration, unchanged timer and automatic fallback', flush=True)
+    if args.food_debt:
+        debts = [0, 0]
+        hungry = set()
+        end = time.monotonic() + 70
+        while time.monotonic() < end and (debts[1] < 30 or len(hungry) < 2):
+            for conn in select.select(clients, [], [], 3)[0]:
+                idx = clients.index(conn)
+                msg = read_frame(conn)['data']
+                state = msg.get('state', {})
+                if msg['type'] == 'privateStateUpdate':
+                    check(state['viewer_id'] == state['target_id'] == names[idx], 'debt misrouted')
+                    view = state['view']
+                    check(view['food_production']['amount'] == 0, 'idle production')
+                    check(view['food_consumption']['amount'] == (40 if idx == 0 else 30), 'wrong upkeep')
+                    debt = view['food_debt']
+                    check(debt >= debts[idx], 'unexpected debt decrease')
+                    if debt:
+                        check(view['resources']['food'] == 0 and view['recruitment']['paused'], 'arrears state')
+                    debts[idx] = debt
+                elif msg['type'] == 'playerViewUpdate':
+                    check(state['view'] == {}, 'unauthorized economic fields')
+                elif msg['type'] == 'survivalUpdate' and state['famine']['active']:
+                    check(state['viewer_id'] == names[idx] and state['famine']['reasons'] == ['food'],
+                          'wrong shortage')
+                    hungry.add(idx)
+        check(debts[0] > 30 and debts[1] == 30 and len(hungry) == 2, debts)
+        check(redis_get('game_match:' + match) == metadata, 'food changed memory metadata')
+        print('PASS private food debts, continued deductions and recruitment suspension', flush=True)
     if args.resource_events:
         thirsty = set()
         end = time.monotonic() + 190
@@ -536,6 +564,7 @@ def recovery_cases(room, names, tokens, clients, memory_crash):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--food-debt', action='store_true', help='observe private upkeep and arrears through six cycles')
     modes.add_argument('--resource-events', action='store_true', help='watch both clients through the first real fog reset')
     modes.add_argument('--recruitment', action='store_true', help='exercise private views and timed recruitment')
     modes.add_argument('--memory-crash', action='store_true', help='kill Game and verify Room releases the lost match')
@@ -544,10 +573,10 @@ if __name__ == '__main__':
     ENV.update(TEST_STATE_MODE='checkpoint' if args.recovery else 'memory',
                TEST_DURATION='90s' if args.memory_crash else ('12s' if args.recovery else '5s'),
                TEST_IDLE='90s' if args.recovery or args.memory_crash else '10s')
-    if args.resource_events:
+    if args.resource_events or args.food_debt:
         args.recruitment = True
     if args.recruitment:
-        ENV.update(TEST_DURATION='0s', TEST_IDLE='5m' if args.resource_events else '30s', TEST_RECRUITMENT_INTERVAL='1s')
+        ENV.update(TEST_DURATION='0s', TEST_IDLE='5m' if args.resource_events or args.food_debt else '30s', TEST_RECRUITMENT_INTERVAL='1s')
     certs = tempfile.TemporaryDirectory()
     ENV['TEST_CERTS'] = str(Path(certs.name) / 'tls')
     generate(Path(ENV['TEST_CERTS']))

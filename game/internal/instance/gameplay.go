@@ -31,7 +31,10 @@ func (i *GameInstance) editPlayer(user string, edit func(*player.State) error) e
 	if !ok || !i.acceptsInput() {
 		return ErrInvalidState
 	}
-	return i.transact(user, time.Now(), func(time.Time) error {
+	return i.transact(user, time.Now(), func(at time.Time) error {
+		if err := i.accrueFood(user, at); err != nil {
+			return err
+		}
 		next := i.gameplay[user]
 		if err := edit(&next); err != nil {
 			return err
@@ -63,6 +66,11 @@ func (i *GameInstance) RemoveCharacter(user, id string) error {
 		}
 		if err := s.Remove(id); err != nil {
 			return err
+		}
+		if s, ok := i.private.Consumption[user]; ok {
+			s.Characters = maps.Clone(s.Characters)
+			delete(s.Characters, id)
+			i.private.Consumption[user] = s
 		}
 		if prod, ok := i.private.Production[user]; ok {
 			prod.Efficiency = maps.Clone(prod.Efficiency)

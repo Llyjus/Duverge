@@ -134,7 +134,7 @@ func TestPhase3BViews(t *testing.T) {
 				t.Fatal("stale expiry")
 			}
 			tick3b(time.Second)
-			if i.CanView("a", "b", g.Fields) || len(i.GetTasksByOwner(scheduler.Player, "a")) != 3 {
+			if i.CanView("a", "b", g.Fields) || len(i.GetTasksByOwner(scheduler.Player, "a")) != 4 {
 				t.Fatal("still active")
 			}
 		})
@@ -205,7 +205,7 @@ func TestPhase3BRecruit(t *testing.T) {
 						t.Fatal(a)
 					}
 					w := wallet3b(t, i, "u")
-					if w.Resources != economy.New() || w.Recruitment.Balance != 10-2*int64(cost) || w.Recruitment.TotalSpent != 2*int64(cost) {
+					if w.Resources != (economy.Inventory{60}) || w.Recruitment.Balance != 10-2*int64(cost) || w.Recruitment.TotalSpent != 2*int64(cost) {
 						t.Fatal(w)
 					}
 				})
@@ -222,11 +222,12 @@ func TestPhase3BRecruit(t *testing.T) {
 			}
 			_, err := i.Reconnect("g", "b")
 			must3b(t, err)
-			if wallet3b(t, i, "b").Recruitment.Balance != 2 || len(i.GetTasksByOwner(scheduler.Player, "b")) != 3 {
+			if wallet3b(t, i, "b").Recruitment.Balance != 2 || len(i.GetTasksByOwner(scheduler.Player, "b")) != 4 {
 				t.Fatal("duplicate credit")
 			}
 			tick3b(15 * time.Second)
-			if wallet3b(t, i, "a") != wallet3b(t, i, "b") {
+			a, b := wallet3b(t, i, "a"), wallet3b(t, i, "b")
+			if a.FoodDebt != 120 || a.Recruitment.Balance != 1 || b.Resources[0] != 120 || b.Recruitment.Balance != 3 {
 				t.Fatal("phase drift")
 			}
 		})
@@ -234,6 +235,9 @@ func TestPhase3BRecruit(t *testing.T) {
 	t.Run("interval pause and spending", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			i := gameplayMatch(t, "a", "b")
+			for _, u := range []string{"a", "b"} {
+				must3b(t, i.ApplyResources(u, economy.Change{Resource: economy.Food, Delta: 300}))
+			}
 			tick3b(45 * time.Second)
 			must3b(t, i.PauseRecruitment("a"))
 			must3b(t, i.SetRecruitmentInterval("a", 10*time.Second))
@@ -274,6 +278,7 @@ func TestPhase3BRecruit(t *testing.T) {
 	t.Run("concurrent sequence", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			i := gameplayMatch(t, "a")
+			must3b(t, i.ApplyResources("a", economy.Change{Resource: economy.Food, Delta: 30}))
 			tick3b(60 * time.Second)
 			var successes atomic.Int32
 			var wg sync.WaitGroup
@@ -391,7 +396,7 @@ func TestPhase3BStorage(t *testing.T) {
 			w := wallet3b(t, i, "a")
 			tasks := i.GetTasksByOwner(scheduler.Player, "a")
 			income, ok := i.GetTask("game/recruitment/a")
-			if !ok || len(tasks) != 3 || w.Recruitment.Amount != 3 {
+			if !ok || len(tasks) != 4 || w.Recruitment.Amount != 3 {
 				t.Fatal(w, tasks)
 			}
 			if mode == "legacy" {

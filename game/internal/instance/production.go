@@ -136,11 +136,14 @@ func (i *GameInstance) collect(user string, at time.Time, undo mineUndo) error {
 		if amount == 0 {
 			continue
 		}
+		if cells[n] == economy.Food {
+			if err := w.creditFood(amount); err != nil {
+				return err
+			}
+			continue
+		}
 		if err := w.Resources.Add(cells[n], amount); err != nil {
 			return err
-		}
-		if cells[n] == economy.Food {
-			continue
 		}
 		next := i.board.Tiles[n].Mine
 		if cells[n] == economy.OriginOre {
@@ -161,6 +164,14 @@ func (i *GameInstance) collect(user string, at time.Time, undo mineUndo) error {
 		s.Last = time.Time{}
 	}
 	i.private.Production[user] = s
+	// One atomic shortage decision, even if a batch ends at this tick.
+	id := consumptionPrefix + user
+	if t, ok := i.tasks.Get(id); ok && t.Due.Equal(at) {
+		if err := i.tasks.Advance(id, at); err != nil {
+			return err
+		}
+		return i.consume(user, at)
+	}
 	return i.syncFood(user, at)
 }
 

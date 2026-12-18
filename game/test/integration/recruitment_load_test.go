@@ -71,7 +71,7 @@ func TestConcurrentRecruitmentAcrossMatches(t *testing.T) {
 					p, found := i.Gameplay(u)
 					stats := p.Attributes()
 					if !ok || !found || w.Recruitment.TotalSpent != int64(seq)*6 || w.Recruitment.Balance != 0 ||
-						w.Resources[0] != 150 || stats.Population.Total() != 3+2*int(seq) ||
+						w.Resources[0] != 150-120*int64(seq/10) || stats.Population.Total() != 3+2*int(seq) ||
 						stats.Power.Military.Effective != power.Points(1+seq*4)*power.One {
 						t.Fatalf("instance %s player %s step %d: %+v %+v", i.GetID(), u, seq, w, stats)
 					}

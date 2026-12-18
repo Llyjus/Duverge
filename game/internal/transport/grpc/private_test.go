@@ -83,7 +83,7 @@ func TestPhase3BPrivateRouting(t *testing.T) {
 		if err = match.Grant(g); err != nil {
 			t.Fatal(err)
 		}
-		check("b", "playerViewUpdate", `"food":150`)
+		check("b", "playerViewUpdate", `"food":60`)
 		time.Sleep(time.Second)
 		check("b", "playerViewUpdate", `"view":{}`)
 	})

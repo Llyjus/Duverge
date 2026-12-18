@@ -288,7 +288,7 @@ func TestPhase4CManyMatches(t *testing.T) {
 		for _, i := range matches {
 			for _, u := range []string{"a", "b", "c", "d"} {
 				assertCells(t, i, u, 8)
-				if len(i.GetTasksByOwner(scheduler.Player, u)) != 3 {
+				if len(i.GetTasksByOwner(scheduler.Player, u)) != 4 {
 					t.Fatal("duplicate clock")
 				}
 			}

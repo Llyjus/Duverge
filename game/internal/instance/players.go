@@ -74,6 +74,9 @@ func (i *GameInstance) JoinWithLoadout(gateway, room, user string, preset loadou
 		err = i.initExploration(user, now)
 		if err == nil {
 			err = i.initLife(user, now)
+			if err == nil {
+				err = i.initConsumption(user, now)
+			}
 		}
 	}
 	if err == nil {

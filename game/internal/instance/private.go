@@ -17,10 +17,12 @@ import (
 )
 
 type Wallet struct {
+	FoodDebt    int64
 	Resources   economy.Inventory
 	Recruitment recruitment.Account
 }
 type privateState struct {
+	Consumption map[string]upkeep
 	Production  map[string]productionState
 	Events      eventState
 	Life        map[string]life
@@ -32,9 +34,10 @@ type privateState struct {
 }
 
 func newPrivate(r config.Rules) privateState {
-	return privateState{Production: map[string]productionState{}, Life: map[string]life{}, Exploration: make(map[string]exploration.State), Rules: r, Wallets: map[string]Wallet{}, Grants: visibility.Grants{}}
+	return privateState{Consumption: map[string]upkeep{}, Production: map[string]productionState{}, Life: map[string]life{}, Exploration: make(map[string]exploration.State), Rules: r, Wallets: map[string]Wallet{}, Grants: visibility.Grants{}}
 }
 func (p privateState) clone() privateState {
+	p.Consumption = maps.Clone(p.Consumption)
 	p.Production = maps.Clone(p.Production)
 	p.Events = p.Events.clone()
 	p.Life = maps.Clone(p.Life)
@@ -48,7 +51,7 @@ const incomePrefix = "game/recruitment/"
 const expiryPrefix = "game/visibility/"
 
 func reserved(id string) bool {
-	return strings.HasPrefix(id, productionPrefix) || id == resourceTask || strings.HasPrefix(id, waterPrefix) || strings.HasPrefix(id, explorationPrefix) || strings.HasPrefix(id, incomePrefix) || strings.HasPrefix(id, expiryPrefix)
+	return strings.HasPrefix(id, consumptionPrefix) || strings.HasPrefix(id, productionPrefix) || id == resourceTask || strings.HasPrefix(id, waterPrefix) || strings.HasPrefix(id, explorationPrefix) || strings.HasPrefix(id, incomePrefix) || strings.HasPrefix(id, expiryPrefix)
 }
 
 func (i *GameInstance) initWallet(user string, now time.Time) error {
@@ -60,9 +63,7 @@ func (i *GameInstance) initWallet(user string, now time.Time) error {
 			start = now
 		}
 		cycles := max(0, int64(min(now.Sub(start), survival.GracePeriod)/r.Interval))
-		if r.InitialFood == 0 {
-			cycles = 0
-		}
+
 		if cycles > 0 {
 			if err := w.Recruitment.Credit(cycles); err != nil {
 				return err
@@ -87,6 +88,10 @@ func (i *GameInstance) Wallet(user string) (Wallet, bool) {
 // Settle exactly the cycles due at the command's clock sample, including
 // the boundary. The scheduler and wallet are committed together.
 func (i *GameInstance) settle(user string, now time.Time) error {
+	// A delayed income tick must not skip the next debt decision.
+	if c, ok := i.tasks.Get(consumptionPrefix + user); ok && !now.Before(c.Due) {
+		now = c.Due.Add(-time.Nanosecond)
+	}
 	if d := i.private.Events.Due; !d.IsZero() && now.After(d) {
 		now = d
 	}
@@ -175,8 +180,14 @@ func (i *GameInstance) commitPrivate() error {
 func (i *GameInstance) ApplyResources(user string, changes ...economy.Change) error {
 	return i.privateEdit(user, func(now time.Time) error {
 		w := i.private.Wallets[user]
-		if err := w.Resources.Apply(changes...); err != nil {
-			return err
+		for _, change := range changes {
+			if change.Resource == economy.Food && change.Delta > 0 {
+				if err := w.creditFood(change.Delta); err != nil {
+					return err
+				}
+			} else if err := w.Resources.Apply(change); err != nil {
+				return err
+			}
 		}
 		i.private.Wallets[user] = w
 		return i.syncFood(user, now)
@@ -216,7 +227,10 @@ func (i *GameInstance) Recruit(gateway, user string, seq uint64, data []byte) (U
 	if !i.acceptsInput() || i.gameplay[user].Status() != player.Active || gateway == "" || route.Gateway != gateway || seq == 0 || seq != route.Sequence+1 || i.revision == math.MaxUint64 {
 		return Update{}, ErrInvalidState
 	}
-	err = i.transact(user, time.Now(), func(time.Time) error {
+	err = i.transact(user, time.Now(), func(at time.Time) error {
+		if err := i.accrueFood(user, at); err != nil {
+			return err
+		}
 		i.revision++
 		w := i.private.Wallets[user]
 		if err := w.Recruitment.Spend(int64(r.Cost * r.Quantity)); err != nil {
@@ -280,6 +294,8 @@ func (i *GameInstance) Revoke(viewer, target string, source visibility.Source) e
 }
 func (i *GameInstance) stopPlayer(user string) {
 	_ = i.tasks.Cancel(productionPrefix + user)
+	_ = i.tasks.Cancel(consumptionPrefix + user)
+	delete(i.private.Consumption, user)
 	delete(i.private.Production, user)
 	for n, w := range i.private.Events.Sites {
 		if w.OwnerID == user {
@@ -301,6 +317,7 @@ func (i *GameInstance) stopPlayer(user string) {
 func (i *GameInstance) restorePrivate(saved *privateState, defaults config.Rules, now time.Time) error {
 	if saved == nil {
 		i.private = newPrivate(defaults)
+		i.private.Consumption = nil
 		i.private.Life = nil
 		i.private.Exploration = nil
 		for user := range i.players {
@@ -325,7 +342,10 @@ func (i *GameInstance) restorePrivate(saved *privateState, defaults config.Rules
 	if err := i.restoreProduction(now, expected); err != nil {
 		return err
 	}
-	if err := i.restoreLife(now, expected); err != nil {
+	if err := i.restoreConsumption(now, expected); err != nil {
+		return err
+	}
+	if err := i.restoreLife(now, expected, p.Consumption == nil); err != nil {
 		return err
 	}
 	for user := range i.players {

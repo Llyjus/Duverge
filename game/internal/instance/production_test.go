@@ -68,8 +68,8 @@ func TestPhase5AClocks(t *testing.T) {
 		scoutOK(t, i.AddProductionModifier("a", "tech", 120))
 		scoutOK(t, i.AddProductionModifier("a", "weather", 110))
 		waitScout(5 * time.Second)
-		balance5(t, i, "a", economy.Food, 195)
-		balance5(t, i, "b", economy.Food, 165)
+		balance5(t, i, "a", economy.Food, 155)
+		balance5(t, i, "b", economy.Food, 135)
 		scoutOK(t, i.RemoveProductionModifier("a", "weather"))
 		scoutOK(t, i.RecallProducer("a", a))
 		waitScout(5 * time.Second)
@@ -95,7 +95,7 @@ func TestPhase5ATransferAndTrap(t *testing.T) {
 		scoutOK(t, i.TransferProducer("a", p, mine))
 		time.Sleep(4 * time.Second)
 		scoutOK(t, i.ConcealRegion("a", []tile.Position{mine}))
-		balance5(t, i, "a", economy.Food, 159)
+		balance5(t, i, "a", economy.Food, 139)
 		balance5(t, i, "a", economy.OriginOre, 2)
 		time.Sleep(5 * time.Second)
 		if i.RecallProducer("a", mine) == nil {
@@ -258,13 +258,17 @@ func TestPhase5AMultipleWorkersAndFoodRecovery(t *testing.T) {
 		scoutOK(t, i.AssignProducer("a", c.ID, p))
 		scoutOK(t, i.SetProductionTileMultiplier("a", p, 150))
 		scoutOK(t, i.ApplyResources("a", economy.Change{Resource: economy.Food, Delta: -150}))
-		if state, _ := i.Survival("a"); state.Shortages == 0 {
-			t.Fatal("missing famine")
+		if state, _ := i.Survival("a"); state.Shortages != 0 {
+			t.Fatal("premature famine")
 		}
 		time.Sleep(10 * time.Second)
 		_, err = i.Reconnect("g", "a")
 		scoutOK(t, err)
-		balance5(t, i, "a", economy.Food, 23)
+		balance5(t, i, "a", economy.Food, 0)
+		if w, _ := i.Wallet("a"); w.FoodDebt != 17 {
+			t.Fatal(w)
+		}
+		scoutOK(t, i.ApplyResources("a", economy.Change{Resource: economy.Food, Delta: 17}))
 		balance5(t, i, "a", economy.OriginOre, 5)
 		if state, _ := i.Survival("a"); state.Shortages != 0 {
 			t.Fatal("food did not recover")
@@ -310,7 +314,7 @@ func TestPhase5AMemoryAndLegacy(t *testing.T) {
 	_, _, err = i.stepLocked(false, task.Due)
 	i.mu.Unlock()
 	scoutOK(t, err)
-	balance5(t, i, "a", economy.Food, 165)
+	balance5(t, i, "a", economy.Food, 135)
 	cache.SetError("")
 	after, err := cache.Get("game_match:i")
 	scoutOK(t, err)
@@ -351,7 +355,7 @@ func TestPhase5AConcurrentMatches(t *testing.T) {
 		waitScout(time.Minute)
 		for _, i := range matches {
 			for _, u := range []string{"a", "b", "c", "d"} {
-				balance5(t, i, u, economy.Food, 240)
+				balance5(t, i, u, economy.Food, 60)
 			}
 		}
 	})

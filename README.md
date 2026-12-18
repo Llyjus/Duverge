@@ -697,7 +697,11 @@ Assign one idle production character by its local roster ID. Use the next moveme
 
 With `private_updates: true`, track `survivalUpdate` revisions independently. The owner's water record includes a status, relative position once known, local worker ID once bound and an active deadline in Unix milliseconds when applicable. Countdown displays should use the deadline between updates. The initial grace period runs for 180 seconds from match creation. Concealing an operating source starts a new 180-second period. The owner's scouting of the same tile restores supply automatically.
 
-Water shortage or zero food pauses recruitment income and halves exploration speed once. Saved recruitment points remain spendable. The famine record lists active reasons. Both shortages must clear to lift the penalty.
+Each actual character consumes 10 food per 10 seconds by default, starting on first admission. Idle, trapped and water workers count. Heroes and unused recruitment points do not. Changes to population and rates are prorated, with a single rounding at settlement. When harvest and consumption coincide, food arrives first. Any unmet cost accumulates as interest-free food debt. All food credits pay debt before adding to stock. Finishing a cycle with exactly zero stock and no debt is sufficient.
+
+Subscribed private views include `food_debt`, `food_consumption` and `food_production`. The latter two contain `amount` and `interval_ms` at current staffing. Each field can be granted independently. Run `python3 scripts/match_e2e.py --food-debt` to check two clients across six real consumption cycles.
+
+Water shortage or outstanding food debt pauses recruitment income and halves exploration speed once. Saved recruitment points remain spendable. The famine record lists active reasons. Both shortages must clear to lift the penalty.
 
 ### Hidden cores and mana stones
 

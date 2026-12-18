@@ -159,6 +159,12 @@ func (i *GameInstance) flushResources(now time.Time) error {
 	}
 	for {
 		due := !i.private.Events.Due.After(now)
+		for user := range i.private.Consumption {
+			if t, ok := i.tasks.Get(consumptionPrefix + user); ok && !t.Due.After(now) {
+				due = true
+				break
+			}
+		}
 		for user := range i.private.Production {
 			if t, ok := i.tasks.Get(productionPrefix + user); ok && !t.Due.After(now) {
 				due = true

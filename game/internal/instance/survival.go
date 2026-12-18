@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"game/internal/character"
-	"game/internal/economy"
+
 	"game/internal/exploration"
 	"game/internal/fog"
 	"game/internal/player"
@@ -47,8 +47,8 @@ func (i *GameInstance) initLife(user string, now time.Time) error {
 
 func (i *GameInstance) syncFood(user string, now time.Time) error {
 	l := i.private.Life[user]
-	food, _ := i.private.Wallets[user].Resources.Get(economy.Food)
-	if food == 0 {
+	debt := i.private.Wallets[user].FoodDebt
+	if debt > 0 {
 		l.Shortages |= survival.FoodShortage
 	} else {
 		l.Shortages &^= survival.FoodShortage
@@ -89,6 +89,12 @@ func (i *GameInstance) changeLife(user string, next life, at time.Time) error {
 	if (old.RecruitmentHeld || old.Shortages != 0) != (next.RecruitmentHeld || hungry) {
 		id := incomePrefix + user
 		if next.RecruitmentHeld || hungry {
+			// Debt at the exact recruitment deadline forfeits this tick.
+			if t, ok := i.tasks.Get(id); ok && t.Due.Equal(at) {
+				if err := i.tasks.Advance(id, at); err != nil {
+					return err
+				}
+			}
 			if err := i.tasks.Pause(id, at); err != nil {
 				return err
 			}
@@ -230,7 +236,7 @@ func (i *GameInstance) legacyLife(user string, now time.Time) error {
 	return i.syncFood(user, i.waterStart(now))
 }
 
-func (i *GameInstance) restoreLife(now time.Time, expected map[string]bool) error {
+func (i *GameInstance) restoreLife(now time.Time, expected map[string]bool, oldFood bool) error {
 	legacy := i.private.Life == nil
 	if legacy {
 		i.private.Life = make(map[string]life)
@@ -252,6 +258,18 @@ func (i *GameInstance) restoreLife(now time.Time, expected map[string]bool) erro
 		if p.Status() != player.Active {
 			continue
 		}
+		// Pre-debt saves treated an empty wallet as a shortage. Start the new
+		// clock at recovery, without inventing arrears for past cycles.
+		if oldFood && l.Shortages&survival.FoodShortage != 0 {
+			at := now
+			if t, ok := i.tasks.Get(explorationPrefix + user); ok && !t.Paused && !t.Due.After(now) {
+				at = t.Due.Add(-time.Nanosecond)
+			}
+			if err := i.syncFood(user, at); err != nil {
+				return err
+			}
+			l = i.private.Life[user]
+		}
 		if l.State.Validate() != nil {
 			return ErrInvalidState
 		}
@@ -269,10 +287,10 @@ func (i *GameInstance) restoreLife(now time.Time, expected map[string]bool) erro
 			}
 			expected[id] = true
 		}
-		food, _ := i.private.Wallets[user].Resources.Get(economy.Food)
+		debt := i.private.Wallets[user].FoodDebt
 		income, _ := i.tasks.Get(incomePrefix + user)
 		multiplier := i.private.Exploration[user].Multipliers[exploration.FamineSource]
-		if (food == 0) != (l.Shortages&survival.FoodShortage != 0) || income.Paused != (l.RecruitmentHeld || l.Shortages != 0) || (l.Shortages != 0 && multiplier != 50) || (l.Shortages == 0 && multiplier != 0) {
+		if (debt > 0) != (l.Shortages&survival.FoodShortage != 0) || income.Paused != (l.RecruitmentHeld || l.Shortages != 0) || (l.Shortages != 0 && multiplier != 50) || (l.Shortages == 0 && multiplier != 0) {
 			return ErrInvalidState
 		}
 		found := false

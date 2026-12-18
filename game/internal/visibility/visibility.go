@@ -31,7 +31,10 @@ const (
 	BaseHP
 	WaterStatus
 	Famine
-	All = Famine*2 - 1
+	FoodDebt
+	FoodConsumption
+	FoodProduction
+	All = FoodProduction*2 - 1
 )
 
 type Kind string

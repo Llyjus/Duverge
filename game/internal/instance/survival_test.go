@@ -85,6 +85,12 @@ func TestPhase4DWater(t *testing.T) {
 		scoutOK(t, i.DiscoverTile("a", ps[1]))
 		waitScout(2 * time.Minute)
 		s, _ = i.Survival("a")
+		w, _ := i.Wallet("a")
+		if w.FoodDebt != 240 {
+			t.Fatal("trapped worker consumption", w)
+		}
+		scoutOK(t, i.ApplyResources("a", economy.Change{Resource: economy.Food, Delta: 240}))
+		s, _ = i.Survival("a")
 		if s.Shortages != survival.WaterShortage {
 			t.Fatal(s)
 		}
@@ -107,10 +113,9 @@ func TestPhase4DFamine(t *testing.T) {
 		findWater(t, i)
 		waitScout(180 * time.Second)
 		w, _ := i.Wallet("a")
-		if w.Recruitment.Balance != 180 {
+		if w.Recruitment.Balance != 59 || w.FoodDebt != 390 {
 			t.Fatal(w)
 		}
-		scoutOK(t, i.ApplyResources("a", economy.Change{Resource: economy.Food, Delta: -150}))
 		waitScout(5 * time.Second)
 		s, _ := i.Survival("a")
 		v, _ := i.ExplorationView("a")
@@ -130,20 +135,20 @@ func TestPhase4DFamine(t *testing.T) {
 			t.Fatal(s)
 		}
 		scoutOK(t, i.PauseRecruitment("a"))
-		scoutOK(t, i.ApplyResources("a", economy.Change{Resource: economy.Food, Delta: 1}))
+		scoutOK(t, i.ApplyResources("a", economy.Change{Resource: economy.Food, Delta: 390}))
 		v, _ = i.ExplorationView("a")
 		if v.IntervalMS != 10000 || v.RemainingMS != 7500 {
 			t.Fatal(v)
 		}
 		waitScout(time.Second)
 		w, _ = i.Wallet("a")
-		if w.Recruitment.Balance != 179 {
+		if w.Recruitment.Balance != 58 {
 			t.Fatal(w)
 		}
 		scoutOK(t, i.ResumeRecruitment("a"))
 		waitScout(time.Second)
 		w, _ = i.Wallet("a")
-		if w.Recruitment.Balance != 180 {
+		if w.Recruitment.Balance != 59 {
 			t.Fatal(w)
 		}
 	})
