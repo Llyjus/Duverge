@@ -630,13 +630,22 @@ UserData routes both BCrypt `encode()` (registration) and `matches()` (login) th
 
 When all permits are occupied and the waiter limit is reached or its timeout expires, the request fails explicitly; it is not silently treated as a bad password or successful registration. These settings are useful for controlled performance experiments and should be evaluated alongside BCrypt latency, permit wait, throughput, CPU and rejection metrics.
 
-### Match recovery
+### Match lifecycle and recovery
 
-The single Game server in Compose writes a versioned Redis record at `game_match:<instanceId>` before acknowledging changes. Recovery retains player coordinates, sequence numbers, gateway routes and the original deadline. A pending completion stays in this record until ACK. Delivery is at least once. Room checks instance ownership and deduplicates by completion ID. A rollback removes its checkpoint.
+Compose runs one Game process. Choose `GAME_STATE_MODE` before starting it.
 
-Room monitors missing, mismatched or overdue snapshots when `ROOM_ORPHAN_GRACE` is configured (Compose default 30s). A second check under Redis WATCH protects a late start or a newer round. Standalone in-memory Game deployments must leave this watcher disabled. Redis data loss and concurrent Game replicas are outside this recovery model.
+| Mode | During play | After a Game crash |
+|---|---|---|
+| `memory` (default) | Game owns live state in RAM. Redis holds a compact V2 `game_match:<instanceId>` record and one shared `game_server:<serverId>` lease per process. | Unfinished matches are lost. Room releases them after the lease expires and the grace period passes. |
+| `checkpoint` | Game writes a full V1 snapshot before acknowledging state changes. | Game restores eligible snapshots with the original deadlines, including downtime. |
 
-Run `python3 scripts/match_e2e.py --recovery` for a disposable Docker fault-injection test with SIGKILL, a Room outage, pending-event replay and removal of one test checkpoint.
+A disconnected player can reconnect while the original process is serving the match. In memory mode, gameplay edits cause no match snapshot writes. Gateway still checks sessions and room membership in Redis. Both modes persist pending completion notifications before delivery when Redis is configured. Game retries with the same completion ID until acknowledged. Room deduplicates delivery. Back up Redis according to the required durability. A lost Redis record can prevent recovery.
+
+Game renews its process lease every 5 seconds with a 15-second TTL. Room checks lost ownership again under Redis WATCH after `ROOM_ORPHAN_GRACE` (30s by default). Allow extra time for the scan. A replacement process gets a fresh ID. For a standalone Game without `GAME_REDIS_ADDR`, disable Room's orphan watcher. This deployment supports a single Game endpoint.
+
+On SIGTERM or SIGINT, Game rejects new matches while existing matches finish. Set `GAME_DRAIN_TIMEOUT` longer than a match and allow extra time for gRPC shutdown in Docker. Keep Gateway, Room and Redis running while draining Game. A simultaneous full-stack shutdown can interrupt completion delivery.
+
+Use `python3 scripts/match_e2e.py --memory-crash` to verify lost-match cleanup and room reuse. Use `python3 scripts/match_e2e.py --recovery` to check snapshot recovery, pending-event replay and missing-record cleanup. Both use a disposable Docker project. The load scripts default to checkpoint mode for their revision assertions.
 
 ## Development and tests
 
@@ -714,7 +723,7 @@ cd userData/userdata
 - TCP connection state is held in one Gateway process's memory and is not shared across replicas.
 - Repeated room creation can overwrite the current user status without removing an older membership.
 - Chat is not persisted.
-- Game completion is handed to Gateway over the bidirectional `GameService.Connect` stream; Gateway forwards it to Room's `EndGame` RPC and retries transient failures. Game uses GAME_MATCH_DURATION (default 60s), and recovery depends on Redis retaining the checkpoint; see the Game Server section above.
+- Game completion is handed to Gateway over the bidirectional `GameService.Connect` stream; Gateway forwards it to Room's `EndGame` RPC and retries transient failures. Game uses GAME_MATCH_DURATION (default 60s), and defaults to in-memory gameplay. See Match lifecycle and recovery for failure behavior.
 - Add request size and field validation, rate limiting, immediate JWT revocation and fine-grained authorization before production use.
 - Metrics and dashboards are configured for local development/load testing. cAdvisor/container throttling metrics are not currently scraped.
 

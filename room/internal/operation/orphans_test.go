@@ -1,6 +1,7 @@
 package operation
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -43,5 +44,44 @@ func TestOrphanFence(t *testing.T) {
 	r, err := GetRoom(db, "r")
 	if err != nil || r.GameInstanceID != "next" {
 		t.Fatal("late replay reset a new match", r, err)
+	}
+}
+
+func TestMemoryOrphanRecheck(t *testing.T) {
+	cache := miniredis.RunT(t)
+	db := redis.NewClient(&redis.Options{Addr: cache.Addr()})
+	defer db.Close()
+	cache.Set("room:r", `{"roomId":"r","status":"in_game","hosterId":"u","userIds":["u"],"gameInstanceId":"i"}`)
+	raw := `{"Version":2,"ID":"i","RoomID":"r","ServerID":"s","State":"running","DeadlineMS":50000}`
+	cache.Set("game_match:i", raw)
+	cache.Set("game_server:s", "s")
+	if err := endGame(db, "r", nil, "i", "game-completion:i", &raw); !errors.Is(err, redis.TxFailedErr) {
+		t.Fatal("ignored live heartbeat", err)
+	}
+	cache.Del("game_server:s")
+	pending := `{"Version":2,"ID":"i","RoomID":"r","ServerID":"s","State":"pending","Pending":{}}`
+	cache.Set("game_match:i", pending)
+	if orphanCandidate(pending, "r", "i", time.Now()) {
+		t.Fatal("selected pending")
+	}
+	if err := endGame(db, "r", nil, "i", "game-completion:i", &raw); !errors.Is(err, redis.TxFailedErr) {
+		t.Fatal("ignored replacement", err)
+	}
+	cache.Set("game_match:i", raw)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); WatchOrphans(ctx, db, 80*time.Millisecond) }()
+	defer func() { cancel(); <-done }()
+	time.Sleep(40 * time.Millisecond)
+	if !cache.Exists("game_match:i") {
+		t.Fatal("ignored grace period")
+	}
+	limit := time.Now().Add(2 * time.Second)
+	for cache.Exists("game_match:i") && time.Now().Before(limit) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	r, err := GetRoom(db, "r")
+	if err != nil || r == nil || r.GameInstanceID != "" || r.Status != "waiting" || cache.Exists("game_match:i") || !cache.Exists("game_completion:game-completion:i") {
+		t.Fatal("orphan not cleaned", r, err)
 	}
 }

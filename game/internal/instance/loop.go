@@ -25,7 +25,7 @@ func (i *GameInstance) endsAtMillis() int64 {
 
 // The input boundary also checks the deadline in case scheduling delays the timer.
 func (i *GameInstance) acceptsInput() bool {
-	return i.state == StateRunning && (i.deadline.IsZero() || time.Now().Before(i.deadline))
+	return i.lease.valid() && i.state == StateRunning && (i.deadline.IsZero() || time.Now().Before(i.deadline))
 }
 
 // Moves are event driven. Sleep until the next deadline rather than polling

@@ -82,3 +82,11 @@ func TestMainServerNotifiesRoomAndCleansUpOnlyAfterAcknowledgement(t *testing.T)
 		t.Fatalf("completed GameInstance state=%v remaining=%d", game.GetState(), server.InstanceManager().GetInstanceCount())
 	}
 }
+
+func TestCheckpointNeedsRedis(t *testing.T) {
+	t.Setenv("GAME_REDIS_ADDR", "")
+	s := appserver.New(config.Config{StateMode: "checkpoint"}, nil)
+	if err := s.Run(t.Context()); err == nil || err.Error() != "checkpoint mode requires GAME_REDIS_ADDR" {
+		t.Fatal(err)
+	}
+}

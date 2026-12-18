@@ -37,24 +37,31 @@ var storeMatch = redis.NewScript(`
 local old = redis.call('GET',KEYS[1]) or ''
 if old == ARGV[2] then return 1 end
 if old ~= ARGV[1] then return 0 end
+if ARGV[5] ~= '' and redis.call('GET',KEYS[3]) ~= ARGV[5] then return 0 end
 if ARGV[2] == '' then
  redis.call('DEL',KEYS[1])
  return 1
 end
-if ARGV[4] == 'running' then
+if ARGV[4] == 'running' or ARGV[5] ~= '' then
  local room = redis.call('GET',KEYS[2])
  if not room then return 0 end
  local r = cjson.decode(room)
  if r.status ~= 'in_game' or r.gameInstanceId ~= ARGV[3] then return 0 end
 end
 redis.call('SET',KEYS[1],ARGV[2])
+if ARGV[5] ~= '' and ARGV[4] == 'running' then
+ redis.call('PEXPIRE',KEYS[1],ARGV[6])
+end
 return 1`)
 
 var errSuperseded = errors.New("match checkpoint or room ownership changed")
 
 func (i *GameInstance) persistLocked() error {
-	if i.db == nil {
+	if i.db == nil || i.pendingSaved {
 		return nil
+	}
+	if i.lease != nil {
+		return i.persistMemoryLocked()
 	}
 	cp := checkpoint{Version: 1, ID: i.id, RoomID: i.roomID, CreatedAt: i.createdAt, UpdatedAt: i.updatedAt,
 		DeadlineMS: i.deadline.UnixMilli(), Revision: i.revision, Players: i.players, Routes: map[string]string{}}
@@ -78,7 +85,9 @@ func (i *GameInstance) persistLocked() error {
 	if err != nil {
 		return err
 	}
-	return i.replaceLocked(string(raw), phase)
+	err = i.replaceLocked(string(raw), phase)
+	i.pendingSaved = err == nil && phase == "pending"
+	return err
 }
 
 func (i *GameInstance) replaceLocked(raw, phase string) error {
@@ -87,7 +96,15 @@ func (i *GameInstance) replaceLocked(raw, phase string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	ok, err := storeMatch.Run(ctx, i.db, []string{matchPrefix + i.id, "room:" + i.roomID}, i.saved, raw, i.id, phase).Int()
+	keys := []string{matchPrefix + i.id, "room:" + i.roomID}
+	owner := ""
+	if i.lease != nil && !i.pendingSaved {
+		owner = i.lease.id
+		keys = append(keys, serverPrefix+owner)
+	}
+	// Bound abandoned metadata even if a compensating Room rollback removes the room.
+	ttl := time.Until(i.deadline).Milliseconds() + int64((24 * time.Hour).Milliseconds())
+	ok, err := storeMatch.Run(ctx, i.db, keys, i.saved, raw, i.id, phase, owner, ttl).Int()
 	if err != nil {
 		return fmt.Errorf("persist match %s: %w", i.id, err)
 	}
@@ -113,9 +130,20 @@ func (m *Manager) Recover(ctx context.Context, db *redis.Client) error {
 			return err
 		}
 		var cp checkpoint
-		if err := json.Unmarshal([]byte(raw), &cp); err != nil || cp.Version != 1 || cp.ID == "" || cp.RoomID == "" || key != matchPrefix+cp.ID || cp.DeadlineMS <= 0 {
+		if err := json.Unmarshal([]byte(raw), &cp); err != nil || (cp.Version != 1 && cp.Version != 2) || cp.ID == "" || cp.RoomID == "" || key != matchPrefix+cp.ID || cp.DeadlineMS <= 0 {
 			slog.Error("invalid checkpoint left for inspection", "key", key)
 			continue
+		}
+		if cp.Version == 2 {
+			// Running memory matches are never transferable, even in checkpoint mode.
+			if cp.Pending == nil {
+				continue
+			}
+			var meta memoryRecord
+			if json.Unmarshal([]byte(raw), &meta) != nil || meta.State != "pending" || meta.ServerID == "" {
+				continue
+			}
+			cp = checkpoint{ID: meta.ID, RoomID: meta.RoomID, DeadlineMS: meta.DeadlineMS, Pending: meta.Pending, CreatedAt: meta.CreatedAt, UpdatedAt: meta.Pending.CompletedAt}
 		}
 		if _, e := m.GetInstance(cp.ID); e == nil {
 			continue
@@ -156,6 +184,7 @@ func (m *Manager) Recover(ctx context.Context, db *redis.Client) error {
 				slog.Error("invalid pending completion left for inspection", "key", key)
 				continue
 			}
+			i.pendingSaved = true
 			i.state = StateFinishing
 			i.completion = *cp.Pending
 		} else {
@@ -188,4 +217,34 @@ func (m *Manager) Recover(ctx context.Context, db *redis.Client) error {
 		go m.runMatch(i, cp.Pending != nil)
 	}
 	return it.Err()
+}
+
+// An explicit allowlist keeps private gameplay out of both V2 phases.
+type memoryRecord struct {
+	Version                     int
+	ID, RoomID, ServerID, State string
+	CreatedAt                   time.Time
+	DeadlineMS                  int64
+	Pending                     *Completion `json:",omitempty"`
+}
+
+func (i *GameInstance) persistMemoryLocked() error {
+	if i.state == StateRunning && i.saved != "" {
+		return nil
+	}
+	if !i.lease.valid() {
+		return errSuperseded
+	}
+	meta := memoryRecord{Version: 2, ID: i.id, RoomID: i.roomID, ServerID: i.lease.id, State: "running", CreatedAt: i.createdAt, DeadlineMS: i.deadline.UnixMilli()}
+	if i.state == StateFinishing {
+		meta.State = "pending"
+		meta.Pending = &i.completion
+	}
+	raw, err := json.Marshal(meta)
+	if err != nil {
+		return err
+	}
+	err = i.replaceLocked(string(raw), meta.State)
+	i.pendingSaved = err == nil && meta.Pending != nil
+	return err
 }

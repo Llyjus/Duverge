@@ -36,11 +36,11 @@ func (i *GameInstance) editTasks(edit func(*scheduler.Scheduler, time.Time) erro
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	now := time.Now()
-	if i.tasks == nil || i.state != StateRunning || !now.Before(i.deadline) {
+	if i.tasks == nil || !i.acceptsInput() {
 		return ErrInvalidState
 	}
 	var before scheduler.Snapshot
-	if i.db != nil {
+	if i.db != nil && i.lease == nil {
 		before = i.tasks.Snapshot()
 	}
 	if err := edit(i.tasks, now); err != nil {
@@ -136,6 +136,9 @@ func (i *GameInstance) step(replayPending bool) (time.Time, error) {
 	if i.state != StateRunning || !now.Before(i.deadline) {
 		return time.Time{}, nil
 	}
+	if !i.lease.valid() {
+		return time.Time{}, errSuperseded
+	}
 	next, ok := i.tasks.NextDeadline()
 	if !ok || !next.Before(i.deadline) {
 		return i.deadline, nil
@@ -144,7 +147,7 @@ func (i *GameInstance) step(replayPending bool) (time.Time, error) {
 		return next, nil
 	}
 	var before scheduler.Snapshot
-	if i.db != nil || i.handler != nil {
+	if i.db != nil && i.lease == nil || i.handler != nil {
 		before = i.tasks.Snapshot()
 	}
 	previous := make(map[string]TaskResult)

@@ -50,3 +50,32 @@ func TestMatchDurationConfig(t *testing.T) {
 		t.Fatal(cfg, err)
 	}
 }
+
+func TestMemoryModeConfig(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "game.yaml")
+	if err := os.WriteFile(path, []byte("server:\n  grpc:\n    host: localhost\n    port: 26531\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GAME_MATCH_DURATION", "20m")
+	t.Setenv("GAME_DRAIN_TIMEOUT", "")
+	t.Setenv("GAME_STATE_MODE", "")
+	cfg, err := config.Load(path)
+	if err != nil || cfg.StateMode != "memory" || cfg.DrainTimeout.Seconds() != 1215 {
+		t.Fatal(cfg, err)
+	}
+	t.Setenv("GAME_STATE_MODE", "checkpoint")
+	t.Setenv("GAME_DRAIN_TIMEOUT", "5s")
+	cfg, err = config.Load(path)
+	if err != nil || cfg.StateMode != "checkpoint" || cfg.DrainTimeout.Seconds() != 5 {
+		t.Fatal(cfg, err)
+	}
+	t.Setenv("GAME_DRAIN_TIMEOUT", "0s")
+	if _, err = config.Load(path); err == nil {
+		t.Fatal("accepted zero timeout")
+	}
+	t.Setenv("GAME_DRAIN_TIMEOUT", "")
+	t.Setenv("GAME_STATE_MODE", "invalid")
+	if _, err = config.Load(path); err == nil {
+		t.Fatal("accepted invalid mode")
+	}
+}

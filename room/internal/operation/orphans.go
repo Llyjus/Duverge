@@ -17,13 +17,18 @@ import (
 func WatchOrphans(ctx context.Context, db *redis.Client, grace time.Duration) {
 	tick := time.NewTicker(min(5*time.Second, grace/2))
 	defer tick.Stop()
-	seen := map[string]time.Time{}
+	type observation struct {
+		since time.Time
+		raw   string
+	}
+	seen := map[string]observation{}
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case now := <-tick.C:
-			next := map[string]time.Time{}
+			next := map[string]observation{}
+			missing := map[string]bool{}
 			rooms := db.Scan(ctx, 0, "room:*", 100).Iterator()
 			for rooms.Next(ctx) {
 				key := rooms.Val()
@@ -44,12 +49,22 @@ func WatchOrphans(ctx context.Context, db *redis.Client, grace time.Duration) {
 				if !orphanCandidate(snapshot, room, id, now) {
 					continue
 				}
-				since, ok := seen[id]
-				if !ok {
-					since = now
+				if key := orphanLease(snapshot); key != "" {
+					if _, checked := missing[key]; !checked {
+						n, err := db.Exists(ctx, key).Result()
+						missing[key] = err == nil && n == 0
+					}
+					if !missing[key] {
+						continue
+					}
 				}
-				next[id] = since
-				if now.Sub(since) < grace {
+				observed := time.Now()
+				previous, ok := seen[id]
+				if !ok || previous.raw != snapshot {
+					previous = observation{observed, snapshot}
+				}
+				next[id] = previous
+				if observed.Sub(previous.since) < grace {
 					continue
 				}
 				err = endGame(db, room, nil, id, "game-completion:"+id, &snapshot)
@@ -67,18 +82,36 @@ func WatchOrphans(ctx context.Context, db *redis.Client, grace time.Duration) {
 	}
 }
 
+type matchHeader struct {
+	Version                     int
+	RoomID, ID, State, ServerID string
+	DeadlineMS                  int64
+	Pending                     json.RawMessage
+}
+
+func orphanLease(raw string) string {
+	var cp matchHeader
+	if json.Unmarshal([]byte(raw), &cp) == nil && cp.Version == 2 && cp.ServerID != "" {
+		return "game_server:" + cp.ServerID
+	}
+	return ""
+}
+
 func orphanCandidate(raw, room, id string, now time.Time) bool {
 	if raw == "" {
 		return true
 	}
-	var cp struct {
-		Version    int
-		RoomID, ID string
-		DeadlineMS int64
-	}
-	// Do not destroy records written by a newer schema.
-	if json.Unmarshal([]byte(raw), &cp) != nil || cp.Version != 1 {
+	var cp matchHeader
+	if json.Unmarshal([]byte(raw), &cp) != nil {
 		return false
 	}
-	return cp.RoomID != room || cp.ID != id || cp.DeadlineMS <= now.UnixMilli()
+	switch cp.Version {
+	case 1:
+		return cp.RoomID != room || cp.ID != id || cp.DeadlineMS <= now.UnixMilli()
+	case 2:
+		// Only reclaim running matches. Pending is the durable completion outbox.
+		return cp.RoomID == room && cp.ID == id && cp.State == "running" && cp.ServerID != "" && len(cp.Pending) == 0
+	default:
+		return false
+	}
 }

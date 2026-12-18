@@ -111,9 +111,14 @@ func endGame(client *redis.Client, roomID string, messageIDs []string, gameInsta
 
 	roomKey := "room:" + roomID
 	watchKeys := []string{roomKey}
+	leaseKey := ""
 	checkpointKey := "game_match:" + gameInstanceID
 	if orphan != nil {
 		watchKeys = append(watchKeys, checkpointKey)
+		leaseKey = orphanLease(*orphan)
+		if leaseKey != "" {
+			watchKeys = append(watchKeys, leaseKey)
+		}
 	}
 	if roomSnapshot != nil {
 		for _, userID := range append(append([]string{}, roomSnapshot.UserIDs...), roomSnapshot.DisconnectedUserIDs...) {
@@ -132,6 +137,15 @@ func endGame(client *redis.Client, roomID string, messageIDs []string, gameInsta
 			current, err := tx.Get(ctx, checkpointKey).Result()
 			if err != nil && err != redis.Nil {
 				return err
+			}
+			if leaseKey != "" {
+				n, err := tx.Exists(ctx, leaseKey).Result()
+				if err != nil {
+					return err
+				}
+				if n != 0 {
+					return redis.TxFailedErr
+				}
 			}
 			if current != *orphan {
 				return redis.TxFailedErr
@@ -231,6 +245,9 @@ func endGame(client *redis.Client, roomID string, messageIDs []string, gameInsta
 		}
 
 		_, err = tx.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
+			if leaseKey != "" {
+				pipe.Del(ctx, checkpointKey)
+			}
 			if len(room.UserIDs) == 0 {
 				pipe.Del(ctx, roomKey)
 			} else {

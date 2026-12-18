@@ -83,7 +83,7 @@ def receive(conn, kind):
     return data
 
 
-def play(stack, recovery=False):
+def play(stack, recovery=False, memory_crash=False):
     names = ['player' + secrets.token_hex(5) for _ in range(2)]
     tokens, clients = [], []
     for name in names:
@@ -107,8 +107,8 @@ def play(stack, recovery=False):
     receive(clients[1], 'response')
     print('PASS room authorization and broadcast', flush=True)
     print('PASS two real logins, TCP auth and room', room, flush=True)
-    if recovery:
-        return recovery_cases(room, names, tokens, clients)
+    if recovery or memory_crash:
+        return recovery_cases(room, names, tokens, clients, memory_crash)
     ids = set()
     for turn in (1, 2):
         for token in tokens:
@@ -245,7 +245,7 @@ def reconnect_cases(stack, room, names, tokens, clients):
 
 
 
-def recovery_cases(room, names, tokens, clients):
+def recovery_cases(room, names, tokens, clients, memory_crash):
     """Fault injection is restricted to the disposable Compose project."""
     def start_match():
         for token in tokens:
@@ -271,6 +271,7 @@ def recovery_cases(room, names, tokens, clients):
 
     match = start_match()
     key = 'game_match:' + match
+    initial = redis_get(key)
     for c in clients:
         send(c, 'game', type='playerJoin', room_id=room)
         check(receive(c, 'joinResponse')['accepted'], 'join')
@@ -278,6 +279,25 @@ def recovery_cases(room, names, tokens, clients):
     receive(clients[0], 'gameStateUpdate')
     check(move(1), 'first action')
     state = both()
+    if memory_crash:
+        record = json.loads(initial)
+        check(record['Version'] == 2 and record['ID'] == match, 'wrong mode or instance')
+        check(not {'Players', 'Gameplay', 'Tasks', 'Routes', 'Results'}.intersection(record),
+              'private fields in lifecycle metadata')
+        check(redis_get(key) == initial, 'join or move rewrote memory metadata')
+        lease = 'game_server:' + record['ServerID']
+        check(redis_get(lease), 'missing owner lease')
+        kill_game()
+        restart_game()
+        # The replacement process must not renew its predecessor's lease.
+        reset = wait_room(room, lambda r: r.get('status') == 'waiting', timeout=40)
+        check(not redis_get(lease), 'live owner was reclaimed')
+        check(not reset.get('gameInstanceId') and set(reset['userIds']) == set(names), reset)
+        check(not redis_get(key), 'orphan metadata not removed')
+        fresh = start_match()
+        check(fresh and fresh != match, 'room cannot start a fresh match')
+        print('PASS memory metadata, expired lease, orphan cleanup and restart', flush=True)
+        return
     kill_game()
     saved = json.loads(redis_get(key))
     check(saved['Revision'] == state['revision'] and saved['DeadlineMS'] == state['ends_at_unix_ms'], saved)
@@ -340,10 +360,13 @@ def recovery_cases(room, names, tokens, clients):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('--recovery',action='store_true',help='inject Game crashes and a Room outage')
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--memory-crash', action='store_true', help='kill Game and verify Room releases the lost match')
+    modes.add_argument('--recovery',action='store_true',help='inject Game crashes and a Room outage')
     args = parser.parse_args()
-    ENV.update(TEST_DURATION='12s' if args.recovery else '5s',
-               TEST_IDLE='90s' if args.recovery else '10s')
+    ENV.update(TEST_STATE_MODE='checkpoint' if args.recovery else 'memory',
+               TEST_DURATION='90s' if args.memory_crash else ('12s' if args.recovery else '5s'),
+               TEST_IDLE='90s' if args.recovery or args.memory_crash else '10s')
     certs = tempfile.TemporaryDirectory()
     ENV['TEST_CERTS'] = str(Path(certs.name) / 'tls')
     generate(Path(ENV['TEST_CERTS']))
@@ -387,7 +410,7 @@ if __name__ == '__main__':
                 raise AssertionError('frame flood accepted')
         print('PASS port isolation and TCP throttling', flush=True)
         with ExitStack() as stack:
-            play(stack,args.recovery)
+            play(stack, args.recovery, args.memory_crash)
     except Exception:
         print(compose('logs', '--tail', '35', 'userdata', 'gateway', capture=True))
         raise

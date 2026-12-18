@@ -40,9 +40,12 @@ services:
     volumes: ["./.duverge-tls/game:/run/service:ro"]
     build: ./game
     container_name: game
+    stop_grace_period: ${GAME_STOP_GRACE_PERIOD:-22m}
     restart: on-failure
     depends_on: [redis]
     environment:
+      GAME_STATE_MODE: ${GAME_STATE_MODE:-memory}
+      GAME_DRAIN_TIMEOUT: ${GAME_DRAIN_TIMEOUT:-}
       GAME_REDIS_ADDR: redis:6379
       GAME_MATCH_DURATION: ${GAME_MATCH_DURATION:-60s}
     expose:

@@ -45,7 +45,7 @@ err := match.RegisterTask(scheduler.Task{
 - Interval 必须为正。Recurring 默认为 false，此时 Interval 是单次延迟。ID 在本局内唯一，已执行的 ID 保留 TaskResult 至本局结束，不能重新注册。Payload 使用字节切片。Global 可省略 OwnerID，Player、Character、Tile、Battle、Trade 必须指定归属 ID。
 - GetTask 和 GetTasksByOwner 返回副本。CancelTask 和 CancelByOwner 同时清理堆与索引，包括暂停任务。GetProgress 返回 0 至 1。周期任务 UpdateInterval 保留完成比例，剩余时间向上取整至纳秒。BaseInterval 记录初始周期。Pause 冻结进度，暂停中仍可改周期，Resume 从剩余时间继续。Reschedule 传入未来绝对时间，重置当前轮时长 Cycle，下轮恢复 Interval。到期时暂停、改周期或重排返回 ErrDue，等当前轮执行后再修改。
 - 默认仅记录次数和最近一次计划时间。需要分发时使用 NewTimedManagerWithHandler，在纯函数中按 Task.Type 处理，返回新的结果数据。回调持有实例锁，必须快速返回，不得回调实例或产生外部副作用。失败会重试，同一回调可能再次运行。
-- 每批最多执行 64 次，按原到期时间和 ID 排序。对局截止优先。启用 Redis 时，队列和结果一起写入原 V1 检查点，失败整批回滚。旧记录按空队列恢复。恢复时已暂停的任务保持冻结，其他任务计入离线时间。完成通知仍沿用原重试流程。
+- 每批最多执行 64 次，按原到期时间和 ID 排序。对局截止优先。启用 checkpoint 模式时，队列和结果一起写入原 V1 检查点，失败整批回滚。旧记录按空队列恢复。恢复时已暂停的任务保持冻结，其他任务计入离线时间。完成通知仍沿用原重试流程。
 
 ## 阶段二角色、阵容与玩家
 
@@ -72,3 +72,13 @@ return err
 - 玩法变更与移动共用实例锁。Redis V1 检查点新增 Gameplay，保存完整阵容、玩家状态、角色及序号。恢复时校验归属、模板和 ID，并从名册重算属性。旧 V1 缺少该字段时按已有用户建立默认状态，下一次保存时补齐。写入失败会回滚本次修改。广播仍只发送原移动快照，私有修改不推进移动版本号。
 
 从 game 目录运行 `go test -count=1 ./...` 回归全部测试，运行 `go test -race -count=1 -run '^TestPhase2' ./test/unit ./test/integration` 检查本阶段并发场景。
+
+## 阶段 3A 局内内存与退出
+
+- `GAME_STATE_MODE=memory` 是新局默认配置。在 Game 和 Room 共用 Redis 时，每个 Game 进程生成随机 ID，每 5 秒续期一次 `game_server:<ServerID>`，有效期 15 秒。失去租约时停止处理并退出，过期身份不能重新续期。断网期间只在本地租约有效期内接受输入。未设置 `GAME_REDIS_ADDR` 仅适合单机开发，此时无租约、持久通知或跨服务回收。
+- 开局写入 `game_match:<ID>` V2，保存房间、实例、所属进程、创建和截止时间以及状态。运行记录在截止约 24 小时后过期，避免房间已回滚时长期残留。加入、重连、移动、角色修改与任务调度只使用本进程状态。在线重连沿用原实例和动作序号。崩溃后不还原运行中的 V2 对局。Room 在租约消失并经过 `ROOM_ORPHAN_GRACE` 后复核房间、记录和心跳，原子删除元数据并按现有规则恢复房间。
+- 结算先比较 Redis 原记录、租约与房间绑定，再写入无过期时间的 pending 记录，沿用同一完成 ID 重试。Gateway 确认后按原值删除。两种模式启动时都重放 pending，无法恢复的内存操作不会写入完成事件。保持单 Game 实例部署，心跳只用于故障判定，不提供分片路由。
+- `GAME_STATE_MODE=checkpoint` 要求提供 `GAME_REDIS_ADDR`，沿用 V1 完整存档和回滚。切换模式后已存在的 V1 局仍按 V1 恢复并保存。升级先更新 Room，待旧 Game 排空再启动新版本。
+- SIGTERM 或 SIGINT 后拒绝新局，保持既有对局和确认通道，直至全部清理或达到 `GAME_DRAIN_TIMEOUT`（默认 `GAME_MATCH_DURATION` 加 15 秒）。超时退出时未完成的内存局按异常失联处理。Compose 的 `GAME_STOP_GRACE_PERIOD` 默认 22 分钟，调整时为排空后关闭连接和循环另留至少 20 秒。排空期间需保持网关、Room 和 Redis 可用。
+
+在 game 目录运行 `go test -race -count=1 ./...`，以及 `go test -run '^$' -bench BenchmarkMemoryMatches -benchmem ./test/integration`。基准统计各并发工作线程独立对局的移动和快照分配，不包含网络耗时。Redis 命令计数和 32 局四人并发覆盖见 test/integration/memory_test.go。

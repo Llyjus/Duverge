@@ -18,6 +18,7 @@ var (
 )
 
 type Manager struct {
+	lease     *serverLease
 	handler   TaskHandler
 	db        *redis.Client
 	duration  time.Duration
@@ -57,7 +58,7 @@ func (m *Manager) CreateInstanceForRoom(id, roomID string) (*GameInstance, error
 	}
 
 	m.mu.Lock()
-	if m.closed {
+	if m.closed || !m.lease.valid() {
 		m.mu.Unlock()
 		_ = instance.Stop()
 		return nil, ErrManagerClosed
@@ -70,6 +71,7 @@ func (m *Manager) CreateInstanceForRoom(id, roomID string) (*GameInstance, error
 	if m.finish != nil && instance.roomID != "" {
 		instance.deadline = time.Now().Add(m.duration)
 		instance.db = m.db
+		instance.lease = m.lease
 		instance.initSchedule(m.handler)
 		if err := instance.persistLocked(); err != nil {
 			m.mu.Unlock()
@@ -201,6 +203,10 @@ func (m *Manager) StopAll(ctx context.Context) error {
 	}
 	m.mu.Unlock()
 
+	if m.lease != nil {
+		m.lease.cancel()
+		<-m.lease.done
+	}
 	var stopErrors []error
 	for _, instance := range instances {
 		if err := instance.Stop(); err != nil {
@@ -220,4 +226,23 @@ func (m *Manager) StopAll(ctx context.Context) error {
 		stopErrors = append(stopErrors, err)
 	}
 	return errors.Join(stopErrors...)
+}
+
+// Drain closes admission while existing sessions and completion ACKs continue.
+func (m *Manager) Drain(ctx context.Context) error {
+	m.mu.Lock()
+	m.closed = true
+	m.mu.Unlock()
+	ticker := time.NewTicker(25 * time.Millisecond)
+	defer ticker.Stop()
+	for m.GetInstanceCount() > 0 {
+		select {
+		case <-ticker.C:
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-m.LeaseLost():
+			return errSuperseded
+		}
+	}
+	return nil
 }

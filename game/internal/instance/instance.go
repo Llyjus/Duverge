@@ -54,6 +54,8 @@ type GameInstance struct {
 	results      map[string]TaskResult
 	wake         chan struct{}
 	db           *redis.Client
+	lease        *serverLease
+	pendingSaved bool
 	saved        string
 	deadline     time.Time // Immutable after registration. Retains the monotonic clock.
 	players      map[string]Player

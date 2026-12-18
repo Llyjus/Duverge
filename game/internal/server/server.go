@@ -33,6 +33,9 @@ func NewWithCompletionNotifier(cfg config.Config, logger *slog.Logger, notifier 
 	if cfg.MatchDuration <= 0 {
 		cfg.MatchDuration = config.DefaultMatchDuration
 	}
+	if cfg.DrainTimeout <= 0 {
+		cfg.DrainTimeout = cfg.MatchDuration + config.DrainAllowance
+	}
 	s := &Server{logger: logger, config: cfg, completionNotifier: notifier}
 	s.instances = instance.NewTimedManager(cfg.MatchDuration, s.CompleteInstance)
 	s.grpc = transportgrpc.NewServer(cfg.Server.GRPC, logger, streams, s.instances)
@@ -40,15 +43,43 @@ func NewWithCompletionNotifier(cfg config.Config, logger *slog.Logger, notifier 
 }
 
 func (s *Server) Run(ctx context.Context) (runErr error) {
-	if addr := os.Getenv("GAME_REDIS_ADDR"); addr != "" {
+	addr := os.Getenv("GAME_REDIS_ADDR")
+	if addr == "" && s.config.StateMode == "checkpoint" {
+		_ = s.instances.StopAll(ctx)
+		return errors.New("checkpoint mode requires GAME_REDIS_ADDR")
+	}
+	if addr != "" {
 		db := redis.NewClient(&redis.Options{Addr: addr})
 		defer db.Close()
-		if err := s.instances.Recover(ctx, db); err != nil {
+		recoverMatches := s.instances.RecoverMemory
+		if s.config.StateMode == "checkpoint" {
+			recoverMatches = s.instances.Recover
+		}
+		if err := recoverMatches(ctx, db); err != nil {
 			_ = s.instances.StopAll(ctx)
 			return err
 		}
 	}
-	runErr = s.grpc.Serve(ctx)
+	serveCtx, stop := context.WithCancel(context.WithoutCancel(ctx))
+	defer stop()
+	served := make(chan error, 1)
+	go func() { served <- s.grpc.Serve(serveCtx) }()
+	waiting := true
+	select {
+	case runErr = <-served:
+		waiting = false
+	case <-s.instances.LeaseLost():
+		stop()
+		runErr = errors.New("game process lease lost")
+	case <-ctx.Done():
+		drain, cancel := context.WithTimeout(context.Background(), s.config.DrainTimeout)
+		slog.Info("draining game instances", "timeout", s.config.DrainTimeout)
+		if err := s.instances.Drain(drain); err != nil {
+			slog.Warn("game drain interrupted", "remaining", s.instances.GetInstanceCount(), "error", err)
+		}
+		cancel()
+		stop()
+	}
 	stopCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := s.instances.StopAll(stopCtx); err != nil {
@@ -56,6 +87,9 @@ func (s *Server) Run(ctx context.Context) (runErr error) {
 		if s.logger != nil {
 			s.logger.Error("failed to stop game instances", "error", err)
 		}
+	}
+	if waiting {
+		runErr = errors.Join(runErr, <-served)
 	}
 	return runErr
 }

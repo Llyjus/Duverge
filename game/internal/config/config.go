@@ -11,7 +11,11 @@ import (
 
 const DefaultMatchDuration = time.Minute
 
+const DrainAllowance = 15 * time.Second
+
 type Config struct {
+	StateMode     string
+	DrainTimeout  time.Duration
 	MatchDuration time.Duration
 	Server        ServerConfig
 }
@@ -104,6 +108,22 @@ func Load(path string) (Config, error) {
 			return Config{}, fmt.Errorf("GAME_MATCH_DURATION must be a positive duration, got %q", raw)
 		}
 		cfg.MatchDuration = d
+	}
+	cfg.StateMode = os.Getenv("GAME_STATE_MODE")
+	switch cfg.StateMode {
+	case "":
+		cfg.StateMode = "memory"
+	case "memory", "checkpoint":
+	default:
+		return Config{}, fmt.Errorf("GAME_STATE_MODE must be memory or checkpoint")
+	}
+	cfg.DrainTimeout = cfg.MatchDuration + DrainAllowance
+	if raw := os.Getenv("GAME_DRAIN_TIMEOUT"); raw != "" {
+		d, err := time.ParseDuration(raw)
+		if err != nil || d <= 0 {
+			return Config{}, fmt.Errorf("GAME_DRAIN_TIMEOUT must be a positive duration, got %q", raw)
+		}
+		cfg.DrainTimeout = d
 	}
 	return cfg, nil
 }
