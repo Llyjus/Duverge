@@ -8,28 +8,61 @@ import (
 	"time"
 )
 
-// These trusted hooks share one atomic edit path. A rejected transfer leaves
-// both the previous assignment and its unrounded production intact.
-func (i *GameInstance) AssignProducer(user, id string, p tile.Position) error {
-	if id == "" {
-		return ErrInvalidState
-	}
-	return i.editSite(user, id, nil, &p)
-}
-func (i *GameInstance) RecallProducer(user string, p tile.Position) error {
-	return i.editSite(user, "", &p, nil)
-}
-func (i *GameInstance) TransferProducer(user string, from, to tile.Position) error {
-	if from == to {
-		return ErrInvalidState
-	}
-	return i.editSite(user, "", &from, &to)
+type siteAction uint8
+
+const (
+	siteAssign siteAction = iota
+	siteRecall
+	siteTransfer
+	siteReplace
+	siteSwap
+)
+
+type siteEdit struct {
+	kind     siteAction
+	id       string
+	from, to tile.Position
 }
 
-func (i *GameInstance) editSite(user, id string, from, to *tile.Position) error {
+func (i *GameInstance) AssignProducer(user, id string, p tile.Position) error {
+	return i.editSite(user, siteEdit{kind: siteAssign, id: id, to: p})
+}
+func (i *GameInstance) RecallProducer(user string, p tile.Position) error {
+	return i.editSite(user, siteEdit{kind: siteRecall, from: p})
+}
+func (i *GameInstance) TransferProducer(user string, from, to tile.Position) error {
+	return i.editSite(user, siteEdit{kind: siteTransfer, from: from, to: to})
+}
+func (i *GameInstance) ReplaceProducer(user, id string, p tile.Position) error {
+	return i.editSite(user, siteEdit{kind: siteReplace, id: id, to: p})
+}
+func (i *GameInstance) SwapProducers(user string, a, b tile.Position) error {
+	return i.editSite(user, siteEdit{kind: siteSwap, from: a, to: b})
+}
+
+func (i *GameInstance) editSite(user string, edit siteEdit) error {
 	i.mu.Lock()
 	defer i.mu.Unlock()
+	return i.editSiteLocked(user, edit)
+}
+
+// Caller holds i.mu. Only the final staffing change affects continuity.
+func (i *GameInstance) editSiteLocked(user string, edit siteEdit) error {
 	if !i.acceptsInput() || i.gameplay[user].Status() != player.Active {
+		return ErrInvalidState
+	}
+	from, to, id := edit.from, edit.to, edit.id
+	switch edit.kind {
+	case siteAssign, siteReplace:
+		if id == "" {
+			return ErrInvalidState
+		}
+	case siteTransfer, siteSwap:
+		if from == to {
+			return ErrInvalidState
+		}
+	case siteRecall:
+	default:
 		return ErrInvalidState
 	}
 	old := map[int]tile.Worker{}
@@ -43,52 +76,96 @@ func (i *GameInstance) editSite(user, id string, from, to *tile.Position) error 
 			sites = map[int]tile.Worker{}
 			i.private.Events.Sites = sites
 		}
-		for _, p := range []*tile.Position{from, to} {
-			if p == nil {
-				continue
+		check := func(p tile.Position) bool {
+			t, ok := i.board.At(p)
+			if !ok || t.Terrain == tile.Water || !i.knowledge[user].Fog.CanUse(i.board, p) {
+				return false
 			}
-			t, ok := i.board.At(*p)
-			if !ok || t.Terrain == tile.Water || !i.knowledge[user].Fog.CanUse(i.board, *p) {
+			old[i.cell(p)] = t.Occupant
+			return true
+		}
+		if edit.kind != siteRecall && !check(to) {
+			return ErrInvalidState
+		}
+		if edit.kind == siteRecall || edit.kind == siteTransfer || edit.kind == siteSwap {
+			if !check(from) {
 				return ErrInvalidState
 			}
-			old[i.cell(*p)] = t.Occupant
 		}
-		if from != nil {
-			n := i.cell(*from)
+		recall := func(p tile.Position) (string, error) {
+			n := i.cell(p)
 			w, ok := sites[n]
 			if !ok || w.OwnerID != user {
-				return ErrInvalidState
+				return "", ErrInvalidState
 			}
-			id = w.CharacterID
-			if err := i.board.Recall(*from, id); err != nil {
-				return err
+			if err := i.board.Recall(p, w.CharacterID); err != nil {
+				return "", err
 			}
-			if err := state.SetStatus(id, character.Idle); err != nil {
-				return err
+			if err := state.SetStatus(w.CharacterID, character.Idle); err != nil {
+				return "", err
 			}
 			delete(sites, n)
+			return w.CharacterID, nil
 		}
-		if to != nil {
-			var worker character.Instance
+		assign := func(p tile.Position, workerID string) error {
 			for _, c := range state.Roster() {
-				if c.ID == id {
-					worker = c
-					break
+				if c.ID != workerID {
+					continue
 				}
+				if err := i.board.Assign(p, c); err != nil {
+					return err
+				}
+				if err := state.SetStatus(workerID, character.Working); err != nil {
+					return err
+				}
+				n := i.cell(p)
+				sites[n] = i.board.Tiles[n].Occupant
+				return nil
 			}
-			if err := i.board.Assign(*to, worker); err != nil {
+			return ErrInvalidState
+		}
+		switch edit.kind {
+		case siteReplace:
+			prev, err := recall(to)
+			if err != nil {
 				return err
 			}
-			if err := state.SetStatus(id, character.Working); err != nil {
+			if prev == id {
+				return ErrInvalidState
+			}
+		case siteSwap:
+			a, err := recall(from)
+			if err != nil {
 				return err
 			}
-			n := i.cell(*to)
-			sites[n] = i.board.Tiles[n].Occupant
-			if err := i.startProduction(user, now); err != nil {
+			b, err := recall(to)
+			if err != nil {
+				return err
+			}
+			if err := assign(from, b); err != nil {
+				return err
+			}
+			id = a
+		case siteRecall, siteTransfer:
+			prev, err := recall(from)
+			if err != nil {
+				return err
+			}
+			i.interruptProduction(user, i.cell(from))
+			id = prev
+		}
+		if edit.kind != siteRecall {
+			if err := assign(to, id); err != nil {
 				return err
 			}
 		}
 		i.gameplay[user] = state
+		if edit.kind == siteAssign || edit.kind == siteTransfer {
+			if err := i.startProduction(user, now); err != nil {
+				return err
+			}
+			i.beginSite(user, i.cell(to), now)
+		}
 		return nil
 	})
 	if err != nil {
@@ -120,6 +197,9 @@ func (i *GameInstance) setProducer(user string, p tile.Position, status characte
 	state := i.gameplay[user]
 	if err := state.SetStatus(w.CharacterID, status); err != nil {
 		return err
+	}
+	if status == character.Trapped {
+		i.interruptProduction(user, i.cell(p))
 	}
 	i.gameplay[user] = state
 	return nil

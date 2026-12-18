@@ -18,6 +18,7 @@ const productionPrefix = "game/production/"
 const defaultProductionInterval = 10 * time.Second
 
 type productionState struct {
+	Cycle       production.Cycle
 	Interval    time.Duration
 	Rates       production.Rates
 	Last        time.Time
@@ -44,6 +45,7 @@ func (i *GameInstance) startProduction(user string, now time.Time) error {
 		return err
 	}
 	s.Last = now.UTC()
+	s.Cycle.Start = s.Last
 	i.private.Production[user] = s
 	return nil
 }
@@ -85,7 +87,7 @@ func (i *GameInstance) accrue(user string, at time.Time) error {
 		}
 	}
 	for n, w := range i.private.Events.Sites {
-		if w.OwnerID != user || !working[w.CharacterID] {
+		if !s.Cycle.Sites[n] || w.OwnerID != user || !working[w.CharacterID] {
 			continue
 		}
 		id, base, _ := resourceAt(i.board.Tiles[n], s.Rates)
@@ -119,6 +121,12 @@ func (i *GameInstance) collect(user string, at time.Time, undo mineUndo) error {
 		return err
 	}
 	s := i.private.Production[user]
+	for n := range s.Work.Cells() {
+		if !s.Cycle.Sites[n] || !i.siteWorking(user, n) {
+			s.Work = s.Work.Clone()
+			s.Work.Discard(n)
+		}
+	}
 	cells := s.Work.Cells()
 	remaining := map[int]int64{}
 	for n, id := range cells {
@@ -157,7 +165,16 @@ func (i *GameInstance) collect(user string, at time.Time, undo mineUndo) error {
 	}
 	i.private.Wallets[user] = w
 	s.Work = production.Ledger{}
-	if !i.hasSite(user) {
+	s.Cycle = production.Cycle{}
+	if i.hasSite(user) {
+		s.Cycle.Start = at.UTC()
+		s.Cycle.Sites = map[int]bool{}
+		for n := range i.private.Events.Sites {
+			if i.siteWorking(user, n) {
+				s.Cycle.Sites[n] = true
+			}
+		}
+	} else {
 		if err := i.tasks.Cancel(productionPrefix + user); err != nil {
 			return err
 		}
@@ -312,7 +329,24 @@ func (i *GameInstance) restoreProduction(now time.Time, expected map[string]bool
 				return ErrInvalidState
 			}
 		}
+		if !s.Last.IsZero() && s.Cycle.Start.IsZero() {
+			// Pre-continuity saves cannot prove the in-flight cycle was uninterrupted.
+			s.Work = production.Ledger{}
+			s.Cycle = production.Cycle{Start: s.Last}
+			i.private.Production[user] = s
+		}
+		if s.Cycle.Start.After(s.Last) || s.Last.IsZero() && len(s.Cycle.Sites) > 0 {
+			return ErrInvalidState
+		}
+		for n, active := range s.Cycle.Sites {
+			if n < 0 || n >= len(i.board.Tiles) || active && !i.siteWorking(user, n) {
+				return ErrInvalidState
+			}
+		}
 		for n, id := range s.Work.Cells() {
+			if !s.Cycle.Sites[n] {
+				return ErrInvalidState
+			}
 			if n < 0 || n >= len(i.board.Tiles) {
 				return ErrInvalidState
 			}
@@ -339,4 +373,22 @@ func (i *GameInstance) restoreProduction(now time.Time, expected map[string]bool
 		}
 	}
 	return nil
+}
+
+func (i *GameInstance) beginSite(user string, n int, at time.Time) {
+	s := i.private.Production[user]
+	s.Cycle.Begin(n, at)
+	i.private.Production[user] = s
+}
+func (i *GameInstance) interruptProduction(user string, n int) {
+	s := i.private.Production[user]
+	s.Cycle.Interrupt(n)
+	s.Work = s.Work.Clone()
+	s.Work.Discard(n)
+	i.private.Production[user] = s
+}
+
+func (i *GameInstance) siteWorking(user string, n int) bool {
+	w, ok := i.private.Events.Sites[n]
+	return ok && w.OwnerID == user && i.knowledge[user].Fog.CanUse(i.board, i.position(n))
 }

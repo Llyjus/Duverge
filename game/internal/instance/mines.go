@@ -77,6 +77,9 @@ func (i *GameInstance) changeMine(n int, next tile.Deposit, undo mineUndo) error
 		for u, s := range i.private.Production {
 			s.Work = s.Work.Clone()
 			s.Work.Discard(n)
+			if s.Cycle.Sites[n] {
+				s.Cycle.Interrupt(n)
+			}
 			if _, ok := s.TilePercent[n]; ok {
 				s.TilePercent = maps.Clone(s.TilePercent)
 				delete(s.TilePercent, n)
