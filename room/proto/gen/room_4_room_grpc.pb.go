@@ -26,6 +26,7 @@ const (
 	RoomService_SetPreparation_FullMethodName   = "/room.RoomService/SetPreparation"
 	RoomService_StartGame_FullMethodName        = "/room.RoomService/StartGame"
 	RoomService_EndGame_FullMethodName          = "/room.RoomService/EndGame"
+	RoomService_UserConnected_FullMethodName    = "/room.RoomService/UserConnected"
 	RoomService_UserDisconnected_FullMethodName = "/room.RoomService/UserDisconnected"
 )
 
@@ -40,6 +41,7 @@ type RoomServiceClient interface {
 	SetPreparation(ctx context.Context, in *SetPreparationRequest, opts ...grpc.CallOption) (*SetPreparationResponse, error)
 	StartGame(ctx context.Context, in *StartGameRequest, opts ...grpc.CallOption) (*StartGameResponse, error)
 	EndGame(ctx context.Context, in *EndGameRequest, opts ...grpc.CallOption) (*EndGameResponse, error)
+	UserConnected(ctx context.Context, in *UserConnectedRequest, opts ...grpc.CallOption) (*UserConnectedResponse, error)
 	UserDisconnected(ctx context.Context, in *UserDisconnectedRequest, opts ...grpc.CallOption) (*UserDisconnectedResponse, error)
 }
 
@@ -121,6 +123,16 @@ func (c *roomServiceClient) EndGame(ctx context.Context, in *EndGameRequest, opt
 	return out, nil
 }
 
+func (c *roomServiceClient) UserConnected(ctx context.Context, in *UserConnectedRequest, opts ...grpc.CallOption) (*UserConnectedResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(UserConnectedResponse)
+	err := c.cc.Invoke(ctx, RoomService_UserConnected_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *roomServiceClient) UserDisconnected(ctx context.Context, in *UserDisconnectedRequest, opts ...grpc.CallOption) (*UserDisconnectedResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(UserDisconnectedResponse)
@@ -142,6 +154,7 @@ type RoomServiceServer interface {
 	SetPreparation(context.Context, *SetPreparationRequest) (*SetPreparationResponse, error)
 	StartGame(context.Context, *StartGameRequest) (*StartGameResponse, error)
 	EndGame(context.Context, *EndGameRequest) (*EndGameResponse, error)
+	UserConnected(context.Context, *UserConnectedRequest) (*UserConnectedResponse, error)
 	UserDisconnected(context.Context, *UserDisconnectedRequest) (*UserDisconnectedResponse, error)
 	mustEmbedUnimplementedRoomServiceServer()
 }
@@ -173,6 +186,9 @@ func (UnimplementedRoomServiceServer) StartGame(context.Context, *StartGameReque
 }
 func (UnimplementedRoomServiceServer) EndGame(context.Context, *EndGameRequest) (*EndGameResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method EndGame not implemented")
+}
+func (UnimplementedRoomServiceServer) UserConnected(context.Context, *UserConnectedRequest) (*UserConnectedResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method UserConnected not implemented")
 }
 func (UnimplementedRoomServiceServer) UserDisconnected(context.Context, *UserDisconnectedRequest) (*UserDisconnectedResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method UserDisconnected not implemented")
@@ -324,6 +340,24 @@ func _RoomService_EndGame_Handler(srv interface{}, ctx context.Context, dec func
 	return interceptor(ctx, in, info, handler)
 }
 
+func _RoomService_UserConnected_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(UserConnectedRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RoomServiceServer).UserConnected(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RoomService_UserConnected_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RoomServiceServer).UserConnected(ctx, req.(*UserConnectedRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _RoomService_UserDisconnected_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(UserDisconnectedRequest)
 	if err := dec(in); err != nil {
@@ -376,6 +410,10 @@ var RoomService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "EndGame",
 			Handler:    _RoomService_EndGame_Handler,
+		},
+		{
+			MethodName: "UserConnected",
+			Handler:    _RoomService_UserConnected_Handler,
 		},
 		{
 			MethodName: "UserDisconnected",

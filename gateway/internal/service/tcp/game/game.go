@@ -65,6 +65,8 @@ func Bind(manager *connection.ConnectionManager, store *redis.Client, client *ga
 		switch in.Type {
 		case "playerJoin":
 			join = &pb.PlayerJoin{UserId: s.UserID, RoomId: in.Room, InstanceId: in.Instance}
+		case "playerReconnect":
+		// JWT identity and current membership are checked by Gateway.
 		case "playerAction":
 			if !s.Joined(in.Instance) {
 				return errors.New("join required")
@@ -86,11 +88,20 @@ func Bind(manager *connection.ConnectionManager, store *redis.Client, client *ga
 			in.Instance = room.Instance
 			join.InstanceId = room.Instance
 		}
-		err = client.Player(ctx, join, action, func(reply *pb.GameMessage) {
+		if manager.Claim != nil {
+			owner, err := store.Get(ctx, "session_account:"+s.UserID).Result()
+			if err != nil || owner != "session:"+s.ConnectionID {
+				return errors.New("inactive connection")
+			}
+		}
+		deliver := func(reply *pb.GameMessage) {
 			out := output{Instance: in.Instance}
 			joined := false
 			if j := reply.GetJoinResponse(); j != nil {
 				out.Type = "joinResponse"
+				if in.Type == "playerReconnect" {
+					out.Type = "reconnectResponse"
+				}
 				out.Accepted = &j.Accepted
 				out.Error = j.ErrorMessage
 				out.State = j.InitialState
@@ -103,7 +114,12 @@ func Bind(manager *connection.ConnectionManager, store *redis.Client, client *ga
 				out.Error = a.ErrorMessage
 			}
 			s.QueueGame(frame(msg.RequestID, out), in.Instance, joined, 0)
-		})
+		}
+		if in.Type == "playerReconnect" {
+			err = client.Reconnect(ctx, s.UserID, in.Instance, deliver)
+		} else {
+			err = client.Player(ctx, join, action, deliver)
+		}
 		if err != nil {
 			return errors.New("game stream unavailable")
 		}

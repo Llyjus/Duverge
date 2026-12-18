@@ -41,4 +41,5 @@ services:
       REDIS_ADDR: redis:6379
       GATEWAY_GAME_GRPC_ADDR: game:26529
       GATEWAY_ID: match-e2e
+      GATEWAY_TCP_IDLE_TIMEOUT: 10s
     depends_on: [room, game, userdata]

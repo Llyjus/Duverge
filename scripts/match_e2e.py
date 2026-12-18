@@ -68,7 +68,7 @@ def receive(conn, kind):
     msg = json.loads(read(n))
     if kind == 'response':
         check(msg['type'] == kind and msg['success'], msg)
-        return
+        return msg.get('data')
     data = msg['data']
     check(msg['type'] == 'game' and data['type'] == kind, (kind, msg))
     return data
@@ -142,6 +142,86 @@ def play(stack):
         else:
             raise RuntimeError('no Game cleanup ACK: '+logs[-1400:])
         print('PASS automatic completion, ACK, cleanup, room and players reset', flush=True)
+
+
+    reconnect_cases(stack, room, names, tokens, clients)
+
+def wait_room(room, condition, timeout=8):
+    until = time.monotonic()+timeout
+    while time.monotonic()<until:
+        snapshot = json.loads(redis_get('room:'+room) or '{}')
+        if condition(snapshot):
+            return snapshot
+        time.sleep(.1)
+    raise RuntimeError(f'room transition timed out: {snapshot}')
+
+
+def reconnect_cases(stack, room, names, tokens, clients):
+    host, guest = names
+
+    def login(index):
+        c = stack.enter_context(socket.create_connection(('127.0.0.1', tcp), timeout=8))
+        send(c, 'auth', token=tokens[index])
+        return c, receive(c, 'response')
+
+    # Replacing a live socket with the very same JWT must fence its late EOF.
+    old = clients[1]
+    clients[1], data = login(1)
+    check(data['room_id']==room and not data['instance_id'], data)
+    check(old.recv(1)==b'', 'previous session still alive')
+    for token in tokens:
+        check(post('/room/userPreparation', dict(type='setPreparation',roomId=room,
+                                                 targetStatus=True),token)['status'],'ready')
+    match = post('/room/room',dict(type='startGame',roomId=room),tokens[0])['gameInstanceId']
+    for c in clients:
+        send(c,'game',type='playerJoin',room_id=room)
+        check(receive(c,'joinResponse')['accepted'],'join')
+        receive(c,'gameStateUpdate')
+    receive(clients[0],'gameStateUpdate')
+
+    def move(c,n):
+        send(c,'game',type='playerAction',room_id=room,instance_id=match,
+             sequence=n,action_type='move',payload=dict(dx=1))
+        return receive(c,'actionResponse')['accepted']
+
+    check(move(clients[1],1),'first move')
+    before = receive(clients[0],'gameStateUpdate')['state']
+    receive(clients[1],'gameStateUpdate')
+    clients[1].close()
+    wait_room(room,lambda r: guest in r.get('disconnectedUserIds',[]))
+    check(move(clients[0],1),'host move while peer is offline')
+    latest = receive(clients[0],'gameStateUpdate')['state']
+    clients[1], data = login(1)
+    check(data==dict(room_id=room,instance_id=match),data)
+    send(clients[1],'game',type='playerReconnect',room_id=room,instance_id=match)
+    reply = receive(clients[1],'reconnectResponse')
+    check(reply['accepted'] and reply['state']==latest,reply)
+    check(latest['ends_at_unix_ms']==before['ends_at_unix_ms'],'timer reset')
+    check(receive(clients[1],'gameStateUpdate')['state']==latest,'snapshot')
+    check(not move(clients[1],1) and move(clients[1],2),'sequence not restored')
+    states = [receive(c,'gameStateUpdate')['state'] for c in clients]
+    check(states[0]==states[1] and states[0]['players'][guest]['x']==2,states)
+    check(not json.loads(redis_get('room:'+room)).get('disconnectedUserIds'),'offline flag')
+    print('PASS takeover, EOF, missed move recovery, original deadline, sequence and broadcast',flush=True)
+
+    clients[0].close()
+    wait_room(room,lambda r: host in r.get('disconnectedUserIds',[]))
+    final=wait_room(room,lambda r:r.get('status')=='waiting')
+    check(final['userIds']==[guest] and final['hosterId']==guest,final)
+    check(not redis_get('user_status:'+host),'offline host not cleaned')
+    print('PASS offline host cleanup and transfer at game end',flush=True)
+    clients[0], data=login(0)
+    check(not data,'stale membership restored')
+    check(post('/room/room',dict(type='joinRoom',roomId=room),tokens[0])['result'],'rejoin')
+    post('/room/userPreparation',dict(type='setPreparation',roomId=room,targetStatus=True),tokens[1])
+    clients[1].close()
+    final=wait_room(room,lambda r:r.get('userIds')==[host])
+    check(final['hosterId']==host and not final.get('prepared'),final)
+    print('PASS waiting-room host transfer and ready-list cleanup',flush=True)
+    # No close or heartbeat: let the Gateway read deadline expire.
+    wait_room(room, lambda r: not r, timeout=16)
+    check(not redis_get('user_status:'+host), 'idle user still in room')
+    print('PASS idle timeout, last player removed and room deleted', flush=True)
 
 
 if __name__ == '__main__':

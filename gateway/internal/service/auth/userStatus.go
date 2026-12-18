@@ -35,5 +35,12 @@ func RenewUserStatus(
 	userID string,
 ) error {
 	statusKey := "user_status:" + userID
-	return redisClient.Expire(ctx, statusKey, 30*time.Second).Err()
+	// Lobby status expires, but Room owns persistent membership. Never
+	// shorten an in-game status below the TCP idle timeout.
+	_, err := redisClient.Pipelined(ctx, func(pipe redis.Pipeliner) error {
+		pipe.ExpireXX(ctx, statusKey, 30*time.Second)
+		pipe.Expire(ctx, "session_account:"+userID, 24*time.Hour)
+		return nil
+	})
+	return err
 }

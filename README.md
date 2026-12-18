@@ -110,7 +110,7 @@ Duverge/
 | HTTP routing | Malformed JSON or unsupported operations generally return 400. Missing or invalid credentials on protected routes return 401. A request timeout returns 503. |
 | Room mutations | A reused idempotency key with a different payload returns 409. Room RPC errors generally return 500. A failed Game start returns 503. Check room state before retrying. |
 | TCP frames | Gateway checks the frame length, version and identity before dispatch. Protocol errors use a response frame. A rejected game action carries `accepted=false` and an error in the action response. |
-| Disconnect | The local connection is removed. Room notification depends on the disconnect notifier being wired. |
+| Disconnect | The local connection is removed. Gateway notifies Room with the socket ID. |
 
 ## Quick start
 
@@ -376,7 +376,7 @@ Heartbeat:
 {"version":"1.0","request_id":"hb-001","type":"heartbeat","data":null}
 ```
 
-Heartbeat renews `user_status:<userId>` to a 30-second TTL. Send it before expiry; every 10 seconds is the current recommendation.
+Heartbeat renews expiring lobby status for 30 seconds and socket ownership for 24 hours. Persistent membership stays persistent.
 
 Heartbeat uses Redis `EXPIRE`, not `SET`: if the status key has already expired or was deleted, Redis reports no key to expire but no command error is returned, and Gateway still sends a successful heartbeat response. It does not recreate the status key.
 
@@ -402,7 +402,15 @@ Authentication failure and version mismatch still send their existing error pack
 
 ## TCP disconnect handling
 
-Each account has at most one active TCP game connection within a Gateway process. Authenticating a new connection atomically replaces and closes the old socket; this does not revoke either device's refresh-token session. Logout revokes only the matching login session and disconnects the current owner only when its session ID matches. Disconnect cleanup checks the connection generation, so a late disconnect from a replaced socket cannot remove its successor. TCP ownership is currently process-local (the supplied Compose configuration has one Gateway); multi-Gateway deployments need a shared ownership registry and cross-node close notification. Gateway disconnect cleanup remains local and does not currently call Room.
+TCP authentication requires Room.UserConnected to register ownership in Redis. A reconnect with a valid JWT returns room_id and instance_id in the auth response data when membership survives. For a previously joined match, send this frame with the returned IDs.
+
+```json
+{"version":"1.0","type":"game","request_id":"resume-1","data":{"type":"playerReconnect","room_id":"12345","instance_id":"match"}}
+```
+
+On an accepted reconnectResponse, replace local state with the snapshot and continue at your player's sequence + 1. Reconnection preserves the deadline. A first-time participant must use playerJoin. Waiting-room disconnects release the seat and transfer host ownership when needed.
+
+Each account has at most one active TCP game connection within a Gateway process. Authenticating a new connection atomically replaces and closes the old socket; this does not revoke either device's refresh-token session. Logout revokes only the matching login session and disconnects the current owner only when its session ID matches. Disconnect cleanup checks the connection generation, so a late disconnect from a replaced socket cannot remove its successor. TCP ownership is currently process-local (the supplied Compose configuration has one Gateway); multi-Gateway deployments need a shared ownership registry and cross-node close notification. Room stores the current socket ID in Redis and rejects stale disconnects.
 
 Disconnect behavior follows the user's current room/game state:
 
@@ -411,7 +419,7 @@ Disconnect behavior follows the user's current room/game state:
 - During a game, Room retains membership and game state, records the user as disconnected, and keeps the status persistent until game end.
 - At game end, disconnected members and their user-status keys are removed; connected members return to the waiting state. Repeating end-game cleanup leaves the resulting state unchanged.
 
-Room uses its existing Message ID idempotency service for the disconnect RPC. Redis read/write failures are returned as errors; they are not reported as successful cleanup. Room integration tests cover its disconnect RPC behavior. Gateway does not currently wire that RPC after migrating away from Redis Session credentials.
+Room uses its existing Message ID idempotency service for the disconnect RPC. Redis read/write failures are returned as errors; they are not reported as successful cleanup. Room integration tests cover its disconnect RPC behavior. Retries are bounded. A process crash or long outage can prevent delivery.
 
 ## Timeouts
 
@@ -465,7 +473,7 @@ HTTP handlers depend on small interfaces declared close to the consuming code. T
 
 Gateway connects to UserData at `userdata:26529` and Room at `room:26528` inside Compose.
 
-UserData RPCs are `UserRegistration` and `UserLogin`, defined in [`proto/user_info/login.proto`](proto/user_info/login.proto). Room RPCs are `GetRoomInfo`, `CreateRoom`, `JoinRoom`, `LeaveRoom`, `SetPreparation`, `StartGame`, `EndGame` and `UserDisconnected`, defined in [`proto/room/room_4_gateway.proto`](proto/room/room_4_gateway.proto). `UserDisconnected` exists in Room but is not wired to Gateway's TCP disconnect handler.
+UserData RPCs are `UserRegistration` and `UserLogin`, defined in [`proto/user_info/login.proto`](proto/user_info/login.proto). Room RPCs are `GetRoomInfo`, `CreateRoom`, `JoinRoom`, `LeaveRoom`, `SetPreparation`, `StartGame`, `EndGame`, `UserConnected` and `UserDisconnected`, defined in [`proto/room/room_4_gateway.proto`](proto/room/room_4_gateway.proto).
 
 ### Game server
 
@@ -501,7 +509,7 @@ Rooms have four seats. Only the host can start a `waiting` room, and it must hav
 
 | Key | Value | TTL |
 |---|---|---:|
-| `user_status:<userId>` | User ID and status JSON | Initially 30 seconds; heartbeat renews it |
+| `user_status:<userId>` | User ID and status JSON | Lobby TTL 30 seconds, persistent while in a room |
 | `room:<roomId>` | Room JSON | No expiration; deleted when the room becomes empty |
 | `message_id:<uuid>` | `uncompleted` / `processing` / `completed`; UserData and Room atomically claim as `processing` | 1 hour; processing preserves the TTL and completion resets it to 1 hour |
 | `message_id_lease:<uuid>` | UserData or Room owner token and `lease_until` timestamp | Same expiration as the reservation key; lease is 30 seconds |
@@ -511,7 +519,7 @@ Rooms have four seats. Only the host can start a `waiting` room, and it must hav
 User statuses include `in_lobby`, `in_room` and `in_game`; `in_lobby` is created after successful TCP authentication, not by HTTP login. Room status normally transitions between `waiting` and `in_game`; end-game cleanup also accepts `finished`, but normal game-end handling resets directly to `waiting`.
 
 
-TCP `auth` always writes `user_status` as `in_lobby`; it does not reconstruct existing room/game membership. Re-authenticating after reconnect can therefore leave `room:<roomId>` membership inconsistent with the overwritten user status. Similarly, `createRoom` does not check whether the user already belongs to a room before creating another room and replacing their status key.
+A live room membership survives socket replacement.
 
 ### UserData Message ID workflow
 
@@ -620,7 +628,7 @@ When all permits are occupied and the waiter limit is reached or its timeout exp
 
 ## Development and tests
 
-Run `python3 scripts/match_e2e.py` from the repository root with Docker Compose v2 or newer. The isolated six-service stack uses temporary MySQL and Redis storage and random loopback ports. Two clients play two consecutive five-second rounds over real HTTP and TCP connections. The script checks state broadcasts, automatic completion, ACK and cleanup, room reset and distinct instance IDs. It also verifies that the removed HTTP callback returns 404. Restrict the internal Room gRPC service to trusted callers.
+Run `python3 scripts/match_e2e.py` from the repository root with Docker Compose v2 or newer. The isolated six-service stack uses temporary MySQL and Redis storage and random loopback ports. Two clients play two consecutive five-second rounds and a third reconnect scenario over real HTTP and TCP connections. The script checks state broadcasts, automatic completion, ACK and cleanup, room reset and distinct instance IDs. It also verifies that the removed HTTP callback returns 404. Restrict the internal Room gRPC service to trusted callers.
 
 Go services are separate modules:
 
@@ -692,7 +700,7 @@ cd userData/userdata
 
 - The default Compose Redis has no password or TLS; HTTP and gRPC have no TLS/service authentication.
 - TCP connection state is held in one Gateway process's memory and is not shared across replicas.
-- TCP re-authentication resets user status to `in_lobby`, and repeated room creation can overwrite the user's current room status without removing the old room membership.
+- Repeated room creation can overwrite the current user status without removing an older membership.
 - Chat is not persisted.
 - Game completion is handed to Gateway over the bidirectional `GameService.Connect` stream; Gateway forwards it to Room's `EndGame` RPC and retries transient failures. Game uses GAME_MATCH_DURATION (default 60s), and completion replay is not durable across a Game process crash; see the Game Server section above.
 - Add request size and field validation, rate limiting, immediate JWT revocation and fine-grained authorization before production use.

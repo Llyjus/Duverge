@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log"
 	"time"
@@ -143,6 +144,11 @@ func (p *Processor) processUnauthenticated(msg protocol.Message) bool {
 		return false
 	}
 
+	if p.session.ResumeRoom != "" {
+		data, _ := json.Marshal(map[string]string{"room_id": p.session.ResumeRoom, "instance_id": p.session.ResumeInstance})
+		body, _ := json.Marshal(protocol.Packet{Version: protocol.Version, Type: "response", Success: true, Data: data})
+		return p.session.WriteMessage(body) == nil
+	}
 	if err := p.writer.Success(msg.RequestID); err != nil {
 		log.Printf("[TCP] failed to send authentication success response: %v", err)
 		return false

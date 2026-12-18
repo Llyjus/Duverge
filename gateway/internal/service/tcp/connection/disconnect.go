@@ -7,10 +7,9 @@ import (
 )
 
 // RoomDisconnectNotifier is the boundary for notifying Room that an
-// authenticated TCP session has disconnected. The current Room gRPC API does
-// not yet expose a matching user_id/session_id RPC.
+// authenticated socket has disconnected. The ID identifies one TCP connection.
 type RoomDisconnectNotifier interface {
-	NotifyUserDisconnected(ctx context.Context, userID string, sessionID string) error
+	NotifyUserDisconnected(ctx context.Context, userID string, connectionID string) error
 }
 
 type DisconnectHandler struct {
@@ -44,6 +43,9 @@ func (h *DisconnectHandler) Handle(session *Session) {
 		if !wasAuthenticated {
 			return
 		}
+		if current, ok := h.manager.Get(session.UserID); ok && current != session {
+			return
+		}
 		if h.roomNotifier == nil {
 			log.Printf("[TCP] Room disconnect notifier is not configured for user %s", session.UserID)
 			return
@@ -51,7 +53,7 @@ func (h *DisconnectHandler) Handle(session *Session) {
 
 		ctx, cancel := context.WithTimeout(context.Background(), h.notifyTimeout)
 		defer cancel()
-		if err := h.roomNotifier.NotifyUserDisconnected(ctx, session.UserID, session.SessionID); err != nil {
+		if err := h.roomNotifier.NotifyUserDisconnected(ctx, session.UserID, session.ConnectionID); err != nil {
 			log.Printf("[TCP] failed to notify Room about disconnected user %s: %v", session.UserID, err)
 		}
 	})

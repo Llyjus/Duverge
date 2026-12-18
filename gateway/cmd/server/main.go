@@ -127,10 +127,9 @@ func main() {
 	server.HttpServer(userDataClient, redisClient, roomClient, requestTimeout, tokenService, refreshTokens, manager, gameStream)
 
 	// Start the TCP server
-	// Room currently has no generated RPC that accepts both user_id and
-	// session_id for disconnect notifications; the connection layer exposes an
-	// interface so the RPC adapter can be wired when that API is available.
-	server.TcpServer(manager, redisClient, tcpTimeouts, nil, tokenService)
+	presence := room.Presence{Rooms: roomClient, Redis: redisClient}
+	manager.Claim = presence.Connected
+	server.TcpServer(manager, redisClient, tcpTimeouts, presence, tokenService)
 
 	<-quit
 	fmt.Println("Shutting down server...")

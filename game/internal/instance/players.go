@@ -86,3 +86,17 @@ func (i *GameInstance) snapshotPlayers() Update {
 	}{i.revision, i.endsAtMillis(), i.players})
 	return Update{i.revision, data, targets}
 }
+
+// Reconnect returns an authoritative snapshot without creating a player,
+// advancing the game clock or resetting the last accepted action sequence.
+func (i *GameInstance) Reconnect(gateway, user string) (Update, error) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	p, ok := i.players[user]
+	if !ok || gateway == "" || !i.acceptsInput() {
+		return Update{}, errors.New("no active player to resume")
+	}
+	p.Gateway = gateway
+	i.players[user] = p
+	return i.snapshotPlayers(), nil
+}

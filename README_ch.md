@@ -111,7 +111,7 @@ Duverge/
 | HTTP 路由 | JSON 或操作类型错误通常返回 400，受保护路由缺少有效凭据返回 401，请求超时返回 503。 |
 | 房间变更 | 同一幂等键对应不同请求时返回 409。Room RPC 错误通常返回 500。Game 创建失败返回 503，重试前应先确认房间状态。 |
 | TCP 消息 | Gateway 检查帧长度、版本和身份后再分发。协议错误返回错误响应帧。Game 拒绝操作时在操作回执中返回 `accepted=false` 和错误说明。 |
-| 断线 | Gateway 清理本机连接。是否通知 Room 取决于是否接入断线通知器。 |
+| 断线 | Gateway 清理本机连接。已认证连接会通过 UserDisconnected 通知 Room。 |
 
 ## 运行环境与启动
 
@@ -576,13 +576,13 @@ Gateway TCP 端口（容器内监听所有网卡，Compose 会将其发布到宿
 认证成功后 Gateway 会：
 
 1. 使用 Gateway Auth JWT Service 校验签名、算法、Issuer、Audience、`exp` 和必要 Claims；
-2. 从验证后的 JWT `sub` 取得 User ID，并将 TCP 连接注册到内存连接管理器；
-3. 以 best-effort 方式创建/覆盖 `user_status:<userId>`；Redis 在线状态不可用不改变已验证的身份；
+2. 从验证后的 JWT sub 取得身份，调用 Room.UserConnected 原子登记新连接并恢复有效的成员关系。
+3. Room 和 Redis 登记成功后才替换本地连接。登记失败时 TCP 认证失败，请稍后重试。
 4. 允许 heartbeat、chat、game 消息。
 
 认证失败不会绑定连接身份；已认证连接不能再次执行 auth 来切换 User ID。TCP 客户端继续使用既有 `data.token` 字段传 JWT，可选携带 `loginSessionId`。新 Access Token 的 JWT `jti` 会在 Redis 中映射到登录会话，因此迁移客户端时也可省略该字段；未在 Redis 登记的历史 JWT 仍可按旧方式认证。
 
-同一 Gateway 进程内，每个账户最多保留一个活动 TCP 游戏连接。新连接认证成功后会原子替换并关闭旧连接，但不会撤销任一设备的 Refresh Token 会话。登出只撤销对应登录会话，且仅当当前连接所有者正是该会话时才断开连接。旧连接迟到的断线清理会检查连接代次，不会移除新连接。当前连接所有权保存在单个 Gateway 进程内（Compose 仅配置一个 Gateway）；多 Gateway 部署需增加共享所有权注册表和跨节点关闭通知。
+同一 Gateway 进程内，每个账户最多保留一个活动 TCP 游戏连接。新连接认证成功后会原子替换并关闭旧连接，但不会撤销任一设备的 Refresh Token 会话。登出只撤销对应登录会话，且仅当当前连接所有者正是该会话时才断开连接。旧连接迟到的断线清理会检查连接代次，不会移除新连接。Redis 记录当前连接 ID，本地连接表负责关闭旧连接。跨 Gateway 主动关连接仍需单独实现。
 
 ### Heartbeat：`heartbeat`
 
@@ -607,7 +607,7 @@ Gateway TCP 端口（容器内监听所有网卡，Compose 会将其发布到宿
 }
 ```
 
-Heartbeat 只执行 Redis `EXPIRE user_status:<userId> 30`，不会改变用户状态字段。客户端应至少在 30 秒 TTL 到期前发送一次，推荐每 10 秒发送一次。
+心跳为有 TTL 的大厅状态续期 30 秒，保留房间和对局中的持久状态。正常环境推荐每 10 秒发送一次。
 
 Heartbeat 使用 Redis `EXPIRE` 而不是 `SET`：如果状态 key 已过期或被删除，Redis 返回“没有 key 可续期”但不产生命令错误，Gateway 仍会返回成功响应，也不会重新创建该 key。
 
@@ -756,22 +756,30 @@ go run ./cmd/game
 - 请求分发器把 chat 和 heartbeat 交给现有业务 handler；将 `game` 交给游戏消息处理器；未知消息类型仍返回现有错误响应。
 - 响应 writer 使用现有协议响应编码器和 `Session.WriteMessage`，保留 JSON 格式、长度前缀帧、写入 deadline 和串行写入行为。
 
-认证失败和版本不匹配仍发送原有错误包后关闭对应连接；普通消息错误仍保持连接。用户身份保存在各自的 `connection.Session` 中，不同连接的 Processor 不共享状态。`DisconnectHandler` 负责一次性本地清理；Room 通知接口仍是可选预留，目前组合入口未配置。
+认证失败和版本不匹配仍发送原有错误包后关闭对应连接；普通消息错误仍保持连接。用户身份保存在各自的 `connection.Session` 中，不同连接的 Processor 不共享状态。`DisconnectHandler` 负责一次性本地清理；已认证连接断开时调用 Room 通知接口。
 
 ## TCP 断线处理
 
-Gateway 的 TCP Read Loop 检测到 EOF、连接重置、读取 deadline 超时或其他不可恢复的读取错误时，会统一进入 Disconnect handler。同一连接只处理一次：从本地 ConnectionManager 移除并关闭 socket。Gateway 当前未配置 Room 断线通知 RPC，因此断线清理只更新 Gateway 本地连接映射。
+Gateway 的 TCP Read Loop 检测到 EOF、连接重置、读取 deadline 超时或其他不可恢复的读取错误时，会统一进入 Disconnect handler。同一连接只处理一次：从本地 ConnectionManager 移除并关闭 socket。Gateway 为已认证连接发送 UserDisconnected，携带独立连接 ID 和用于重试的消息 ID。
 
-JWT 的 `jti` 可作为未来 Room 断线通知的连接代次标识；启用该通知前，Room 现有基于 Redis Session 映射的检查需要同步迁移。
+同一个 JWT 重连也会分配新的连接 UUID。Room 在更新状态的事务内检查当前连接 UUID，迟到的旧断线通知不会清除新连接。登录会话 ID 仍用于退出登录。
+
+重连时先用有效 JWT 发送 auth。若仍在房间，成功响应的 data 包含 room_id 和 instance_id。若 instance_id 非空，已加入过该实例的玩家发送以下帧。
+
+```json
+{"version":"1.0","type":"game","request_id":"resume-1","data":{"type":"playerReconnect","room_id":"12345","instance_id":"match"}}
+```
+
+收到 reconnectResponse 且 accepted=true 后，用 state 覆盖本地快照，按 players 中自己的 sequence + 1 继续操作。截止时间保持不变。未加入过该局的成员先使用 playerJoin。若实例已经结束，请重新查询房间状态。
 
 断线后的处理取决于用户所在状态：
 
 - 用户不在房间或已被移出时，作为成功的空操作处理。
-- 用户在等待房间时，Room 在 Redis 事务中移除成员并删除其 `user_status:<user_id>`；房间变空后按现有规则删除房间。
+- 用户在等待房间时，Room 在 Redis 事务中移除成员和准备记录，必要时转移房主，并删除其 `user_status:<user_id>`；房间变空后按现有规则删除房间。
 - 用户正在游戏时，保留房间成员关系和游戏状态，将用户标记为 `disconnected`，并让状态持续到游戏结束。
 - 游戏结束时，移除断线成员及其用户状态；在线成员回到等待状态。重复执行结束清理不会改变已完成的状态。
 
-Room 断线 RPC 使用其现有 Message ID 幂等服务；Gateway 当前没有配置该 RPC。Room 集成测试覆盖该服务自身的断线清理流程。
+Room 对断线消息执行幂等校验。通知只在超时预算内有限重试，Gateway 进程崩溃或依赖长期不可用时不保证送达。
 
 ## Gateway 超时设置
 
@@ -876,6 +884,8 @@ Proto：[`proto/room/room_4_gateway.proto`](proto/room/room_4_gateway.proto)
 | `LeaveRoom` | 离开房间，空房间删除 |
 | `SetPreparation` | 设置/取消准备 |
 | `StartGame` | 所有成员准备后开始游戏，在 `room:<roomId>` 中记录新 `game_instance_id` 并返回该 ID |
+| `UserConnected` | 注册当前 TCP 连接，恢复有效的房间和对局关联 |
+| `UserDisconnected` | 校验连接 ID 后处理掉线 |
 | `EndGame` | 结束并清理房间；Game 完成通知携带当前 instance ID 和稳定的完成事件 ID |
 
 除只读的 `GetRoomInfo` 外，所有变更 RPC 请求都带有 `message_id`，并按 Redis 中的 `uncompleted`/`completed` 状态校验。详细流程和当前限制见 [Room Message ID 状态流程](#room-message-id-状态流程)。
@@ -902,7 +912,7 @@ Redis 默认无密码，开发环境地址为 `redis:6379`。下面的 key 是�
 
 类型：String
 首次创建 TTL：`30 seconds`
-Heartbeat：只刷新 TTL 到 `30 seconds`
+Heartbeat：只对已有 TTL 的状态续期，房间成员状态保持持久
 Room/Game 服务更新时：TTL 通常为 `0`（永久，直到业务显式覆盖或删除）
 
 当前 JSON 值：
@@ -928,7 +938,7 @@ Room/Game 服务更新时：TTL 通常为 `0`（永久，直到业务显式覆�
 注意：`in_lobby` 由 TCP `auth` 成功后创建，不是 HTTP 登录的副作用。Gateway heartbeat 不更新 `status`，只续期；Room 的创建、加入、离开、开始游戏和结束游戏负责更新状态 JSON。
 
 
-TCP `auth` 每次都会把 `user_status` 写成 `in_lobby`，不会从已有房间/游戏状态恢复成员关系；因此用户仍在 `room:<roomId>` 中时重连，可能造成房间成员列表与状态 key 不一致。`createRoom` 也不会先检查用户是否已在其他房间，重复创建会覆盖其状态 key，但不会移除旧房间中的成员记录。
+重复创建房间仍可能让用户状态与旧房间成员记录不一致。
 
 ### 房间
 
@@ -967,6 +977,7 @@ Room 使用 Redis `WATCH`/事务更新 `room:<roomId>` 和相关 `user_status:<u
 
 | Pattern | 类型 | TTL | 写入者 | 读取者 |
 |---|---|---:|---|---|
+| `session_account:<userId>` | session:连接 UUID | 24 小时，心跳续期 | Room/Gateway | Room/Gateway |
 | `user_status:<userId>` | JSON String | 创建时 30 秒；Room 更新后通常永久 | Gateway/Room | Gateway/Room |
 | `room:<roomId>` | JSON String | 永久 | Room | Gateway/Room |
 | `message_id:<uuid>` | String（`uncompleted` / `processing` / `completed`；UserData/Room 执行期间原子抢占为 `processing`） | 1 小时；processing 期间保留原 TTL，完成时重置为 1 小时 | Gateway 创建、UserData/Room 更新 | UserData/Room |
@@ -1154,7 +1165,7 @@ HTTP 登录签发令牌；只有随后 TCP `auth` 成功，Gateway 才创建 `in
 python3 scripts/match_e2e.py
 ```
 
-脚本构建 Gateway、Room、Game 和 UserData，启动独立 MySQL 和 Redis，使用随机本机端口和临时数据库。两名客户端通过 HTTP 注册、登录并使用真实 TCP 连接加入同一房间，连续玩两局，每局 5 秒。测试校验移动广播、旧 HTTP 结束接口返回 404、到时自动结束、Room 状态复位、Game 收到确认并清理实例，以及再次开局获得新实例 ID。Redis 只用于读取验证，不写入测试夹具。脚本退出时清理本次 Compose 项目。正常部署的默认对局时长仍为 60 秒。
+脚本构建 Gateway、Room、Game 和 UserData，启动独立 MySQL 和 Redis，使用随机本机端口和临时数据库。两名客户端通过 HTTP 注册、登录并使用真实 TCP 连接加入同一房间，先连续玩两局，再用第三局验证断线重连，每局 5 秒。最后验证等待房主转移、10 秒测试空闲超时和空房间清理。测试校验移动广播、旧 HTTP 结束接口返回 404、到时自动结束、Room 状态复位、Game 收到确认并清理实例，以及再次开局获得新实例 ID。Redis 只用于读取验证，不写入测试夹具。脚本退出时清理本次 Compose 项目。正常部署的默认对局时长仍为 60 秒。
 
 已移除 HTTP 结束回调。Game 通过双向流触发 Gateway 调用内部 Room.EndGame。请限制 Room 的 gRPC 端口 26528 仅供受信网络访问。
 
@@ -1266,7 +1277,7 @@ cd userData/userdata
 - gRPC 没有 TLS 或服务间认证；
 - TCP 连接管理器是单实例内存状态，Gateway 多副本时不会共享在线连接；
 - 同一用户的新 TCP 连接会覆盖本实例连接 map 中的旧连接引用；没有跨副本连接注册表；
-- TCP 重连会把用户状态重置为 `in_lobby`；重复创建房间也可能覆盖当前房间状态而保留旧房间成员记录；
+- 多 Gateway 之间尚未实现跨节点踢线。
 - 聊天消息目前不持久化；
 - Room chat 当前不检查发送者是否属于目标房间；
 - Room key 永久保存，只有空房间会删除；

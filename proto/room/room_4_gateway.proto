@@ -12,6 +12,7 @@ service RoomService {
   rpc SetPreparation(SetPreparationRequest) returns (SetPreparationResponse);
   rpc StartGame(StartGameRequest) returns (StartGameResponse);
   rpc EndGame(EndGameRequest) returns (EndGameResponse);
+  rpc UserConnected(UserConnectedRequest) returns (UserConnectedResponse);
   rpc UserDisconnected(UserDisconnectedRequest) returns (UserDisconnectedResponse);
 }
 
@@ -94,4 +95,16 @@ message UserDisconnectedRequest {
 
 message UserDisconnectedResponse {
   bool result = 1;
+}
+
+// Gateway assigns a fresh connection ID even when a login token is reused.
+// UserDisconnected.session_id carries this same socket identity.
+message UserConnectedRequest {
+  string user_id = 1;
+  string connection_id = 2;
+}
+
+message UserConnectedResponse {
+  string room_id = 1;
+  string game_instance_id = 2;
 }

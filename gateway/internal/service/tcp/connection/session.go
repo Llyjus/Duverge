@@ -17,20 +17,21 @@ type Timeouts struct {
 }
 
 type Session struct {
-	gameMu           sync.Mutex
-	gameInstance     string
-	gameRevision     uint64
-	gameQueue        [][]byte
-	Conn             net.Conn
-	UserID           string
-	SessionID        string
-	JWTID            string
-	DeviceID         string
-	GatewayID        string
-	ConnectionID     string
-	ConnectedAt      time.Time
-	OwnershipVersion uint64
-	AuthStatus       bool
+	ResumeRoom, ResumeInstance string
+	gameMu                     sync.Mutex
+	gameInstance               string
+	gameRevision               uint64
+	gameQueue                  [][]byte
+	Conn                       net.Conn
+	UserID                     string
+	SessionID                  string
+	JWTID                      string
+	DeviceID                   string
+	GatewayID                  string
+	ConnectionID               string
+	ConnectedAt                time.Time
+	OwnershipVersion           uint64
+	AuthStatus                 bool
 
 	// Add a mutex to prevent concurrent writes to the connection
 	// and ensure thread safety.

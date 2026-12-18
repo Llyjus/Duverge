@@ -322,6 +322,10 @@ func matches(q *gamev1.GatewayMessage, r *gamev1.GameMessage) bool {
 	if v := q.GetGameControl(); v != nil {
 		return r.GetInstanceStatus() != nil && v.InstanceId == r.GetInstanceStatus().InstanceId
 	}
+	if v := q.GetPlayerReconnect(); v != nil {
+		a := r.GetJoinResponse()
+		return a != nil && a.InstanceId == v.InstanceId && a.UserId == v.UserId
+	}
 	if v := q.GetPlayerJoin(); v != nil {
 		a := r.GetJoinResponse()
 		return a != nil && a.InstanceId == v.InstanceId && a.UserId == v.UserId
@@ -340,6 +344,14 @@ func (c *Client) Player(ctx context.Context, join *gamev1.PlayerJoin, action *ga
 	} else {
 		msg.Body = &gamev1.GatewayMessage_PlayerAction{PlayerAction: action}
 	}
+	_, err := c.exchange(ctx, msg, deliver)
+	return err
+}
+
+func (c *Client) Reconnect(ctx context.Context, user, id string, deliver func(*gamev1.GameMessage)) error {
+	msg := c.baseMessage()
+	msg.RequestId = uuid.NewString()
+	msg.Body = &gamev1.GatewayMessage_PlayerReconnect{PlayerReconnect: &gamev1.PlayerReconnect{UserId: user, InstanceId: id}}
 	_, err := c.exchange(ctx, msg, deliver)
 	return err
 }

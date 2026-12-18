@@ -3,6 +3,7 @@ package connection
 import (
 	"context"
 	"gateway/internal/service/tcp/protocol"
+	"hash/crc32"
 	"os"
 	"sync"
 	"time"
@@ -11,6 +12,8 @@ import (
 )
 
 type ConnectionManager struct {
+	Claim       func(context.Context, string, string) (string, string, error)
+	claimLocks  [128]sync.Mutex
 	Game        func(context.Context, *Session, protocol.Message) error
 	mu          sync.RWMutex
 	sessions    map[string]*Session
@@ -107,4 +110,22 @@ func (cm *ConnectionManager) DisconnectSession(userID, sessionID string) bool {
 	cm.mu.Unlock()
 	_ = session.Close()
 	return true
+}
+
+// Register serializes the Redis claim and local socket replacement for a
+// user without holding the connection map mutex during network I/O.
+func (cm *ConnectionManager) Register(ctx context.Context, s *Session) error {
+	lock := &cm.claimLocks[crc32.ChecksumIEEE([]byte(s.UserID))%uint32(len(cm.claimLocks))]
+	lock.Lock()
+	defer lock.Unlock()
+	if cm.Claim != nil {
+		room, match, err := cm.Claim(ctx, s.UserID, s.ConnectionID)
+		if err != nil {
+			return err
+		}
+		s.ResumeRoom, s.ResumeInstance = room, match
+	}
+	s.AuthStatus = true
+	cm.Replace(s)
+	return nil
 }

@@ -47,7 +47,7 @@ func TestDisconnectRemovesAuthenticatedSessionAndNotifiesRoomOnce(t *testing.T) 
 	if notifier.calls != 1 {
 		t.Fatalf("Room notification calls = %d, want 1", notifier.calls)
 	}
-	if notifier.userID != "user-123" || notifier.sessionID != "session-456" {
+	if notifier.userID != "user-123" || notifier.sessionID != session.ConnectionID {
 		t.Fatalf("Room notification IDs = (%q, %q), want (user-123, session-456)", notifier.userID, notifier.sessionID)
 	}
 	if _, err := peerConn.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {

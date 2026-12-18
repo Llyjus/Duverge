@@ -10,7 +10,19 @@ func (h *GameHandler) player(s *GatewayStream, m *pb.GatewayMessage) error {
 	reply := &pb.GameMessage{RequestId: m.RequestId, ProtocolVersion: m.ProtocolVersion, SentAt: timestamppb.Now()}
 	var update instance.Update
 	var id string
-	if j := m.GetPlayerJoin(); j != nil {
+	if resume := m.GetPlayerReconnect(); resume != nil {
+		id = resume.InstanceId
+		i, err := h.instances.GetInstance(id)
+		if err == nil {
+			update, err = i.Reconnect(s.gatewayID, resume.UserId)
+		}
+		r := &pb.JoinResponse{InstanceId: id, UserId: resume.UserId, Accepted: err == nil, InitialState: update.State}
+		if err != nil {
+			r.ErrorCode = pb.ErrorCode_ERROR_CODE_FAILED_PRECONDITION
+			r.ErrorMessage = err.Error()
+		}
+		reply.Body = &pb.GameMessage_JoinResponse{JoinResponse: r}
+	} else if j := m.GetPlayerJoin(); j != nil {
 		id = j.InstanceId
 		i, err := h.instances.GetInstance(id)
 		if err == nil {

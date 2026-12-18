@@ -198,8 +198,8 @@ func TestDisconnectHandlerNotifiesAuthenticatedSessionOnlyOnce(t *testing.T) {
 	var calls int
 	handler := connection.NewDisconnectHandler(manager, disconnectNotifierFunc(func(ctx context.Context, userID, sessionID string) error {
 		calls++
-		if userID != session.UserID || sessionID != session.SessionID {
-			t.Errorf("notification identity = (%q, %q), want (%q, %q)", userID, sessionID, session.UserID, session.SessionID)
+		if userID != session.UserID || sessionID != session.ConnectionID {
+			t.Errorf("notification identity = (%q, %q), want (%q, %q)", userID, sessionID, session.UserID, session.ConnectionID)
 		}
 		if _, ok := ctx.Deadline(); !ok {
 			t.Error("notification context has no timeout deadline")

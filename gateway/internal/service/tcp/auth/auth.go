@@ -79,23 +79,26 @@ func Authenticate(
 	}
 
 	// Create user status in Redis
-	if err := authservice.UserStatusCreation(
-		redisClient,
-		ctx,
-		userID,
-	); err != nil {
-		// Online status is a Redis-backed business side effect, not an identity
-		// credential. A valid JWT still authenticates when Redis is unavailable.
-		log.Printf("[TCP] could not initialize online status after JWT authentication: %v", err)
-	}
+	if manager.Claim == nil {
+		if err := authservice.UserStatusCreation(
+			redisClient,
+			ctx,
+			userID,
+		); err != nil {
+			// Online status is a Redis-backed business side effect, not an identity
+			// credential. A valid JWT still authenticates when Redis is unavailable.
+			log.Printf("[TCP] could not initialize online status after JWT authentication: %v", err)
+		}
 
+	}
 	// Bind the verified JWT identity and register the authenticated connection.
 	session.UserID = userID
 	session.SessionID = loginSession.SessionID
 	session.DeviceID = loginSession.DeviceID
 	session.JWTID = claims.ID
-	session.AuthStatus = true
-	manager.Replace(session)
+	if err := manager.Register(ctx, session); err != nil {
+		return fmt.Errorf("%w: presence registration failed: %v", protocol.ErrInternal, err)
+	}
 
 	return nil
 }

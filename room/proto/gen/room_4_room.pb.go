@@ -861,6 +861,112 @@ func (x *UserDisconnectedResponse) GetResult() bool {
 	return false
 }
 
+// Gateway assigns a fresh connection ID even when a login token is reused.
+// UserDisconnected.session_id carries this same socket identity.
+type UserConnectedRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	UserId        string                 `protobuf:"bytes,1,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
+	ConnectionId  string                 `protobuf:"bytes,2,opt,name=connection_id,json=connectionId,proto3" json:"connection_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UserConnectedRequest) Reset() {
+	*x = UserConnectedRequest{}
+	mi := &file_proto_room_room_4_room_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UserConnectedRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UserConnectedRequest) ProtoMessage() {}
+
+func (x *UserConnectedRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_room_room_4_room_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UserConnectedRequest.ProtoReflect.Descriptor instead.
+func (*UserConnectedRequest) Descriptor() ([]byte, []int) {
+	return file_proto_room_room_4_room_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *UserConnectedRequest) GetUserId() string {
+	if x != nil {
+		return x.UserId
+	}
+	return ""
+}
+
+func (x *UserConnectedRequest) GetConnectionId() string {
+	if x != nil {
+		return x.ConnectionId
+	}
+	return ""
+}
+
+type UserConnectedResponse struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	RoomId         string                 `protobuf:"bytes,1,opt,name=room_id,json=roomId,proto3" json:"room_id,omitempty"`
+	GameInstanceId string                 `protobuf:"bytes,2,opt,name=game_instance_id,json=gameInstanceId,proto3" json:"game_instance_id,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *UserConnectedResponse) Reset() {
+	*x = UserConnectedResponse{}
+	mi := &file_proto_room_room_4_room_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UserConnectedResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UserConnectedResponse) ProtoMessage() {}
+
+func (x *UserConnectedResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_room_room_4_room_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UserConnectedResponse.ProtoReflect.Descriptor instead.
+func (*UserConnectedResponse) Descriptor() ([]byte, []int) {
+	return file_proto_room_room_4_room_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *UserConnectedResponse) GetRoomId() string {
+	if x != nil {
+		return x.RoomId
+	}
+	return ""
+}
+
+func (x *UserConnectedResponse) GetGameInstanceId() string {
+	if x != nil {
+		return x.GameInstanceId
+	}
+	return ""
+}
+
 var File_proto_room_room_4_room_proto protoreflect.FileDescriptor
 
 const file_proto_room_room_4_room_proto_rawDesc = "" +
@@ -922,7 +1028,13 @@ const file_proto_room_room_4_room_proto_rawDesc = "" +
 	"\n" +
 	"session_id\x18\x03 \x01(\tR\tsessionId\"2\n" +
 	"\x18UserDisconnectedResponse\x12\x16\n" +
-	"\x06result\x18\x01 \x01(\bR\x06result2\xa1\x04\n" +
+	"\x06result\x18\x01 \x01(\bR\x06result\"T\n" +
+	"\x14UserConnectedRequest\x12\x17\n" +
+	"\auser_id\x18\x01 \x01(\tR\x06userId\x12#\n" +
+	"\rconnection_id\x18\x02 \x01(\tR\fconnectionId\"Z\n" +
+	"\x15UserConnectedResponse\x12\x17\n" +
+	"\aroom_id\x18\x01 \x01(\tR\x06roomId\x12(\n" +
+	"\x10game_instance_id\x18\x02 \x01(\tR\x0egameInstanceId2\xeb\x04\n" +
 	"\vRoomService\x12B\n" +
 	"\vGetRoomInfo\x12\x18.room.GetRoomInfoRequest\x1a\x19.room.GetRoomInfoResponse\x12?\n" +
 	"\n" +
@@ -931,7 +1043,8 @@ const file_proto_room_room_4_room_proto_rawDesc = "" +
 	"\tLeaveRoom\x12\x16.room.LeaveRoomRequest\x1a\x17.room.LeaveRoomResponse\x12K\n" +
 	"\x0eSetPreparation\x12\x1b.room.SetPreparationRequest\x1a\x1c.room.SetPreparationResponse\x12<\n" +
 	"\tStartGame\x12\x16.room.StartGameRequest\x1a\x17.room.StartGameResponse\x126\n" +
-	"\aEndGame\x12\x14.room.EndGameRequest\x1a\x15.room.EndGameResponse\x12Q\n" +
+	"\aEndGame\x12\x14.room.EndGameRequest\x1a\x15.room.EndGameResponse\x12H\n" +
+	"\rUserConnected\x12\x1a.room.UserConnectedRequest\x1a\x1b.room.UserConnectedResponse\x12Q\n" +
 	"\x10UserDisconnected\x12\x1d.room.UserDisconnectedRequest\x1a\x1e.room.UserDisconnectedResponseB\x10Z\x0eroom/proto/genb\x06proto3"
 
 var (
@@ -946,7 +1059,7 @@ func file_proto_room_room_4_room_proto_rawDescGZIP() []byte {
 	return file_proto_room_room_4_room_proto_rawDescData
 }
 
-var file_proto_room_room_4_room_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
+var file_proto_room_room_4_room_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
 var file_proto_room_room_4_room_proto_goTypes = []any{
 	(*GetRoomInfoRequest)(nil),       // 0: room.GetRoomInfoRequest
 	(*GetRoomInfoResponse)(nil),      // 1: room.GetRoomInfoResponse
@@ -964,6 +1077,8 @@ var file_proto_room_room_4_room_proto_goTypes = []any{
 	(*EndGameResponse)(nil),          // 13: room.EndGameResponse
 	(*UserDisconnectedRequest)(nil),  // 14: room.UserDisconnectedRequest
 	(*UserDisconnectedResponse)(nil), // 15: room.UserDisconnectedResponse
+	(*UserConnectedRequest)(nil),     // 16: room.UserConnectedRequest
+	(*UserConnectedResponse)(nil),    // 17: room.UserConnectedResponse
 }
 var file_proto_room_room_4_room_proto_depIdxs = []int32{
 	0,  // 0: room.RoomService.GetRoomInfo:input_type -> room.GetRoomInfoRequest
@@ -973,17 +1088,19 @@ var file_proto_room_room_4_room_proto_depIdxs = []int32{
 	8,  // 4: room.RoomService.SetPreparation:input_type -> room.SetPreparationRequest
 	10, // 5: room.RoomService.StartGame:input_type -> room.StartGameRequest
 	12, // 6: room.RoomService.EndGame:input_type -> room.EndGameRequest
-	14, // 7: room.RoomService.UserDisconnected:input_type -> room.UserDisconnectedRequest
-	1,  // 8: room.RoomService.GetRoomInfo:output_type -> room.GetRoomInfoResponse
-	3,  // 9: room.RoomService.CreateRoom:output_type -> room.CreateRoomResponse
-	5,  // 10: room.RoomService.JoinRoom:output_type -> room.JoinRoomResponse
-	7,  // 11: room.RoomService.LeaveRoom:output_type -> room.LeaveRoomResponse
-	9,  // 12: room.RoomService.SetPreparation:output_type -> room.SetPreparationResponse
-	11, // 13: room.RoomService.StartGame:output_type -> room.StartGameResponse
-	13, // 14: room.RoomService.EndGame:output_type -> room.EndGameResponse
-	15, // 15: room.RoomService.UserDisconnected:output_type -> room.UserDisconnectedResponse
-	8,  // [8:16] is the sub-list for method output_type
-	0,  // [0:8] is the sub-list for method input_type
+	16, // 7: room.RoomService.UserConnected:input_type -> room.UserConnectedRequest
+	14, // 8: room.RoomService.UserDisconnected:input_type -> room.UserDisconnectedRequest
+	1,  // 9: room.RoomService.GetRoomInfo:output_type -> room.GetRoomInfoResponse
+	3,  // 10: room.RoomService.CreateRoom:output_type -> room.CreateRoomResponse
+	5,  // 11: room.RoomService.JoinRoom:output_type -> room.JoinRoomResponse
+	7,  // 12: room.RoomService.LeaveRoom:output_type -> room.LeaveRoomResponse
+	9,  // 13: room.RoomService.SetPreparation:output_type -> room.SetPreparationResponse
+	11, // 14: room.RoomService.StartGame:output_type -> room.StartGameResponse
+	13, // 15: room.RoomService.EndGame:output_type -> room.EndGameResponse
+	17, // 16: room.RoomService.UserConnected:output_type -> room.UserConnectedResponse
+	15, // 17: room.RoomService.UserDisconnected:output_type -> room.UserDisconnectedResponse
+	9,  // [9:18] is the sub-list for method output_type
+	0,  // [0:9] is the sub-list for method input_type
 	0,  // [0:0] is the sub-list for extension type_name
 	0,  // [0:0] is the sub-list for extension extendee
 	0,  // [0:0] is the sub-list for field type_name
@@ -1000,7 +1117,7 @@ func file_proto_room_room_4_room_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_room_room_4_room_proto_rawDesc), len(file_proto_room_room_4_room_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   16,
+			NumMessages:   18,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -125,6 +125,10 @@ func RemoveDisconnectedUser(ctx context.Context, client *redis.Client, roomID, u
 			return err
 		}
 		room.DisconnectedUserIDs = removeID(room.DisconnectedUserIDs, userID)
+		room.Prepared = removeID(room.Prepared, userID)
+		if room.HosterID == userID && len(room.UserIDs) > 0 {
+			room.HosterID = room.UserIDs[0]
+		}
 		newRoomJSON, err := json.Marshal(room)
 		if err != nil {
 			return err
