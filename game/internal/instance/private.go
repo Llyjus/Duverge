@@ -7,6 +7,7 @@ import (
 	"game/internal/player"
 	"game/internal/recruitment"
 	"game/internal/scheduler"
+	"game/internal/survival"
 	"game/internal/visibility"
 	"maps"
 	"math"
@@ -19,6 +20,7 @@ type Wallet struct {
 	Recruitment recruitment.Account
 }
 type privateState struct {
+	Life        map[string]life
 	Exploration map[string]exploration.State
 	Rules       config.Rules
 	Wallets     map[string]Wallet
@@ -27,9 +29,10 @@ type privateState struct {
 }
 
 func newPrivate(r config.Rules) privateState {
-	return privateState{Exploration: make(map[string]exploration.State), Rules: r, Wallets: map[string]Wallet{}, Grants: visibility.Grants{}}
+	return privateState{Life: map[string]life{}, Exploration: make(map[string]exploration.State), Rules: r, Wallets: map[string]Wallet{}, Grants: visibility.Grants{}}
 }
 func (p privateState) clone() privateState {
+	p.Life = maps.Clone(p.Life)
 	p.Exploration = maps.Clone(p.Exploration) // States are copied before mutation.
 	p.Wallets = maps.Clone(p.Wallets)
 	p.Grants = maps.Clone(p.Grants)
@@ -40,7 +43,7 @@ const incomePrefix = "game/recruitment/"
 const expiryPrefix = "game/visibility/"
 
 func reserved(id string) bool {
-	return strings.HasPrefix(id, explorationPrefix) || strings.HasPrefix(id, incomePrefix) || strings.HasPrefix(id, expiryPrefix)
+	return strings.HasPrefix(id, waterPrefix) || strings.HasPrefix(id, explorationPrefix) || strings.HasPrefix(id, incomePrefix) || strings.HasPrefix(id, expiryPrefix)
 }
 
 func (i *GameInstance) initWallet(user string, now time.Time) error {
@@ -51,7 +54,10 @@ func (i *GameInstance) initWallet(user string, now time.Time) error {
 		if start.IsZero() {
 			start = now
 		}
-		cycles := max(0, int64(now.Sub(start)/r.Interval))
+		cycles := max(0, int64(min(now.Sub(start), survival.GracePeriod)/r.Interval))
+		if r.InitialFood == 0 {
+			cycles = 0
+		}
 		if cycles > 0 {
 			if err := w.Recruitment.Credit(cycles); err != nil {
 				return err
@@ -76,6 +82,9 @@ func (i *GameInstance) Wallet(user string) (Wallet, bool) {
 // Settle exactly the cycles due at the command's clock sample, including
 // the boundary. The scheduler and wallet are committed together.
 func (i *GameInstance) settle(user string, now time.Time) error {
+	if d := i.private.Life[user].Deadline; !d.IsZero() && now.After(d) {
+		now = d
+	}
 	id := incomePrefix + user
 	t, ok := i.tasks.Get(id)
 	if !ok || t.Paused || now.Before(t.Due) {
@@ -109,10 +118,7 @@ func (i *GameInstance) transact(user string, now time.Time, edit func(time.Time)
 	p, s := i.players[user], i.gameplay[user]
 	revision := i.revision
 	known := i.knowledge[user]
-	err := i.settle(user, now)
-	if err == nil {
-		err = i.settleExploration(user, now)
-	}
+	err := i.settleLife(user, now)
 	if err == nil {
 		err = edit(now)
 	}
@@ -147,13 +153,13 @@ func (i *GameInstance) commitPrivate() error {
 	return nil
 }
 func (i *GameInstance) ApplyResources(user string, changes ...economy.Change) error {
-	return i.privateEdit(user, func(time.Time) error {
+	return i.privateEdit(user, func(now time.Time) error {
 		w := i.private.Wallets[user]
 		if err := w.Resources.Apply(changes...); err != nil {
 			return err
 		}
 		i.private.Wallets[user] = w
-		return nil
+		return i.syncFood(user, now)
 	})
 }
 func (i *GameInstance) SetRecruitmentAmount(user string, amount int64) error {
@@ -174,10 +180,10 @@ func (i *GameInstance) SetRecruitmentInterval(user string, d time.Duration) erro
 	return i.privateEdit(user, func(now time.Time) error { return i.tasks.UpdateInterval(incomePrefix+user, d, now) })
 }
 func (i *GameInstance) PauseRecruitment(user string) error {
-	return i.privateEdit(user, func(now time.Time) error { return i.tasks.Pause(incomePrefix+user, now) })
+	return i.holdRecruitment(user, true)
 }
 func (i *GameInstance) ResumeRecruitment(user string) error {
-	return i.privateEdit(user, func(now time.Time) error { return i.tasks.Resume(incomePrefix+user, now) })
+	return i.holdRecruitment(user, false)
 }
 func (i *GameInstance) Recruit(gateway, user string, seq uint64, data []byte) (Update, error) {
 	r, err := recruitment.Parse(data)
@@ -254,6 +260,7 @@ func (i *GameInstance) Revoke(viewer, target string, source visibility.Source) e
 }
 func (i *GameInstance) stopPlayer(user string) {
 	_ = i.tasks.Cancel(explorationPrefix + user)
+	_ = i.tasks.Cancel(waterPrefix + user)
 	delete(i.private.Exploration, user)
 	_ = i.tasks.Cancel(incomePrefix + user)
 	for key, g := range i.private.Grants {
@@ -266,6 +273,7 @@ func (i *GameInstance) stopPlayer(user string) {
 func (i *GameInstance) restorePrivate(saved *privateState, defaults config.Rules, now time.Time) error {
 	if saved == nil {
 		i.private = newPrivate(defaults)
+		i.private.Life = nil
 		i.private.Exploration = nil
 		for user := range i.players {
 			if err := i.initWallet(user, now); err != nil {
@@ -281,6 +289,9 @@ func (i *GameInstance) restorePrivate(saved *privateState, defaults config.Rules
 	}
 	expected := map[string]bool{}
 	if err := i.restoreExploration(now, expected); err != nil {
+		return err
+	}
+	if err := i.restoreLife(now, expected); err != nil {
 		return err
 	}
 	for user := range i.players {

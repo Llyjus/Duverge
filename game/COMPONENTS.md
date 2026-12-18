@@ -145,5 +145,15 @@ V1 增加 Private，保存规则、钱包、授权和私有版本，周期进度
 - 默认随机模式从全部合法边界格中等概率选一个，已发现和未知格同权。手动模式只处理一格。定向探索按相对坐标与终点的曼哈顿距离选择最近候选，同距随机，允许指定地图以外的方向。目标失效时重新选取，禁止通过操作直接修改迷雾。停止渡河权限不会撤销以前侦查过的对岸地块。
 - 切换模式和目标保持原截止时间。人口或倍率变化调用 Scheduler.UpdateInterval，保留完成比例。没有探索人口或候选格时冻结剩余时间，恢复时不补发停顿期间的探索次数。断线期间继续，淘汰时取消。计时到期和操作同时发生时先完成原目标。迟到的唤醒按原截止时间逐格处理。
 - Checkpoint 的 Private.Exploration 保存当前目标、定向终点、倍率和随机数状态，Tasks 保留截止时间和暂停进度。地图、序号、角色及探索任务同步提交，失败一起回滚。旧存档的活跃玩家在恢复时初始化随机探索。内存模式不新增局内 Redis 操作。
-- Game 和 Gateway 复用私有订阅。explorationUpdate 使用独立去重记录，仅状态改变、首次加入和重连时推送。可用 GetExplorationProgress、GetExplorationInterval 和 GetExplorationEfficiency 查询。阶段 4D 将通过 famine 来源接入缺水惩罚。
+- Game 和 Gateway 复用私有订阅。explorationUpdate 使用独立去重记录，仅状态改变、首次加入和重连时推送。可用 GetExplorationProgress、GetExplorationInterval 和 GetExplorationEfficiency 查询。阶段 4D 保留 famine 来源，供饥荒状态统一管理。
 - 在 game 目录运行 `go test -race -count=10 -run Phase4C ./...`。在 gateway 目录运行 `go test -race -run TestRecruitmentStream ./test/integration_test`。仓库根目录的 `python3 scripts/match_e2e.py --recruitment` 验证两名玩家的订阅和实际手动探索。
+
+## 阶段 4D 水源与饥荒
+
+- 地图按 world.Config.SeaPercent 生成海水，默认值为 50。每个出生点的一处可达淡水不参与抽取。旧配置的零值保留原地图水域。水质与渡河权限相互独立。
+- 首次实际侦查到的淡水锁定为个人取水点。已发现的情报和海水均不触发。旧存档缺少侦查顺序，按行优先选取当前已侦查的第一处淡水。
+- assignWater 复用操作序号，只接收角色本地编号。玩家主动绑定一名空闲生产人员，不能撤回、移除或改派。同一淡水可供不同玩家各自绑定。基地到水源的路径中断不影响供水。
+- 从创建对局起 180 秒内必须开始取水。正常供水后，原格被迷雾直接覆盖会使人员被困，重新开始 180 秒倒计时。重复覆盖、重新登录或他人侦查均不重置计时。本人重新侦查原格后自动复工。被困者仍计入人口，周期性粮耗由后续生产系统结算。
+- game/water/<user> 为一次性任务。同一时间先完成探索，再发放到期招募点，最后处理缺水。缺水和粮食为零分别记录。任一原因存在时暂停招募点增长、探索速度减半，保留原周期进度和已有点数。Permissions 为后续战斗系统提供进攻、防守、争夺权限。
+- Private.Life 与任务、角色、迷雾在同一检查点提交。恢复时重建取水绑定。内存模式无需新增 Redis 读写。订阅者在加入、重连和状态变化时收到个人 survivalUpdate。外部授权 WaterStatus 和 Famine 只允许查看状态及原因，不含位置、人员编号或截止时间。
+- 在 game 目录运行 `go test -race -run Phase4D ./...`。在 gateway 目录运行 `go test -race -run 'Phase4D|RecruitmentStream' ./test/integration_test`。在仓库根目录运行 `python3 scripts/match_e2e.py --recruitment` 验证跨服务私发及重连。

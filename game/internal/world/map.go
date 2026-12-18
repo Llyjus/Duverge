@@ -6,6 +6,7 @@ import (
 	"game/internal/maptheme"
 	"game/internal/tile"
 	"game/internal/traversal"
+	"maps"
 	"slices"
 )
 
@@ -15,29 +16,35 @@ var (
 )
 
 type Config struct {
+	SeaPercent                                     int `json:",omitempty"`
 	CropPercent, MinePercent                       int
 	Width, Height, MinBaseDistance, ResourceRadius int
 	OriginOre, CrystalOre                          int64
 }
 
 func DefaultConfig() Config {
-	return Config{CropPercent: 5, MinePercent: 8, Width: 21, Height: 21, MinBaseDistance: 8, ResourceRadius: 4, OriginOre: 100, CrystalOre: 100}
+	return Config{SeaPercent: 50, CropPercent: 5, MinePercent: 8, Width: 21, Height: 21, MinBaseDistance: 8, ResourceRadius: 4, OriginOre: 100, CrystalOre: 100}
 }
 func (c Config) Valid() bool {
 	// Each corner requires a one-cell margin. Bound allocations before multiplying.
-	return c.Width >= 11 && c.Height >= 11 && c.Width <= 1024 && c.Height <= 1024 &&
+	return c.SeaPercent >= 0 && c.SeaPercent <= 100 && c.Width >= 11 && c.Height >= 11 && c.Width <= 1024 && c.Height <= 1024 &&
 		c.MinBaseDistance >= 8 && min(c.Width, c.Height)-3 >= c.MinBaseDistance &&
 		c.ResourceRadius >= 1 && c.OriginOre > 0 && c.CrystalOre > 0 &&
 		c.CropPercent >= 0 && c.MinePercent >= 0 && c.CropPercent <= 100 && c.MinePercent <= 100-c.CropPercent
 }
 
+type WaterBinding struct {
+	Position tile.Position
+	Worker   tile.Worker
+}
 type Map struct {
-	Seed        int64
-	Theme       maptheme.ID
-	Config      Config
-	Bases       [4]tile.Position
-	Tiles       []tile.Tile
-	Permissions traversal.Permissions
+	WaterWorkers map[string]WaterBinding `json:",omitempty"`
+	Seed         int64
+	Theme        maptheme.ID
+	Config       Config
+	Bases        [4]tile.Position
+	Tiles        []tile.Tile
+	Permissions  traversal.Permissions
 }
 
 func (m *Map) Clone() *Map {
@@ -45,6 +52,7 @@ func (m *Map) Clone() *Map {
 		return nil
 	}
 	out := *m
+	out.WaterWorkers = maps.Clone(m.WaterWorkers)
 	out.Tiles = slices.Clone(m.Tiles)
 	out.Permissions = m.Permissions.Clone()
 	return &out
@@ -98,13 +106,16 @@ func (m *Map) reachable(rules traversal.Permissions, player string, start tile.P
 }
 
 func workplace(t tile.Tile) bool {
-	return t.Terrain == tile.Water || t.InfiniteCrop || t.Mine.OriginOre > 0 || t.Mine.CrystalOre > 0
+	if t.Terrain == tile.Water {
+		return t.IsFreshWater()
+	}
+	return t.InfiniteCrop || t.Mine.OriginOre > 0 || t.Mine.CrystalOre > 0
 }
 
 // Assign records occupancy only. The caller checks the player's route and roster.
 func (m *Map) Assign(p tile.Position, c character.Instance) error {
 	t, ok := m.At(p)
-	if !ok || c.Validate() != nil || c.Status != character.Idle || t.Occupant.CharacterID != "" || !m.Permissions.CanUse(c.OwnerID, t.Terrain) {
+	if !ok || c.Validate() != nil || c.Status != character.Idle || !t.IsFreshWater() && t.Occupant.CharacterID != "" || !m.Permissions.CanUse(c.OwnerID, t.Terrain) {
 		return ErrAssignment
 	}
 	bound := t.Terrain == tile.Water
@@ -116,7 +127,20 @@ func (m *Map) Assign(p tile.Position, c character.Instance) error {
 			return ErrAssignment
 		}
 	}
-	m.Tiles[m.index(p)].Occupant = tile.Worker{OwnerID: c.OwnerID, CharacterID: c.ID, Profession: c.Template.Profession, WaterBound: bound}
+	for owner, binding := range m.WaterWorkers {
+		if binding.Worker.CharacterID == c.ID || bound && owner == c.OwnerID {
+			return ErrAssignment
+		}
+	}
+	w := tile.Worker{OwnerID: c.OwnerID, CharacterID: c.ID, Profession: c.Template.Profession, WaterBound: bound}
+	if bound {
+		if m.WaterWorkers == nil {
+			m.WaterWorkers = make(map[string]WaterBinding)
+		}
+		m.WaterWorkers[c.OwnerID] = WaterBinding{Position: p, Worker: w}
+	} else {
+		m.Tiles[m.index(p)].Occupant = w
+	}
 	return nil
 }
 func (m *Map) Recall(p tile.Position, id string) error {
@@ -126,4 +150,17 @@ func (m *Map) Recall(p tile.Position, id string) error {
 	}
 	m.Tiles[m.index(p)].Occupant = tile.Worker{}
 	return nil
+}
+
+// WaterWorker also reads single-occupant water from older checkpoints.
+func (m *Map) WaterWorker(owner string) (tile.Position, tile.Worker, bool) {
+	if binding, ok := m.WaterWorkers[owner]; ok {
+		return binding.Position, binding.Worker, true
+	}
+	for i, t := range m.Tiles {
+		if t.Occupant.WaterBound && t.Occupant.OwnerID == owner {
+			return tile.Position{X: i % m.Config.Width, Y: i / m.Config.Width}, t.Occupant, true
+		}
+	}
+	return tile.Position{}, tile.Worker{}, false
 }

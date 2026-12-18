@@ -186,10 +186,12 @@ func (i *GameInstance) step(replayPending bool) (wake time.Time, complete bool, 
 	}
 	before := i.tasks.Snapshot()
 	original := i.private.clone()
+	rosters := maps.Clone(i.gameplay)
 	known := maps.Clone(i.knowledge)
 	changed := false
 	previous := make(map[string]TaskResult)
 	rollback := func() {
+		i.gameplay = rosters
 		i.knowledge = known
 		i.private = original
 		i.tasks, _ = scheduler.Restore(before)
@@ -211,6 +213,14 @@ func (i *GameInstance) step(replayPending bool) (wake time.Time, complete bool, 
 		task := due[0]
 		if strings.HasPrefix(task.ID, explorationPrefix) {
 			if err := i.finishExploration(task.OwnerID, task.Due); err != nil {
+				rollback()
+				return i.deadline, false, err
+			}
+			changed = true
+			continue
+		}
+		if strings.HasPrefix(task.ID, waterPrefix) {
+			if err := i.expireWater(task.OwnerID, task.Due); err != nil {
 				rollback()
 				return i.deadline, false, err
 			}

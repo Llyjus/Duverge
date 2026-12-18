@@ -32,8 +32,31 @@ type Worker struct {
 }
 type Tile struct {
 	Terrain      Terrain
+	WaterKind    WaterKind `json:",omitempty"`
 	Building     Building
 	InfiniteCrop bool
 	Mine         Deposit
 	Occupant     Worker
+}
+
+type WaterKind string
+
+const (
+	Fresh WaterKind = "fresh"
+	Sea   WaterKind = "sea"
+)
+
+// Kind treats untyped water in legacy maps as fresh.
+func (t Tile) Kind() WaterKind {
+	if t.Terrain != Water {
+		return ""
+	}
+	if t.WaterKind == "" {
+		return Fresh
+	}
+	return t.WaterKind
+}
+func (t Tile) IsFreshWater() bool { return t.Kind() == Fresh }
+func (t Tile) ValidWaterKind() bool {
+	return t.WaterKind == "" || t.Terrain == Water && (t.WaterKind == Fresh || t.WaterKind == Sea)
 }

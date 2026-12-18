@@ -183,7 +183,7 @@ func TestPrivateGameStream(t *testing.T) {
 }
 
 // Exercise both modules with a real gRPC stream, including sequence sharing
-// between move and recruit, without depending on the order of async updates.
+// across movement, recruitment, water assignment and exploration, without depending on the order of async updates.
 func TestRecruitmentStream(t *testing.T) {
 	t.Setenv("GAME_RECRUITMENT_INTERVAL", "200ms")
 	t.Setenv("GAME_RECRUITMENT_AMOUNT", "6")
@@ -240,10 +240,16 @@ func TestRecruitmentStream(t *testing.T) {
 	}
 	type response struct {
 		Data struct {
+			Sequence uint64
 			Type     string
 			Accepted bool
 			State    struct {
-				Viewer   string `json:"viewer_id"`
+				Viewer string `json:"viewer_id"`
+				Water  struct {
+					Status   string
+					Deadline int64 `json:"deadline_unix_ms"`
+				}
+				Famine   struct{ Active *bool }
 				Mode     string `json:"mode"`
 				Due      int64  `json:"due_unix_ms"`
 				Interval int64  `json:"interval_ms"`
@@ -261,6 +267,8 @@ func TestRecruitmentStream(t *testing.T) {
 		}
 	}
 	var last, scout response
+	var waterDeadline int64
+	waterSnapshots := 0
 	readUntil := func(kind string) response {
 		t.Helper()
 		for {
@@ -271,6 +279,17 @@ func TestRecruitmentStream(t *testing.T) {
 			}
 			if err = json.Unmarshal(body, &msg); err != nil {
 				t.Fatal(err)
+			}
+			if msg.Data.Type == "survivalUpdate" {
+				state := msg.Data.State
+				if state.Viewer != "a" || state.Water.Status != "searching" || state.Water.Deadline <= 0 || state.Famine.Active == nil || *state.Famine.Active {
+					t.Fatal("wrong survival view", string(body))
+				}
+				if waterDeadline != 0 && state.Water.Deadline != waterDeadline {
+					t.Fatal("water deadline changed on reconnect")
+				}
+				waterDeadline = state.Water.Deadline
+				waterSnapshots++
 			}
 			if msg.Data.Type == "explorationUpdate" {
 				if msg.Data.State.Viewer != "a" || msg.Data.State.Interval != 10000 || msg.Data.State.Due == 0 {
@@ -292,6 +311,9 @@ func TestRecruitmentStream(t *testing.T) {
 	send(`{"type":"playerJoin","room_id":"r","private_updates":true}`)
 	if !readUntil("joinResponse").Data.Accepted {
 		t.Fatal("join denied")
+	}
+	if waterSnapshots == 0 {
+		readUntil("survivalUpdate")
 	}
 	for last.Data.State.View.Recruitment.Balance < 6 {
 		readUntil("privateStateUpdate")
@@ -316,6 +338,7 @@ func TestRecruitmentStream(t *testing.T) {
 	if readUntil("actionResponse").Data.Accepted {
 		t.Fatal("replayed sequence accepted")
 	}
+	beforeReconnect := waterSnapshots
 	send(`{"type":"playerReconnect","room_id":"r","instance_id":"m","private_updates":true}`)
 	resumed := readUntil("reconnectResponse")
 	if !resumed.Data.Accepted || resumed.Data.State.Players["a"].Sequence != 2 {
@@ -323,6 +346,13 @@ func TestRecruitmentStream(t *testing.T) {
 	}
 	if readUntil("privateStateUpdate").Data.State.View.Recruitment.Spent != 6 {
 		t.Fatal("reconnect lost spending")
+	}
+	if waterSnapshots == beforeReconnect {
+		readUntil("survivalUpdate")
+	}
+	send(`{"type":"playerAction","room_id":"r","instance_id":"m","action_type":"assignWater","sequence":3,"payload":{"character_id":"2"}}`)
+	if reply := readUntil("actionResponse"); reply.Data.Accepted || reply.Data.Sequence != 3 {
+		t.Fatal("assignment without a water source", reply)
 	}
 	if scout.Data.State.Mode != "random" {
 		t.Fatal("missing automatic exploration")

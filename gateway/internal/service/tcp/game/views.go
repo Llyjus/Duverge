@@ -86,7 +86,7 @@ func deliverMap(manager *connection.ConnectionManager, b *pb.Broadcast) {
 	s.QueueMap(b.InstanceId, update.Base, update.Revision, viewFrames(b, update.viewHeader))
 }
 
-func deliverExploration(manager *connection.ConnectionManager, b *pb.Broadcast) {
+func deliverPersonal(manager *connection.ConnectionManager, b *pb.Broadcast) {
 	if b.ToAllPlayers || len(b.TargetUserIds) != 1 || b.InstanceId == "" {
 		return
 	}
@@ -99,5 +99,10 @@ func deliverExploration(manager *connection.ConnectionManager, b *pb.Broadcast) 
 	if json.Unmarshal(b.Payload, &h) != nil || h.Viewer != user || h.Target != "" || h.Revision == 0 {
 		return
 	}
-	s.QueueExploration(b.InstanceId, h.Revision, viewFrames(b, h))
+	switch b.Topic {
+	case "explorationUpdate":
+		s.QueueExploration(b.InstanceId, h.Revision, viewFrames(b, h))
+	case "survivalUpdate":
+		s.QueueSurvival(b.InstanceId, h.Revision, viewFrames(b, h))
+	}
 }

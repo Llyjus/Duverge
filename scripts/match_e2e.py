@@ -273,6 +273,7 @@ def recruitment_cases(room, names, tokens, clients):
     latest = [{}, {}]
     maps = [[], []]
     exploration = [None, None]
+    survival = [[], []]
 
     def until(index, predicate):
         deadline = time.monotonic() + 10
@@ -283,7 +284,15 @@ def recruitment_cases(room, names, tokens, clients):
             check(data['instance_id'] == match, data)
             kind = data['type']
             state = data.get('state', {})
-            if kind == 'explorationUpdate':
+            if kind == 'survivalUpdate':
+                check(state['viewer_id'] == names[index], 'wrong survival viewer')
+                if not survival[index]:
+                    water = state['water']
+                    check(water['status'] == 'searching' and water['deadline_unix_ms'] > 0,
+                          'initial water state')
+                    check(state['famine']['active'] is False, 'unexpected initial famine')
+                survival[index].append(state)
+            elif kind == 'explorationUpdate':
                 check(state['viewer_id'] == names[index], 'wrong exploration viewer')
                 check(set(state) <= {'viewer_id', 'mode', 'target', 'destination', 'revision', 'population',
                                      'paused', 'interval_ms', 'remaining_ms', 'due_unix_ms'}, 'server-only fields')
@@ -297,7 +306,7 @@ def recruitment_cases(room, names, tokens, clients):
                 check(any(t['x'] == t['y'] == 0 and t['building'] == 'base' for t in tiles), 'base')
                 check(any(abs(t['x']) + abs(t['y']) == 1 and t['infinite_crop'] for t in tiles), 'crop')
                 check(all(set(t) <= {'x','y','building','terrain','knowledge','infinite_crop',
-                                     'origin_ore','crystal_ore'} for t in tiles), 'hidden map fields')
+                                     'origin_ore','crystal_ore','water_kind'} for t in tiles), 'hidden map fields')
                 maps[index].append(state)
             elif kind in ('privateStateUpdate', 'playerViewUpdate'):
                 check(state['viewer_id'] == names[index], 'wrong recipient')
@@ -317,10 +326,11 @@ def recruitment_cases(room, names, tokens, clients):
     for index, conn in enumerate(clients):
         send(conn, 'game', type='playerJoin', room_id=room, private_updates=True)
         check(until(index, lambda k, d: k == 'joinResponse')['accepted'], 'join')
-        until(index, lambda k, d: k == 'privateStateUpdate')
+        until(index, lambda k, d: latest[index] and survival[index])
         view = latest[index]
         check(view['resources']['food'] == 150 and len(view['resources']) == 7, view)
         check(all(value == 1 for value in view['population'].values()), view)
+    print('PASS initial private water deadlines and famine state', flush=True)
     if latest[0]['recruitment']['balance'] < 2:
         until(0, lambda k, d: k == 'privateStateUpdate' and latest[0]['recruitment']['balance'] >= 2)
 
@@ -348,6 +358,11 @@ def recruitment_cases(room, names, tokens, clients):
     until(1, lambda k, d: k == 'privateStateUpdate')
     check(latest[1]['recruitment']['total_spent'] == 0 and len(latest[1]['characters']) == 3,
           'cross-player mutation')
+    for index in range(2):
+        if len(survival[index]) < 2:
+            until(index, lambda k, d: k == 'survivalUpdate')
+        check(survival[index][0]['water']['deadline_unix_ms'] ==
+              survival[index][-1]['water']['deadline_unix_ms'], 'reconnect reset water timer')
     check(redis_get('game_match:' + match) == metadata, 'memory match rewrote its record')
     check(all(len(history) == 2 and history[0] == history[1] for history in maps),
           'private map changed on reconnect')
@@ -366,6 +381,10 @@ def recruitment_cases(room, names, tokens, clients):
     patch = until(0, lambda k, d: k == 'mapUpdate')['state']
     check(patch['viewer_id'] == names[0] and len(patch['tiles']) == 1, 'wrong map change')
     cell = patch['tiles'][0]
+    if cell['terrain'] == 'water':
+        check(cell.get('water_kind') in ('fresh', 'sea'), 'missing water kind')
+    else:
+        check('water_kind' not in cell, 'water kind leaked onto land')
     check(all(cell[key] == target[key] for key in ('x', 'y')) and
           cell['knowledge'] == 'scouted', 'manual target mismatch')
     until(0, lambda k, d: k == 'explorationUpdate' and d['state']['mode'] == 'random')

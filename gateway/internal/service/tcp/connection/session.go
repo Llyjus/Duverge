@@ -27,6 +27,7 @@ type Session struct {
 	gameInstance               string
 	gameRevision               uint64
 	explorationRevision        uint64
+	survivalRevision           uint64
 	mapRevision                uint64
 	viewRevisions              map[string]uint64 // nil until the client opts in on join
 	gameQueue                  []queuedUpdate
@@ -95,6 +96,7 @@ func (s *Session) QueueJoin(body []byte, instance string, private bool) {
 	s.gameRevision = 0
 	s.mapRevision = 0
 	s.explorationRevision = 0
+	s.survivalRevision = 0
 	s.viewRevisions = nil
 	if private {
 		s.viewRevisions = make(map[string]uint64)
@@ -150,14 +152,22 @@ func (s *Session) QueueMap(instance string, base, revision uint64, frames [][]by
 	s.enqueueGame(frames...)
 }
 
-// Exploration has its own timeline independent of inventory and map revisions.
+// Survival and exploration advance independently, even at the same revision.
 func (s *Session) QueueExploration(instance string, revision uint64, frames [][]byte) {
+	s.queuePersonal(instance, revision, frames, &s.explorationRevision)
+}
+
+func (s *Session) QueueSurvival(instance string, revision uint64, frames [][]byte) {
+	s.queuePersonal(instance, revision, frames, &s.survivalRevision)
+}
+
+func (s *Session) queuePersonal(instance string, revision uint64, frames [][]byte, latest *uint64) {
 	s.gameMu.Lock()
 	defer s.gameMu.Unlock()
-	if instance == "" || instance != s.gameInstance || s.viewRevisions == nil || revision <= s.explorationRevision || len(frames) == 0 {
+	if instance == "" || instance != s.gameInstance || s.viewRevisions == nil || revision <= *latest || len(frames) == 0 {
 		return
 	}
-	s.explorationRevision = revision
+	*latest = revision
 	s.enqueueGame(frames...)
 }
 

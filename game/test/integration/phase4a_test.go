@@ -38,7 +38,7 @@ func TestPhase4ASeeds(t *testing.T) {
 			for q, d := range m.Reachable("a", p, c.ResourceRadius) {
 				v, _ := m.At(q)
 				crop = crop || d == 1 && v.InfiniteCrop
-				water = water || v.Terrain == tile.Water
+				water = water || v.IsFreshWater()
 				origin = origin || v.Mine.OriginOre == c.OriginOre
 				crystal = crystal || v.Mine.CrystalOre == c.CrystalOre
 			}

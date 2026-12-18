@@ -134,7 +134,7 @@ func TestPhase3BViews(t *testing.T) {
 				t.Fatal("stale expiry")
 			}
 			tick3b(time.Second)
-			if i.CanView("a", "b", g.Fields) || len(i.GetTasksByOwner(scheduler.Player, "a")) != 2 {
+			if i.CanView("a", "b", g.Fields) || len(i.GetTasksByOwner(scheduler.Player, "a")) != 3 {
 				t.Fatal("still active")
 			}
 		})
@@ -145,7 +145,7 @@ func TestPhase3BViews(t *testing.T) {
 			out := make(chan instance.Delivery, 10)
 			enable := func() { i.EnableViews("a", "g", func(d instance.Delivery) { out <- d }); synctest.Wait() }
 			enable()
-			if len(out) != 4 || (<-out).Topic != "mapSnapshot" || (<-out).Topic != "explorationUpdate" {
+			if len(out) != 5 || (<-out).Topic != "mapSnapshot" || (<-out).Topic != "explorationUpdate" || (<-out).Topic != "survivalUpdate" {
 				t.Fatal("missing initial map or private views", len(out))
 			}
 			<-out
@@ -173,7 +173,7 @@ func TestPhase3BViews(t *testing.T) {
 			_, err := i.Reconnect("g", "a")
 			must3b(t, err)
 			enable()
-			if len(out) != 4 || (<-out).Topic != "mapSnapshot" || (<-out).Topic != "explorationUpdate" {
+			if len(out) != 5 || (<-out).Topic != "mapSnapshot" || (<-out).Topic != "explorationUpdate" || (<-out).Topic != "survivalUpdate" {
 				t.Fatal("missing replay")
 			}
 		})
@@ -222,7 +222,7 @@ func TestPhase3BRecruit(t *testing.T) {
 			}
 			_, err := i.Reconnect("g", "b")
 			must3b(t, err)
-			if wallet3b(t, i, "b").Recruitment.Balance != 2 || len(i.GetTasksByOwner(scheduler.Player, "b")) != 2 {
+			if wallet3b(t, i, "b").Recruitment.Balance != 2 || len(i.GetTasksByOwner(scheduler.Player, "b")) != 3 {
 				t.Fatal("duplicate credit")
 			}
 			tick3b(15 * time.Second)
@@ -391,7 +391,7 @@ func TestPhase3BStorage(t *testing.T) {
 			w := wallet3b(t, i, "a")
 			tasks := i.GetTasksByOwner(scheduler.Player, "a")
 			income, ok := i.GetTask("game/recruitment/a")
-			if !ok || len(tasks) != 2 || w.Recruitment.Amount != 3 {
+			if !ok || len(tasks) != 3 || w.Recruitment.Amount != 3 {
 				t.Fatal(w, tasks)
 			}
 			if mode == "legacy" {

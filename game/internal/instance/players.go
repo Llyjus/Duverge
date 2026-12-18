@@ -37,6 +37,7 @@ func (i *GameInstance) JoinWithLoadout(gateway, room, user string, preset loadou
 		i.players = make(map[string]Player)
 	}
 	p, ok := i.players[user]
+	oldGameplay := i.gameplay[user]
 	old := p
 	oldMap := i.knowledge[user]
 	prev, queue := i.private.clone(), i.tasks.Snapshot()
@@ -68,11 +69,12 @@ func (i *GameInstance) JoinWithLoadout(gateway, room, user string, preset loadou
 	var err error
 	if !ok {
 		err = i.initExploration(user, now)
-	} else {
-		err = i.settleExploration(user, now)
+		if err == nil {
+			err = i.initLife(user, now)
+		}
 	}
 	if err == nil {
-		err = i.settle(user, now)
+		err = i.settleLife(user, now)
 	}
 	if err == nil {
 		p.Gateway = gateway
@@ -83,6 +85,7 @@ func (i *GameInstance) JoinWithLoadout(gateway, room, user string, preset loadou
 		i.private = prev
 		i.tasks, _ = scheduler.Restore(queue)
 		if ok {
+			i.gameplay[user] = oldGameplay
 			i.players[user] = old
 			i.knowledge[user] = oldMap
 		} else {
@@ -118,6 +121,7 @@ func (i *GameInstance) Move(gateway, user string, seq uint64, kind string, data 
 	if kind != "move" || len(data) > 256 || json.Unmarshal(data, &step) != nil || step.DX < -1 || step.DX > 1 || step.DY < -1 || step.DY > 1 || (step.DX == 0 && step.DY == 0) {
 		return Update{}, errors.New("invalid move")
 	}
+	oldGameplay := i.gameplay[user]
 	old := p
 	p.X += step.DX
 	p.Y += step.DY
@@ -125,6 +129,7 @@ func (i *GameInstance) Move(gateway, user string, seq uint64, kind string, data 
 	i.players[user] = p
 	i.revision++
 	if err := i.persistLocked(); err != nil {
+		i.gameplay[user] = oldGameplay
 		i.players[user] = old
 		i.revision--
 		return Update{}, err

@@ -26,12 +26,12 @@ func (i *GameInstance) Gameplay(user string) (player.State, bool) {
 func (i *GameInstance) editPlayer(user string, edit func(*player.State) error) error {
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	previous, ok := i.gameplay[user]
+	_, ok := i.gameplay[user]
 	if !ok || !i.acceptsInput() {
 		return ErrInvalidState
 	}
 	return i.transact(user, time.Now(), func(time.Time) error {
-		next := previous
+		next := i.gameplay[user]
 		if err := edit(&next); err != nil {
 			return err
 		}
@@ -57,6 +57,9 @@ func (i *GameInstance) AddCharacter(user string, p character.Profession, cost in
 }
 func (i *GameInstance) RemoveCharacter(user, id string) error {
 	return i.editPlayer(user, func(s *player.State) error {
+		if id == i.private.Life[user].WorkerID {
+			return ErrInvalidState
+		}
 		if err := s.Remove(id); err != nil {
 			return err
 		}
@@ -68,7 +71,12 @@ func (i *GameInstance) SetCharacterModifier(user, id string, delta power.Points)
 	return i.editPlayer(user, func(s *player.State) error { return s.SetModifier(id, delta) })
 }
 func (i *GameInstance) SetCharacterStatus(user, id string, status character.Status) error {
-	return i.editPlayer(user, func(s *player.State) error { return s.SetStatus(id, status) })
+	return i.editPlayer(user, func(s *player.State) error {
+		if status == character.Trapped || id == i.private.Life[user].WorkerID {
+			return ErrInvalidState
+		}
+		return s.SetStatus(id, status)
+	})
 }
 
 func (i *GameInstance) restoreGameplay(saved map[string]player.Snapshot) error {

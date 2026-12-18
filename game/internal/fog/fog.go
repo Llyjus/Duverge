@@ -26,14 +26,15 @@ const (
 )
 
 type TileView struct {
-	X            int           `json:"x"`
-	Y            int           `json:"y"`
-	Knowledge    Knowledge     `json:"knowledge"`
-	Terrain      tile.Terrain  `json:"terrain"`
-	Building     tile.Building `json:"building"`
-	InfiniteCrop bool          `json:"infinite_crop"`
-	OriginOre    int64         `json:"origin_ore"`
-	CrystalOre   int64         `json:"crystal_ore"`
+	WaterKind    tile.WaterKind `json:"water_kind,omitempty"`
+	X            int            `json:"x"`
+	Y            int            `json:"y"`
+	Knowledge    Knowledge      `json:"knowledge"`
+	Terrain      tile.Terrain   `json:"terrain"`
+	Building     tile.Building  `json:"building"`
+	InfiniteCrop bool           `json:"infinite_crop"`
+	OriginOre    int64          `json:"origin_ore"`
+	CrystalOre   int64          `json:"crystal_ore"`
 }
 
 type bitset []uint64
@@ -123,7 +124,7 @@ func (f *Fog) Knowledge(p tile.Position) Knowledge {
 
 func (f *Fog) view(i int, t tile.Tile, k Knowledge) TileView {
 	p, _ := f.Relative(f.position(i))
-	return TileView{X: p.X, Y: p.Y, Knowledge: k, Terrain: t.Terrain, Building: t.Building, InfiniteCrop: t.InfiniteCrop, OriginOre: t.Mine.OriginOre, CrystalOre: t.Mine.CrystalOre}
+	return TileView{X: p.X, Y: p.Y, Knowledge: k, Terrain: t.Terrain, WaterKind: t.Kind(), Building: t.Building, InfiniteCrop: t.InfiniteCrop, OriginOre: t.Mine.OriginOre, CrystalOre: t.Mine.CrystalOre}
 }
 
 func (f *Fog) Tiles(b *world.Map) []TileView {

@@ -132,7 +132,7 @@ func TestPhase4CFreezeAndModifiers(t *testing.T) {
 			t.Fatal(p, err)
 		}
 		assertCells(t, i, "a", 2)
-		scoutOK(t, i.AddExplorationModifier("a", exploration.FamineSource, 50))
+		scoutOK(t, i.AddExplorationModifier("a", "test-slow", 50))
 		_, err = i.AddCharacter("a", character.Exploration, 5)
 		scoutOK(t, err)
 		v, _ := i.ExplorationView("a")
@@ -140,7 +140,7 @@ func TestPhase4CFreezeAndModifiers(t *testing.T) {
 			t.Fatal(v)
 		}
 		waitScout(2 * time.Second)
-		scoutOK(t, i.RemoveExplorationModifier("a", exploration.FamineSource))
+		scoutOK(t, i.RemoveExplorationModifier("a", "test-slow"))
 		waitScout(5 * time.Second)
 		assertCells(t, i, "a", 3)
 	})
@@ -288,7 +288,7 @@ func TestPhase4CManyMatches(t *testing.T) {
 		for _, i := range matches {
 			for _, u := range []string{"a", "b", "c", "d"} {
 				assertCells(t, i, u, 8)
-				if len(i.GetTasksByOwner(scheduler.Player, u)) != 2 {
+				if len(i.GetTasksByOwner(scheduler.Player, u)) != 3 {
 					t.Fatal("duplicate clock")
 				}
 			}

@@ -44,7 +44,7 @@ func DefaultTemplates() []Template {
 }
 
 func (c Instance) Validate() error {
-	if c.ID == "" || !utf8.ValidString(c.ID) || c.OwnerID == "" || !utf8.ValidString(c.OwnerID) || c.Template.Hero || (c.Status != Idle && c.Status != Working) {
+	if c.ID == "" || !utf8.ValidString(c.ID) || c.OwnerID == "" || !utf8.ValidString(c.OwnerID) || c.Template.Hero || (c.Status != Idle && c.Status != Working && c.Status != Trapped) {
 		return errors.New("invalid character instance")
 	}
 	if err := c.Template.Validate(); err != nil {

@@ -75,16 +75,19 @@ func (i *GameInstance) finishExploration(user string, due time.Time) error {
 	}
 	s := current.Clone()
 	known.Fog = known.Fog.Clone()
-	if _, err := s.Complete(i.board, known.Fog); err != nil {
+	p, err := s.Complete(i.board, known.Fog)
+	if err != nil {
 		return err
 	}
 	known.Revision++
 	i.knowledge[user] = known
 	i.private.Exploration[user] = s
 	if s.Target == nil {
-		return i.tasks.Pause(explorationPrefix+user, due)
+		if err := i.tasks.Pause(explorationPrefix+user, due); err != nil {
+			return err
+		}
 	}
-	return nil
+	return i.scoutWater(user, p, due)
 }
 
 // An action arriving at a deadline cannot redirect the already-earned tile.
@@ -133,6 +136,9 @@ func (i *GameInstance) Explore(gateway, user string, seq uint64, data []byte) (U
 }
 
 func (i *GameInstance) AddExplorationModifier(user, source string, percent int) error {
+	if source == exploration.FamineSource {
+		return ErrInvalidState
+	}
 	return i.privateEdit(user, func(now time.Time) error {
 		s := i.private.Exploration[user].Clone()
 		if err := s.SetMultiplier(source, percent); err != nil {
@@ -144,6 +150,9 @@ func (i *GameInstance) AddExplorationModifier(user, source string, percent int) 
 }
 
 func (i *GameInstance) RemoveExplorationModifier(user, source string) error {
+	if source == exploration.FamineSource {
+		return ErrInvalidState
+	}
 	return i.privateEdit(user, func(now time.Time) error {
 		s := i.private.Exploration[user].Clone()
 		if _, ok := s.Multipliers[source]; !ok {

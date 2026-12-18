@@ -6,7 +6,6 @@ import (
 	"game/internal/tile"
 	"game/internal/traversal"
 	"math/rand/v2"
-
 	"unicode/utf8"
 )
 
@@ -56,6 +55,9 @@ func Generate(seed int64, c Config) (*Map, error) {
 			cell(-1, i-1).Terrain = tile.Plains
 		}
 		cell(-1, w-1).Terrain = tile.Water
+		if c.SeaPercent > 0 {
+			cell(-1, w-1).WaterKind = tile.Fresh
+		}
 		for axis, deposit := range []tile.Deposit{{OriginOre: c.OriginOre}, {CrystalOre: c.CrystalOre}} {
 			n := distance()
 			for i := 1; i <= n; i++ {
@@ -109,6 +111,18 @@ func Generate(seed int64, c Config) (*Map, error) {
 		}
 	}
 	rng.Shuffle(len(m.Bases), func(i, j int) { m.Bases[i], m.Bases[j] = m.Bases[j], m.Bases[i] })
+	// Do not consume any draws from the terrain, resources or spawn sequence.
+	seas := rand.New(rand.NewPCG(uint64(seed), 3))
+	for i := range m.Tiles {
+		t := &m.Tiles[i]
+		if c.SeaPercent == 0 || t.Terrain != tile.Water || t.WaterKind == tile.Fresh {
+			continue
+		}
+		t.WaterKind = tile.Fresh
+		if seas.IntN(100) < c.SeaPercent {
+			t.WaterKind = tile.Sea
+		}
+	}
 	if err := m.Validate(); err != nil {
 		return nil, err
 	}
@@ -121,9 +135,20 @@ func (m *Map) Validate() error {
 	}
 	seen := map[string]bool{}
 	bound := map[string]bool{}
+	recordWorker := func(t tile.Tile, w tile.Worker) bool {
+		if w.CharacterID == "" || w.OwnerID == "" || !utf8.ValidString(w.CharacterID) || !utf8.ValidString(w.OwnerID) ||
+			seen[w.CharacterID] || !workplace(t) || w.Profession != character.Production || w.WaterBound != t.IsFreshWater() || w.WaterBound && bound[w.OwnerID] {
+			return false
+		}
+		seen[w.CharacterID] = true
+		if w.WaterBound {
+			bound[w.OwnerID] = true
+		}
+		return true
+	}
 	bases := 0
 	for _, t := range m.Tiles {
-		if t.Terrain == tile.Water && (t.InfiniteCrop || t.Mine != (tile.Deposit{})) {
+		if !t.ValidWaterKind() || t.Terrain == tile.Water && (t.InfiniteCrop || t.Mine != (tile.Deposit{})) {
 			return ErrInvalid
 		}
 		if !t.Terrain.Valid() || t.Mine.OriginOre < 0 || t.Mine.CrystalOre < 0 || t.Mine.OriginOre > m.Config.OriginOre || t.Mine.CrystalOre > m.Config.CrystalOre {
@@ -135,15 +160,14 @@ func (m *Map) Validate() error {
 			}
 			bases++
 		}
-		w := t.Occupant
-		if w != (tile.Worker{}) {
-			if w.CharacterID == "" || w.OwnerID == "" || !utf8.ValidString(w.CharacterID) || !utf8.ValidString(w.OwnerID) || seen[w.CharacterID] || !workplace(t) || w.Profession != character.Production || w.WaterBound != (t.Terrain == tile.Water) || w.WaterBound && bound[w.OwnerID] {
-				return ErrInvalid
-			}
-			seen[w.CharacterID] = true
-			if w.WaterBound {
-				bound[w.OwnerID] = true
-			}
+		if t.Occupant != (tile.Worker{}) && !recordWorker(t, t.Occupant) {
+			return ErrInvalid
+		}
+	}
+	for owner, binding := range m.WaterWorkers {
+		t, ok := m.At(binding.Position)
+		if !ok || !t.IsFreshWater() || binding.Worker.OwnerID != owner || !recordWorker(t, binding.Worker) {
+			return ErrInvalid
 		}
 	}
 	if bases != len(m.Bases) {
@@ -178,7 +202,7 @@ func (m *Map) Validate() error {
 					crops++
 				}
 			}
-			water = water || t.Terrain == tile.Water
+			water = water || t.IsFreshWater()
 			origin = origin || t.Mine.OriginOre > 0
 			crystal = crystal || t.Mine.CrystalOre > 0
 		}

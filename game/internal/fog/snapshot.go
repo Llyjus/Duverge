@@ -51,6 +51,11 @@ func Restore(b *world.Map, user string, base tile.Position, s Snapshot) (*Fog, e
 			(v.Terrain == tile.Water && (v.InfiniteCrop || v.OriginOre != 0 || v.CrystalOre != 0)) {
 			return nil, ErrInvalid
 		}
+		historical := tile.Tile{Terrain: v.Terrain, WaterKind: v.WaterKind}
+		if !historical.ValidWaterKind() {
+			return nil, ErrInvalid
+		}
+		v.WaterKind = historical.Kind()
 		f.history[i] = v
 	}
 	return f, nil

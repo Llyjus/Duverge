@@ -685,6 +685,20 @@ Actions share the movement and recruitment sequence. Rejected actions do not con
 
 By default matches have no deadline and snapshots omit `ends_at_unix_ms`. Use a positive `GAME_MATCH_DURATION` for timed tests. Combat victory detection is pending, so unlimited matches currently need explicit server completion or operational cleanup.
 
+### Water and famine
+
+Known water tiles carry `water_kind` of `fresh` or `sea`. Both use the same river crossing permission. Only scouting fresh water locks the player's permanent source. Reports and sea tiles cannot establish a source. Each player can independently use the same fresh tile.
+
+Assign one idle production character by its local roster ID. Use the next movement sequence number. Assignment is permanent.
+
+```json
+{"version":"1.0","type":"game","data":{"type":"playerAction","room_id":"12345","instance_id":"game-example","sequence":2,"action_type":"assignWater","payload":{"character_id":"2"}}}
+```
+
+With `private_updates: true`, track `survivalUpdate` revisions independently. The owner's water record includes a status, relative position once known, local worker ID once bound and an active deadline in Unix milliseconds when applicable. Countdown displays should use the deadline between updates. The initial grace period runs for 180 seconds from match creation. Concealing an operating source starts a new 180-second period. The owner's scouting of the same tile restores supply automatically.
+
+Water shortage or zero food pauses recruitment income and halves exploration speed once. Saved recruitment points remain spendable. The famine record lists active reasons. Both shortages must clear to lift the penalty.
+
 ### Match lifecycle and recovery
 
 Compose runs one Game process. Choose `GAME_STATE_MODE` before starting it.

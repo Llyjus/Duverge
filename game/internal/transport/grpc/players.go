@@ -45,6 +45,8 @@ func (h *GameHandler) player(s *GatewayStream, m *pb.GatewayMessage) error {
 		if err == nil {
 			if a.ActionType == "explore" {
 				update, err = i.Explore(s.gatewayID, a.UserId, a.Sequence, a.Payload)
+			} else if a.ActionType == "assignWater" {
+				update, err = i.AssignWater(s.gatewayID, a.UserId, a.Sequence, a.Payload)
 			} else if a.ActionType == "recruit" {
 				update, err = i.Recruit(s.gatewayID, a.UserId, a.Sequence, a.Payload)
 			} else {

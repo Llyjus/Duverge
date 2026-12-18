@@ -41,7 +41,7 @@ func TestPhase4AAssignment(t *testing.T) {
 	var crop tile.Position
 	for i, v := range m.Tiles {
 		pos := tile.Position{X: i % m.Config.Width, Y: i / m.Config.Width}
-		if v.Terrain == tile.Water {
+		if v.IsFreshWater() {
 			water = append(water, pos)
 		}
 		if v.InfiniteCrop {
@@ -67,11 +67,11 @@ func TestPhase4AAssignment(t *testing.T) {
 	if m.Recall(water[0], a.ID) == nil || m.Assign(crop, a) == nil || m.Assign(water[1], b) == nil || m.Validate() != nil {
 		t.Fatal("lost permanent binding")
 	}
-	v, _ := m.At(water[0])
-	if !v.Occupant.WaterBound || v.Occupant.CharacterID != a.ID {
+	pos, worker, ok := m.WaterWorker(a.OwnerID)
+	if !ok || pos != water[0] || !worker.WaterBound || worker.CharacterID != a.ID {
 		t.Fatal("worker disappeared")
 	}
-	m.Tiles[water[1].Y*m.Config.Width+water[1].X].Occupant = v.Occupant
+	m.Tiles[water[1].Y*m.Config.Width+water[1].X].Occupant = worker
 	if m.Validate() == nil {
 		t.Fatal("duplicate worker")
 	}

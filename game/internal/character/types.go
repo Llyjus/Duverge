@@ -39,6 +39,7 @@ type Status string
 const (
 	Idle    Status = "idle"
 	Working Status = "working"
+	Trapped Status = "trapped"
 )
 
 type Instance struct {
