@@ -83,7 +83,7 @@ public class UserService {
         // a JDBC connection while it runs.
         String encodedPassword = passwordEncoder.encode(password);
         try {
-            Boolean created = transactionTemplate.execute(transactionStatus -> {
+            Boolean created = admittedTransaction(transactionStatus -> {
                 User concurrentlyCreated = timedDatabase(
                         "find_by_account_id", () -> userRepository.findByAccountId(accountId));
                 if (concurrentlyCreated != null) {
@@ -148,8 +148,14 @@ public class UserService {
         return new LoginOutcome(valid, sessionId);
     }
 
+    // Acquire admission before borrowing a JDBC connection and keep it
+    // through commit/rollback so readers and writers use the same lock order.
+    private <T> T admittedTransaction(org.springframework.transaction.support.TransactionCallback<T> callback) {
+        return databaseExecutor.execute(() -> transactionTemplate.execute(callback));
+    }
+
     private void persistMessage(String messageId, String operationType, boolean result) {
-        transactionTemplate.execute(transactionStatus -> {
+        admittedTransaction(transactionStatus -> {
             messageService.createMessage(messageId, operationType, result);
             return null;
         });

@@ -36,7 +36,7 @@ func NewHTTPRouter(userDataClient *userdata.Client,
 	// Request timeout is configured centrally; health checks stay lightweight and
 	// do not need an additional request deadline.
 	policy := RoutePolicy{Timeout: requestTimeout}
-	RegisterRoute(mux, "/login", login.NewHandler(userDataClient, sessions, tokens, refreshTokens), policy)
+	RegisterRoute(mux, "/login", login.NewHandler(userDataClient, sessions, tokens, refreshTokens).WithRateLimits(redisClient), policy)
 	RegisterRoute(mux, "/health", http.HandlerFunc(health.HandleHealth), RoutePolicy{})
 	RegisterRoute(mux, "/auth/refresh", authhttp.NewRefreshHandler(refreshTokens), policy)
 	RegisterRoute(mux, "/auth/logout", authhttp.NewLogoutHandler(refreshTokens, connections), policy)

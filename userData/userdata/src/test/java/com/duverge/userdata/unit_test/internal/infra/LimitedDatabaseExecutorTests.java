@@ -21,6 +21,21 @@ import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 class LimitedDatabaseExecutorTests {
 
     @Test
+    void transactionSharesOneSlotAndReleasesOnPoolTimeout() {
+        var registry = new SimpleMeterRegistry();
+        var executor = new LimitedDatabaseExecutor(registry, 1, Duration.ofSeconds(1), 0);
+        assertEquals("ok", executor.execute(() -> executor.execute(() -> "ok")));
+        var timeout = new java.sql.SQLTransientConnectionException("pool timeout");
+        var failure = assertThrows(DatabaseCapacityUnavailableException.class,
+                () -> executor.execute(() -> executor.execute(() -> { throw new RuntimeException(timeout); })));
+        assertEquals(timeout, failure.getCause().getCause());
+        assertEquals(0.0, registry.get("userdata.database.active").gauge().value());
+        assertThrows(IllegalStateException.class,
+                () -> executor.execute(() -> { throw new IllegalStateException(); }));
+        assertEquals(3L, registry.get("userdata.database.permit.wait").timer().count());
+    }
+
+    @Test
     void capsActiveOperationsAndRejectsWhenWaitingQueueIsFull() throws Exception {
         var registry = new SimpleMeterRegistry();
         var executor = new LimitedDatabaseExecutor(registry, 1, Duration.ofSeconds(2), 1);

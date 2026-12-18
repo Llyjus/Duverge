@@ -18,7 +18,7 @@ public class DatabaseAdmissionConfig {
             MeterRegistry meterRegistry,
             @Value("${userdata.database.max-concurrency:10}") int maxConcurrency,
             @Value("${userdata.database.acquire-timeout:1s}") Duration acquireTimeout,
-            @Value("${userdata.database.max-waiters:10}") int maxWaiters) {
+            @Value("${userdata.database.max-waiters:200}") int maxWaiters) {
         return new LimitedDatabaseExecutor(meterRegistry, maxConcurrency, acquireTimeout, maxWaiters);
     }
 }

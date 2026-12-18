@@ -129,7 +129,7 @@ if __name__ == '__main__':
     with tempfile.TemporaryDirectory() as tmp:
         certs = Path(tmp)/'tls'
         e.generate(certs)
-        e.ENV.update(TEST_DURATION='10m', TEST_IDLE='5m', TEST_CERTS=str(certs))
+        e.ENV.update(TEST_REGISTER_RPM='300', TEST_LOGIN_RPM='300', TEST_DURATION='10m', TEST_IDLE='5m', TEST_CERTS=str(certs))
         try:
             e.compose('up', '-d', '--build', '--quiet-build')
             e.base = f'http://127.0.0.1:{e.port(26526)}'

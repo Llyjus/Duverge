@@ -19,7 +19,7 @@ var ErrUserDataUnavailable = errors.New("UserData service is unavailable")
 
 // MapDependencyError classifies downstream UserData RPC unavailability.
 func MapDependencyError(err error) error {
-	if err != nil && status.Code(err) == codes.Unavailable {
+	if status.Code(err) == codes.Unavailable || status.Code(err) == codes.ResourceExhausted {
 		return fmt.Errorf("%w: %w", ErrUserDataUnavailable, err)
 	}
 	return err

@@ -314,7 +314,8 @@ ok
 |---|---|
 | `400` | JSON 非法或 `type` 不支持 |
 | `401` | `accountId` 已存在 |
-| `503` | 收到可识别的 deadline 错误（`Request timed out`）或 UserData gRPC 服务不可用（`UserData service unavailable`）；超时中间件本身不会自动返回此状态 |
+| `429` | 触发账号或来源 IP 限流，按 Retry-After 等待 |
+| `503` | UserData 过载、限流器不可用、收到可识别的 deadline 错误（`Request timed out`）或 UserData gRPC 服务不可用（`UserData service unavailable`）；超时中间件本身不会自动返回此状态 |
 | `500` | 其他 UserData、Redis 或数据库错误 |
 
 密码由 UserData 使用 BCrypt 保存，Gateway 不直接访问 `users` 表。
@@ -353,7 +354,8 @@ Gateway 仅在 UserData 返回 `result=true` 后签发 Token；旧 `session_id` 
 |---|---|
 | `400` | JSON 非法或 `type` 不支持 |
 | `401` | 用户名或密码错误 |
-| `503` | 收到可识别的 deadline 错误、UserData 不可用、Message ID 预留失败或 Refresh Token Redis 操作失败 |
+| `429` | 触发账号或来源 IP 限流，按 Retry-After 等待 |
+| `503` | UserData 过载、限流器不可用、收到可识别的 deadline 错误、UserData 不可用、Message ID 预留失败或 Refresh Token Redis 操作失败 |
 | `500` | 其他 UserData 错误或 JWT 签发错误 |
 
 登录不写入 Redis Session，也不把 JWT 写入 Redis。Gateway 仍会为 UserData 的独立业务幂等契约预留 Redis Message ID；预留失败时登录返回 `503`，但已签发 JWT 的校验不访问 Redis。Gateway 从 `JWT_SECRET` 获取 HS256 密钥，缺少密钥时拒绝启动。登录重试会重新验证 UserData 并签发新的 Token，不使用登录响应缓存。注册仍可使用 `Idempotency-Key`；`HTTP_IDEMPOTENCY_HMAC_KEY` 用于业务幂等请求 HMAC，部署环境应配置高熵密钥。
@@ -850,14 +852,14 @@ UserData 的注册 `PasswordEncoder.encode()` 和登录 `PasswordEncoder.matches
 |---|---:|---|
 | `USERDATA_PASSWORD_HASH_MAX_CONCURRENCY` | `10` | 同时执行 BCrypt 的最大数量；设为 `0` 可关闭执行并发上限 |
 | `USERDATA_PASSWORD_HASH_ACQUIRE_TIMEOUT` | `5s` | 等待执行许可的最长时间 |
-| `USERDATA_PASSWORD_HASH_MAX_WAITERS` | `100` | 等待队列最大长度；设为 `0` 表示无可用许可时立即拒绝 |
+| `USERDATA_PASSWORD_HASH_MAX_WAITERS` | `200` | 等待队列最大长度；设为 `0` 表示无可用许可时立即拒绝 |
 
 修改根目录 `.env` 后重建 UserData：
 
 ```env
 USERDATA_PASSWORD_HASH_MAX_CONCURRENCY=5
 USERDATA_PASSWORD_HASH_ACQUIRE_TIMEOUT=5s
-USERDATA_PASSWORD_HASH_MAX_WAITERS=100
+USERDATA_PASSWORD_HASH_MAX_WAITERS=200
 ```
 
 ```bash
@@ -881,7 +883,7 @@ Proto：[`proto/user_info/login.proto`](proto/user_info/login.proto)
 
 UserData 负责用户凭据和密码哈希，不生成或校验 JWT。当前 Gateway 将已成功认证的 `account_id` 映射为 JWT `sub`；如果未来用户主键与 account ID 分离，应在 UserData 登录响应中增加明确的 user ID 字段并同步生成代码。
 
-UserData 将密码哈希或数据库准入容量耗尽映射为 `RESOURCE_EXHAUSTED`，重复 Message ID 映射为 `ALREADY_EXISTS`，缺失/非法 Redis Message ID 状态映射为 `FAILED_PRECONDITION`。Gateway 当前把这些登录错误映射为 HTTP `500`。Gateway 与 Room gRPC client 使用 insecure transport credentials，服务间没有 TLS 或认证。
+UserData 将密码哈希或数据库准入容量耗尽映射为 `RESOURCE_EXHAUSTED`，重复 Message ID 映射为 `ALREADY_EXISTS`，缺失/非法 Redis Message ID 状态映射为 `FAILED_PRECONDITION`。Gateway 将准入过载映射为 HTTP `503`，带 `Retry-After: 1`。内部 gRPC 使用双向 TLS。
 
 ### Room：`RoomService`
 
@@ -1118,18 +1120,18 @@ UserData 使用 HikariCP。默认最多建立 10 个数据库连接；连接池�
 docker compose up -d --build userdata
 ```
 
-连接池上限限制实际数据库连接数，连接获取超时限制单个调用等待连接的时长。UserData 还会在 repository 操作前执行有界准入：默认最多 10 个操作同时执行、最多 10 个调用等待，等待上限为 1 秒。请让执行上限不大于 Hikari 最大连接数，避免准入后的操作继续堆积在连接池中。JPA 查询超时属于 JDBC/provider 提示；socket timeout 限制网络 I/O，并不保证 MySQL 服务端立即停止正在执行的 SQL。应同时观察 Hikari active/idle/pending 和数据库准入指标，并在隔离数据库中验证慢查询行为。
+连接池上限限制实际数据库连接数，连接获取超时限制单个调用等待连接的时长。UserData 还会在 repository 操作前执行有界准入：默认最多 10 个操作同时执行、最多 200 个调用等待，等待上限为 1 秒。请让执行上限不大于 Hikari 最大连接数，避免准入后的操作继续堆积在连接池中。JPA 查询超时属于 JDBC/provider 提示；socket timeout 限制网络 I/O，并不保证 MySQL 服务端立即停止正在执行的 SQL。应同时观察 Hikari active/idle/pending 和数据库准入指标，并在隔离数据库中验证慢查询行为。
 
 ## 数据库操作准入限制
 
-`UserService` 中所有 repository 操作共用一个公平信号量。默认最多 10 个操作同时执行，最多 10 个额外调用等待，每个等待调用最多等 1 秒。等待队列满或等待超时后，gRPC 返回 `RESOURCE_EXHAUSTED`；不会把过载伪装成用户不存在或注册成功。等待者使用现有 gRPC 请求线程，不会额外创建线程池。
+`UserService` 中所有 repository 操作共用一个公平信号量。默认最多 10 个操作同时执行，最多 200 个额外调用等待，每个等待调用最多等 1 秒。等待队列满或等待超时后，gRPC 返回 `RESOURCE_EXHAUSTED`；不会把过载伪装成用户不存在或注册成功。等待者使用现有 gRPC 请求线程，不会额外创建线程池。
 
 可在根目录 `.env` 调整并重建 UserData：
 
 | 环境变量 | 默认值 | 含义 |
 |---|---:|---|
 | `USERDATA_DATABASE_MAX_CONCURRENCY` | `10` | 同时执行的 repository 操作上限；建议与 `MYSQL_POOL_MAX_SIZE` 对齐 |
-| `USERDATA_DATABASE_MAX_WAITERS` | `10` | 等待准入许可的调用上限；设为 `0` 时无空闲许可就立即拒绝 |
+| `USERDATA_DATABASE_MAX_WAITERS` | `200` | 等待准入许可的调用上限；设为 `0` 时无空闲许可就立即拒绝 |
 | `USERDATA_DATABASE_ACQUIRE_TIMEOUT` | `1s` | 等待准入许可的最长时间 |
 
 Grafana 的 **Database admission and bounded waiters** 面板展示正在执行数、等待数、历史执行峰值及拒绝速率。Hikari pending 指标仍可用于观察此准入入口之外的连接池竞争。
@@ -1326,3 +1328,11 @@ python3 scripts/match_load.py --rate 100 --moves 2000 --repeat 1
 ```
 
 突发模式统计发送到收到两份广播的耗时，定速模式从计划发送时间开始计时，包含积压和压测端调度延迟。wire_ 从实际发送计时，lag_ 记录客户端发包延误。moves_s 为所有房间的总操作数/秒。登录、开局、预热和最终 Redis 快照检查不计入吞吐。Redis 计数覆盖整个测试实例，包括 Lua 内部读取和后台清理。保留限流，每轮突发使用令牌桶积累的额度，不能把突发吞吐当作持续容量。测试栈 Redis 使用 tmpfs，生产环境 AOF 和公网延迟需单独测量。
+
+### 注册登录保护和联合压测
+
+Gateway 通过 Redis 共享 60 秒滑动窗口。登录每个来源 IP 默认 120 次（LOGIN_IP_RPM）、每个账号 10 次。注册每个来源 IP 默认 30 次（REGISTER_IP_RPM）、每个账号 5 次。两种操作独立计数，同一操作必须同时满足两个限制。IP 配置超出 1 到 100000 时使用默认值。账号去除首尾空白后转小写并散列。来源取直接连接地址，忽略转发头。共享 NAT 或反向代理后的玩家会共用 IP 额度。
+
+HTTP 429 携带距下次可尝试的秒数，UserData 过载或限流 Redis 故障返回 503 和 Retry-After。客户端应等待指定时间并加入随机退避，注册重试沿用原 Idempotency-Key。注册和登录共享每个 Gateway 最多 210 个在途请求（AUTH_MAX_INFLIGHT），超出直接返回 503。数据库许可在开事务前获取，事务内的同步调用复用该许可，提交或回滚后释放。两个等待队列默认各 200，执行许可仍各 10，长队列可能增加响应时间。
+
+运行 `python3 scripts/auth_match_load.py` 先检查默认限流，再在独立测试栈内把两个 IP 额度提高到每分钟 10000，模拟同一台压测机上的多个用户。账号限制保持启用。每阶段 32 个双人房间，每房间每秒 80 步，持续 10 秒。输出延迟数组依次为 P50、P95、P99（毫秒）。auth_tps 只计窗口内完成的请求，认证延迟包括窗口结束后排空的请求。最后连续三轮分别用 300 个并发注册和登录请求验证过载及恢复。测试依赖同上。可用 TEST_HASH_WORKERS=6 复测较小的 BCrypt 并发度，正式默认值仍为 10。

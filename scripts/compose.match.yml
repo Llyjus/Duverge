@@ -23,6 +23,7 @@ services:
       MYSQL_DATABASE: duverge
       MYSQL_USER: player
       MYSQL_PASSWORD: ${TEST_PASSWORD:?}
+      USERDATA_PASSWORD_HASH_MAX_CONCURRENCY: ${TEST_HASH_WORKERS:-10}
     depends_on:
       mysql: {condition: service_healthy}
       redis: {condition: service_started}
@@ -41,6 +42,8 @@ services:
     build: ../gateway
     ports: ["127.0.0.1::26526", "127.0.0.1::26527"]
     environment:
+      REGISTER_IP_RPM: ${TEST_REGISTER_RPM:-30}
+      LOGIN_IP_RPM: ${TEST_LOGIN_RPM:-120}
       JWT_SECRET: ${TEST_JWT:?}
       HTTP_IDEMPOTENCY_HMAC_KEY: ${TEST_JWT:?}
       REDIS_ADDR: redis:6379

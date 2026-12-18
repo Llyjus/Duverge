@@ -16,6 +16,7 @@ import io.micrometer.core.instrument.Timer;
 /** Bounds concurrent database operations and the number/time of waiting callers. */
 public class LimitedDatabaseExecutor {
 
+    private final ThreadLocal<Boolean> admitted = new ThreadLocal<>();
     private final Semaphore permits;
     private final int maxWaiters;
     private final long acquireTimeoutMillis;
@@ -76,6 +77,10 @@ public class LimitedDatabaseExecutor {
 
     // Executes the given operation, enforcing concurrency limits and waiting timeouts.
     public <T> T execute(Supplier<T> operation) {
+        // Nested repository calls on the transaction thread already own a slot.
+        if (Boolean.TRUE.equals(admitted.get())) {
+            return operation.get();
+        }
         long waitStarted = System.nanoTime();
         // Attempt to acquire a permit immediately without waiting
         boolean acquired = tryAcquireImmediately();
@@ -116,9 +121,16 @@ public class LimitedDatabaseExecutor {
         int activeNow = active.incrementAndGet();
         activeMax.accumulateAndGet(activeNow, Math::max);
         try {
-            // Get the result
+            admitted.set(true);
             return operation.get();
+        } catch (RuntimeException failure) {
+            if (org.springframework.core.NestedExceptionUtils.getMostSpecificCause(failure)
+                    instanceof java.sql.SQLTransientConnectionException) {
+                throw new DatabaseCapacityUnavailableException("Database connection unavailable", failure);
+            }
+            throw failure;
         } finally {
+            admitted.remove();
             // Decrement the active count and release permit
             active.decrementAndGet();
             permits.release();

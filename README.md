@@ -306,6 +306,8 @@ Successful login returns a Gateway-signed JWT Access Token and an opaque Refresh
 {"success":true,"accessToken":"<signed-jwt>","refreshToken":"<opaque-token>","tokenType":"Bearer","expiresAt":"<RFC3339>","expiresIn":900,"sessionId":"<same JWT; legacy alias>"}
 ```
 
+Gateway limits `POST /login` over a rolling 60 seconds in shared Redis. Login allows 120 attempts per peer IP (`LOGIN_IP_RPM`) and 10 per normalized account. Registration allows 30 per peer IP (`REGISTER_IP_RPM`) and 5 per account. Both limits must pass. Invalid IP settings outside 1..100000 fall back to defaults. The direct peer is used even behind a proxy. HTTP 429 includes seconds until retry. Limiter outages and UserData overload return 503. Each Gateway also caps concurrent login and registration work at 210 combined (AUTH_MAX_INFLIGHT). Database admission precedes transaction creation and covers commit or rollback. Use backoff with jitter and reuse the original registration idempotency key.
+
 For `POST /login`, malformed input returns `400`, duplicate registration or invalid login credentials return `401`, and a recognized downstream deadline error returns `503 Request timed out`. If UserData or the Refresh Token store is unavailable, login returns `503`. Other unexpected UserData errors or JWT signing failures return `500`. Login authentication is independent of Redis Session storage. The route timeout middleware only cancels the request context; it does not automatically write a `503` response.
 
 Login always revalidates credentials through UserData and issues a fresh credential pair. Access JWTs are never stored or checked in Redis; Refresh Tokens are random 256-bit secrets, while Redis stores only their SHA-256 hashes and family metadata for seven days. Each successful refresh atomically rotates both credentials. Reusing a rotated Refresh Token revokes that family. Gateway still reserves a Redis Message ID for UserData's separate business idempotency contract, so login can return `503` if that reservation fails. Configure `JWT_SECRET` with at least 32 bytes. `HTTP_IDEMPOTENCY_HMAC_KEY` protects business idempotency records and should be a high-entropy deployment secret. Use HTTPS for credential exchange in production and store Refresh Tokens in secure client credential storage.
@@ -490,7 +492,7 @@ By default it reads [`game/config/config.yaml`](game/config/config.yaml) and lis
 
 When running Gateway outside Compose, set `GATEWAY_GAME_GRPC_ADDR` to the reachable Game gRPC address (for example, `127.0.0.1:26531`).
 
-UserData maps password-hash/database admission exhaustion to `RESOURCE_EXHAUSTED`, repeated message IDs to `ALREADY_EXISTS`, and missing/invalid message ID state to `FAILED_PRECONDITION`. Gateway login currently exposes these as generic HTTP `500` responses. Gateway and Room gRPC clients use insecure transport credentials; these RPC endpoints have no service authentication.
+UserData maps password-hash/database admission exhaustion to `RESOURCE_EXHAUSTED`, repeated message IDs to `ALREADY_EXISTS`, and missing/invalid message ID state to `FAILED_PRECONDITION`. Gateway maps admission exhaustion to HTTP `503` with `Retry-After: 1`. Internal gRPC uses mTLS.
 
 ## State machine and business constraints
 
@@ -600,18 +602,18 @@ Recreate UserData to apply changes:
 docker compose up -d --build userdata
 ```
 
-The pool bounds active database connections and the acquisition timeout bounds how long a caller waits. UserData also applies a bounded admission gate before repository operations; its default is 10 active operations, 10 waiting callers and a 1-second admission wait. Keep its active limit at or below the Hikari maximum so admitted work does not simply accumulate inside Hikari. The JPA query timeout is a JDBC/provider hint, and socket timeout bounds network I/O rather than guaranteeing that MySQL cancels server-side work immediately. Monitor Hikari active, idle and pending connections alongside the database admission metrics, and validate slow-query behavior against an isolated database.
+The pool bounds active database connections and the acquisition timeout bounds how long a caller waits. UserData also applies a bounded admission gate before repository operations; its default is 10 active operations, 200 waiting callers and a 1-second admission wait. Keep its active limit at or below the Hikari maximum so admitted work does not simply accumulate inside Hikari. The JPA query timeout is a JDBC/provider hint, and socket timeout bounds network I/O rather than guaranteeing that MySQL cancels server-side work immediately. Monitor Hikari active, idle and pending connections alongside the database admission metrics, and validate slow-query behavior against an isolated database.
 
 ## Database admission control
 
-All repository operations made through `UserService` pass through one fair semaphore. Defaults are aligned with the Hikari pool: at most 10 operations execute at once, at most 10 additional callers wait, and each waiter waits no longer than 1 second. Calls beyond the waiting limit, or calls that time out, fail with gRPC `RESOURCE_EXHAUSTED`; they are not reported as a missing user or successful registration.
+All repository operations made through `UserService` pass through one fair semaphore. Defaults are aligned with the Hikari pool: at most 10 operations execute at once, at most 200 additional callers wait, and each waiter waits no longer than 1 second. Calls beyond the waiting limit, or calls that time out, fail with gRPC `RESOURCE_EXHAUSTED`; they are not reported as a missing user or successful registration.
 
 Override the admission settings in the root `.env` and recreate UserData:
 
 | Environment variable | Default | Meaning |
 |---|---:|---|
 | `USERDATA_DATABASE_MAX_CONCURRENCY` | `10` | Maximum simultaneous repository operations; keep aligned with `MYSQL_POOL_MAX_SIZE` |
-| `USERDATA_DATABASE_MAX_WAITERS` | `10` | Maximum callers waiting for an admission permit; `0` rejects immediately when all permits are occupied |
+| `USERDATA_DATABASE_MAX_WAITERS` | `200` | Maximum callers waiting for an admission permit; `0` rejects immediately when all permits are occupied |
 | `USERDATA_DATABASE_ACQUIRE_TIMEOUT` | `1s` | Maximum time each caller waits for an admission permit |
 
 The queue is bounded, but these waiting callers still occupy their existing gRPC request threads. The gate does not create a new thread pool. Grafana's **Database admission and bounded waiters** panel shows executing operations, waiters, peak execution concurrency and rejection rates. The Hikari pending metric remains useful for identifying pool contention outside or beyond this gate.
@@ -624,7 +626,7 @@ UserData routes both BCrypt `encode()` (registration) and `matches()` (login) th
 |---|---:|---|
 | `USERDATA_PASSWORD_HASH_MAX_CONCURRENCY` | `10` | Simultaneous BCrypt executions; `0` disables the execution limit |
 | `USERDATA_PASSWORD_HASH_ACQUIRE_TIMEOUT` | `5s` | Maximum time waiting for an execution permit |
-| `USERDATA_PASSWORD_HASH_MAX_WAITERS` | `100` | Maximum queued waiters; `0` rejects immediately when no permit is available |
+| `USERDATA_PASSWORD_HASH_MAX_WAITERS` | `200` | Maximum queued waiters; `0` rejects immediately when no permit is available |
 
 When all permits are occupied and the waiter limit is reached or its timeout expires, the request fails explicitly; it is not silently treated as a bad password or successful registration. These settings are useful for controlled performance experiments and should be evaluated alongside BCrypt latency, permit wait, throughput, CPU and rejection metrics.
 
@@ -733,3 +735,5 @@ The standalone Java UserData test clients require DNS access to `userdata:26530`
 ### Match load test
 
 Run `python3 scripts/match_load.py` for three closed-loop bursts at 4 and 32 two-player rooms. Run `python3 scripts/match_load.py --rate 100 --moves 2000 --repeat 1` for 20 seconds at 100 scheduled moves per room per second. Requires Python 3.9+, OpenSSL 3+ and Docker Compose v2. Each run creates a disposable six-service project. Each move must be acknowledged, broadcast identically to both players and reflected in the final checkpoint revision. JSON latency percentiles measure time until both updates arrive, starting at actual send for bursts or scheduled send for paced tests. wire_ measures actual send to both receipts and lag_ measures send delay against schedule. Setup and warmup are excluded. Bursts use accumulated rate-limit tokens. Local tmpfs Redis results do not predict sustained capacity with production disk persistence.
+
+Run `python3 scripts/auth_match_load.py` for default throttle checks, mixed authentication and gameplay, and overload recovery. Only the disposable stack increases both IP limits to 10000 after checking defaults. Account limits stay enabled. Each latency array contains P50, P95 and P99 in milliseconds.

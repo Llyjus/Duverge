@@ -22,49 +22,54 @@ import (
 )
 
 type unavailableHTTPUserData struct {
+	code codes.Code
 	userdatapb.UnimplementedUserDataServiceServer
 }
 
-func (unavailableHTTPUserData) UserRegistration(context.Context, *userdatapb.UserRegistrationRequest) (*userdatapb.UserRegistrationResponse, error) {
-	return nil, status.Error(codes.Unavailable, "injected service outage")
+func (u unavailableHTTPUserData) UserRegistration(context.Context, *userdatapb.UserRegistrationRequest) (*userdatapb.UserRegistrationResponse, error) {
+	return nil, status.Error(u.code, "injected service outage")
 }
 
-func (unavailableHTTPUserData) UserLogin(context.Context, *userdatapb.UserLoginRequest) (*userdatapb.UserLoginResponse, error) {
-	return nil, status.Error(codes.Unavailable, "injected service outage")
+func (u unavailableHTTPUserData) UserLogin(context.Context, *userdatapb.UserLoginRequest) (*userdatapb.UserLoginResponse, error) {
+	return nil, status.Error(u.code, "injected service outage")
 }
 
 func TestLoginAndRegistrationReportUserDataUnavailable(t *testing.T) {
-	redisAddr := startTestRedis(t)
-	userDataAddr := startGRPCServer(t, func(server *grpc.Server) {
-		userdatapb.RegisterUserDataServiceServer(server, unavailableHTTPUserData{})
-	})
-	userDataClient, err := userdataclient.NewClient(userDataAddr)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(userDataClient.Close)
-
-	redisClient := newTestRedisClient(redisAddr)
-	t.Cleanup(func() { _ = redisClient.Close() })
-	tokens := testJWTService(t)
-	refreshTokens, _ := testRefreshManager(t, tokens)
-	handler := loginhandler.NewHandler(userDataClient, redisstore.NewHTTPStore(redisClient), tokens, refreshTokens)
-
-	for _, operation := range []string{"register", "login"} {
-		t.Run(operation, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			defer cancel()
-			body := `{"type":"` + operation + `","accountId":"probe","password":"probe"}`
-			request := httptest.NewRequest("POST", "/login", strings.NewReader(body)).WithContext(ctx)
-			response := httptest.NewRecorder()
-
-			handler.ServeHTTP(response, request)
-
-			if response.Code != 503 {
-				t.Fatalf("HTTP status = %d, want 503; body: %s", response.Code, response.Body.String())
+	for _, code := range []codes.Code{codes.Unavailable, codes.ResourceExhausted} {
+		t.Run(code.String(), func(t *testing.T) {
+			redisAddr := startTestRedis(t)
+			userDataAddr := startGRPCServer(t, func(server *grpc.Server) {
+				userdatapb.RegisterUserDataServiceServer(server, unavailableHTTPUserData{code: code})
+			})
+			userDataClient, err := userdataclient.NewClient(userDataAddr)
+			if err != nil {
+				t.Fatal(err)
 			}
-			if !strings.Contains(response.Body.String(), "UserData service unavailable") {
-				t.Fatalf("unexpected response body: %s", response.Body.String())
+			t.Cleanup(userDataClient.Close)
+
+			redisClient := newTestRedisClient(redisAddr)
+			t.Cleanup(func() { _ = redisClient.Close() })
+			tokens := testJWTService(t)
+			refreshTokens, _ := testRefreshManager(t, tokens)
+			handler := loginhandler.NewHandler(userDataClient, redisstore.NewHTTPStore(redisClient), tokens, refreshTokens)
+
+			for _, operation := range []string{"register", "login"} {
+				t.Run(operation, func(t *testing.T) {
+					ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+					defer cancel()
+					body := `{"type":"` + operation + `","accountId":"probe","password":"probe"}`
+					request := httptest.NewRequest("POST", "/login", strings.NewReader(body)).WithContext(ctx)
+					response := httptest.NewRecorder()
+
+					handler.ServeHTTP(response, request)
+
+					if response.Code != 503 || response.Header().Get("Retry-After") != "1" {
+						t.Fatalf("HTTP status = %d, want 503; body: %s", response.Code, response.Body.String())
+					}
+					if !strings.Contains(response.Body.String(), "UserData service unavailable") {
+						t.Fatalf("unexpected response body: %s", response.Body.String())
+					}
+				})
 			}
 		})
 	}

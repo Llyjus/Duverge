@@ -30,6 +30,8 @@ type RefreshTokenIssuer interface {
 }
 
 type Handler struct {
+	limits      *rateLimits
+	inflight    chan struct{}
 	users       UserDataService
 	messageIDs  port.MessageIDGenerator
 	tokens      TokenIssuer
@@ -48,7 +50,8 @@ func NewHandler(users UserDataService, messageIDs port.MessageIDGenerator, token
 		refresh = refreshIssuers[0]
 	}
 	return &Handler{
-		users: users, messageIDs: messageIDs, tokens: tokens,
+		inflight: make(chan struct{}, positiveEnv("AUTH_MAX_INFLIGHT", 210)),
+		users:    users, messageIDs: messageIDs, tokens: tokens,
 		refresh:     refresh,
 		idempotency: coordinator, retention: httpidempotency.RetentionFromEnv(),
 	}
@@ -69,7 +72,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Password string `json:"password"`
 		DeviceID string `json:"deviceId"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil {
 		httpidempotency.Write(w, textResponse(http.StatusBadRequest, "Invalid request body"))
 		return
 	}
@@ -78,6 +81,18 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	operation = req.Type
+	if h.limits != nil && !h.limits.admit(w, r, operation, req.Username) {
+		return
+	}
+	// Avoid creating more downstream RPCs than the default 10 active
+	// plus 200 queued operations. Both routes share this per-Gateway budget.
+	select {
+	case h.inflight <- struct{}{}:
+		defer func() { <-h.inflight }()
+	default:
+		writeResult(w, textResponse(http.StatusServiceUnavailable, "Authentication service busy"))
+		return
+	}
 	if req.Type == "login" {
 		h.handleLogin(w, r, req.Username, req.Password, req.DeviceID)
 		return
@@ -104,12 +119,12 @@ func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request, accountID,
 	// authentication; tokens are never stored or validated in Redis.
 	messageID, err := h.messageIDs.GenerateMessageID(r.Context())
 	if err != nil {
-		httpidempotency.Write(w, mapUserDataError("login", err))
+		writeResult(w, mapUserDataError("login", err))
 		return
 	}
 	authenticated, err := login(h.users, r.Context(), accountID, password, messageID)
 	if err != nil {
-		httpidempotency.Write(w, mapUserDataError("login", err))
+		writeResult(w, mapUserDataError("login", err))
 		return
 	}
 	if !authenticated {
@@ -171,6 +186,14 @@ func (h *Handler) handleRegister(w http.ResponseWriter, r *http.Request, account
 		},
 		func(err error) httpidempotency.Response { return mapUserDataError("register", err) },
 	)
+	writeResult(w, response)
+}
+
+func writeResult(w http.ResponseWriter, response httpidempotency.Response) {
+	if response.Status == http.StatusServiceUnavailable {
+		w.Header().Set("Retry-After", "1")
+		w.Header().Set("Cache-Control", "no-store")
+	}
 	httpidempotency.Write(w, response)
 }
 

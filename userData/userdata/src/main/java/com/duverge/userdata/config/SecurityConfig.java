@@ -20,7 +20,7 @@ public class SecurityConfig {
             MeterRegistry meterRegistry,
             @Value("${userdata.password-hash.max-concurrency:10}") int maxConcurrency,
             @Value("${userdata.password-hash.acquire-timeout:5s}") Duration acquireTimeout,
-            @Value("${userdata.password-hash.max-waiters:100}") int maxWaiters) {
+            @Value("${userdata.password-hash.max-waiters:200}") int maxWaiters) {
         return new LimitedPasswordEncoder(meterRegistry, maxConcurrency, acquireTimeout, maxWaiters);
     }
 
