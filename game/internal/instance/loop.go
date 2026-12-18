@@ -30,7 +30,7 @@ func (i *GameInstance) acceptsInput() bool {
 
 // Moves are event driven. Sleep until the next deadline rather than polling
 // every instance at a fixed frame rate when no simulation step is needed.
-func (m *Manager) runMatch(i *GameInstance) {
+func (m *Manager) runMatch(i *GameInstance, replayPending bool) {
 	defer m.loops.Done()
 	timer := time.NewTimer(0)
 	defer timer.Stop()
@@ -43,7 +43,7 @@ func (m *Manager) runMatch(i *GameInstance) {
 		case <-wake:
 		case <-timer.C:
 		}
-		next, err := i.step()
+		next, err := i.step(replayPending)
 		if !next.IsZero() && err == nil {
 			timer.Reset(time.Until(next))
 			wake = i.wake

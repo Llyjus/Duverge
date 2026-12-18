@@ -78,7 +78,7 @@ func (m *Manager) CreateInstanceForRoom(id, roomID string) (*GameInstance, error
 		}
 		m.instances[id] = instance
 		m.loops.Add(1)
-		go m.runMatch(instance)
+		go m.runMatch(instance, false)
 	} else {
 		m.instances[id] = instance
 	}

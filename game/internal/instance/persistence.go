@@ -174,7 +174,7 @@ func (m *Manager) Recover(ctx context.Context, db *redis.Client) error {
 		m.loops.Add(1)
 		m.mu.Unlock()
 		slog.Info("restored match", "instance", i.id, "revision", i.revision, "pending", cp.Pending != nil)
-		go m.runMatch(i)
+		go m.runMatch(i, cp.Pending != nil)
 	}
 	return it.Err()
 }

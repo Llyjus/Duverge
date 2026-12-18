@@ -121,12 +121,18 @@ func (i *GameInstance) TaskResult(id string) (TaskResult, bool) {
 
 const batchLimit = 64
 
-// step checks the match deadline first. A nonzero wake time means the
-// match is still running. On failure roll back both the queue and outputs.
-func (i *GameInstance) step() (time.Time, error) {
+// A nonzero wake time keeps the loop waiting. On failure roll back both
+// the queue and outputs. Only a restored outbox needs early delivery.
+func (i *GameInstance) step(replayPending bool) (time.Time, error) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	now := time.Now()
+	// Before the deadline the explicit caller owns completion retries. Neither
+	// the startup timer nor an old task wake should race that caller. A restored
+	// outbox has no caller, so it must be delivered immediately.
+	if i.state == StateFinishing && !replayPending && now.Before(i.deadline) {
+		return i.deadline, nil
+	}
 	if i.state != StateRunning || !now.Before(i.deadline) {
 		return time.Time{}, nil
 	}
