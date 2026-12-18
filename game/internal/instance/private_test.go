@@ -59,7 +59,7 @@ func TestPhase3BScheduledRollback(t *testing.T) {
 					_, err := i.Recruit("g", "a", 1, []byte(`{"profession":"military","cost":1,"quantity":1}`))
 					return err
 				}
-				_, err := i.step(false)
+				_, _, err := i.step(false)
 				return err
 			}
 			if err = apply(); err != errSuperseded {

@@ -107,7 +107,7 @@ func orphanCandidate(raw, room, id string, now time.Time) bool {
 	}
 	switch cp.Version {
 	case 1:
-		return cp.RoomID != room || cp.ID != id || cp.DeadlineMS <= now.UnixMilli()
+		return cp.RoomID != room || cp.ID != id || (cp.DeadlineMS != 0 && cp.DeadlineMS <= now.UnixMilli())
 	case 2:
 		// Only reclaim running matches. Pending is the durable completion outbox.
 		return cp.RoomID == room && cp.ID == id && cp.State == "running" && cp.ServerID != "" && len(cp.Pending) == 0

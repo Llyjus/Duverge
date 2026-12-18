@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-const DefaultMatchDuration = time.Minute
+const DefaultMatchDuration time.Duration = 0
 
 const DrainAllowance = 15 * time.Second
 
@@ -105,8 +105,8 @@ func Load(path string) (Config, error) {
 	cfg.MatchDuration = DefaultMatchDuration
 	if raw := os.Getenv("GAME_MATCH_DURATION"); raw != "" {
 		d, err := time.ParseDuration(raw)
-		if err != nil || d <= 0 {
-			return Config{}, fmt.Errorf("GAME_MATCH_DURATION must be a positive duration, got %q", raw)
+		if err != nil || d < 0 {
+			return Config{}, fmt.Errorf("GAME_MATCH_DURATION must be non-negative, got %q", raw)
 		}
 		cfg.MatchDuration = d
 	}

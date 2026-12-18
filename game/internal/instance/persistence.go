@@ -18,6 +18,7 @@ const matchPrefix = "game_match:"
 // A FINISHING record is also the durable outbox. No second write is needed
 // between committing the result and making it available for delivery.
 type checkpoint struct {
+	World                *worldRecord               `json:",omitempty"`
 	Private              *privateState              `json:",omitempty"`
 	Gameplay             map[string]player.Snapshot `json:",omitempty"`
 	Tasks                scheduler.Snapshot         `json:",omitempty"`
@@ -50,7 +51,7 @@ if ARGV[4] == 'running' or ARGV[5] ~= '' then
  if r.status ~= 'in_game' or r.gameInstanceId ~= ARGV[3] then return 0 end
 end
 redis.call('SET',KEYS[1],ARGV[2])
-if ARGV[5] ~= '' and ARGV[4] == 'running' then
+if ARGV[5] ~= '' and ARGV[4] == 'running' and tonumber(ARGV[6]) > 0 then
  redis.call('PEXPIRE',KEYS[1],ARGV[6])
 end
 return 1`)
@@ -64,8 +65,8 @@ func (i *GameInstance) persistLocked() error {
 	if i.lease != nil {
 		return i.persistMemoryLocked()
 	}
-	cp := checkpoint{Private: &i.private, Version: 1, ID: i.id, RoomID: i.roomID, CreatedAt: i.createdAt, UpdatedAt: i.updatedAt,
-		DeadlineMS: i.deadline.UnixMilli(), Revision: i.revision, Players: i.players, Routes: map[string]string{}}
+	cp := checkpoint{World: i.worldRecord, Private: &i.private, Version: 1, ID: i.id, RoomID: i.roomID, CreatedAt: i.createdAt, UpdatedAt: i.updatedAt,
+		DeadlineMS: i.endsAtMillis(), Revision: i.revision, Players: i.players, Routes: map[string]string{}}
 	if i.tasks != nil {
 		cp.Tasks = i.tasks.Snapshot()
 		cp.Results = i.results
@@ -104,7 +105,10 @@ func (i *GameInstance) replaceLocked(raw, phase string) error {
 		keys = append(keys, serverPrefix+owner)
 	}
 	// Bound abandoned metadata even if a compensating Room rollback removes the room.
-	ttl := time.Until(i.deadline).Milliseconds() + int64((24 * time.Hour).Milliseconds())
+	var ttl int64
+	if !i.deadline.IsZero() {
+		ttl = time.Until(i.deadline).Milliseconds() + (24 * time.Hour).Milliseconds()
+	}
 	ok, err := storeMatch.Run(ctx, i.db, keys, i.saved, raw, i.id, phase, owner, ttl).Int()
 	if err != nil {
 		return fmt.Errorf("persist match %s: %w", i.id, err)
@@ -131,7 +135,7 @@ func (m *Manager) Recover(ctx context.Context, db *redis.Client) error {
 			return err
 		}
 		var cp checkpoint
-		if err := json.Unmarshal([]byte(raw), &cp); err != nil || (cp.Version != 1 && cp.Version != 2) || cp.ID == "" || cp.RoomID == "" || key != matchPrefix+cp.ID || cp.DeadlineMS <= 0 {
+		if err := json.Unmarshal([]byte(raw), &cp); err != nil || (cp.Version != 1 && cp.Version != 2) || cp.ID == "" || cp.RoomID == "" || key != matchPrefix+cp.ID || cp.DeadlineMS < 0 {
 			slog.Error("invalid checkpoint left for inspection", "key", key)
 			continue
 		}
@@ -149,9 +153,10 @@ func (m *Manager) Recover(ctx context.Context, db *redis.Client) error {
 		if _, e := m.GetInstance(cp.ID); e == nil {
 			continue
 		}
-		i, err := NewGameInstanceForRoom(cp.ID, cp.RoomID)
+		i, err := newWithWorld(cp.ID, cp.RoomID, cp.World, cp.Players)
 		if err != nil {
-			return err
+			slog.Error("invalid world left for inspection", "key", key, "error", err)
+			continue
 		}
 		i.initSchedule(m.handler)
 		i.tasks, err = scheduler.Restore(cp.Tasks)
@@ -167,7 +172,9 @@ func (m *Manager) Recover(ctx context.Context, db *redis.Client) error {
 		i.createdAt, i.updatedAt = cp.CreatedAt, cp.UpdatedAt
 		// Use one clock sample so conversion never truncates an extra millisecond.
 		now := time.Now()
-		i.deadline = now.Add(time.UnixMilli(cp.DeadlineMS).Sub(now))
+		if cp.DeadlineMS > 0 {
+			i.deadline = now.Add(time.UnixMilli(cp.DeadlineMS).Sub(now))
+		}
 		i.revision, i.players = cp.Revision, cp.Players
 		for user, p := range i.players {
 			p.Gateway = cp.Routes[user]
@@ -241,7 +248,7 @@ func (i *GameInstance) persistMemoryLocked() error {
 	if !i.lease.valid() {
 		return errSuperseded
 	}
-	meta := memoryRecord{Version: 2, ID: i.id, RoomID: i.roomID, ServerID: i.lease.id, State: "running", CreatedAt: i.createdAt, DeadlineMS: i.deadline.UnixMilli()}
+	meta := memoryRecord{Version: 2, ID: i.id, RoomID: i.roomID, ServerID: i.lease.id, State: "running", CreatedAt: i.createdAt, DeadlineMS: i.endsAtMillis()}
 	if i.state == StateFinishing {
 		meta.State = "pending"
 		meta.Pending = &i.completion

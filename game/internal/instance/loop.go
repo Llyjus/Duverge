@@ -43,9 +43,13 @@ func (m *Manager) runMatch(i *GameInstance, replayPending bool) {
 		case <-wake:
 		case <-timer.C:
 		}
-		next, err := i.step(replayPending)
-		if !next.IsZero() && err == nil {
-			timer.Reset(time.Until(next))
+		next, complete, err := i.step(replayPending)
+		if !complete && err == nil {
+			if next.IsZero() {
+				timer.Stop()
+			} else {
+				timer.Reset(time.Until(next))
+			}
 			wake = i.wake
 			backoff = 250 * time.Millisecond
 			continue
@@ -70,9 +74,13 @@ func (m *Manager) runMatch(i *GameInstance, replayPending bool) {
 				slog.Warn("discarding superseded match", "instance", i.id)
 				return
 			}
-			if !next.IsZero() {
+			if !complete {
 				slog.Warn("retrying scheduled tasks", "instance", i.id, "error", err)
-				timer.Reset(min(backoff, time.Until(i.deadline)))
+				delay := backoff
+				if !i.deadline.IsZero() {
+					delay = min(delay, time.Until(i.deadline))
+				}
+				timer.Reset(delay)
 				backoff = min(2*backoff, 10*time.Second)
 				wake = i.wake
 				continue

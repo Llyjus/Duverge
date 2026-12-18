@@ -47,11 +47,15 @@ func (i *GameInstance) JoinWithLoadout(gateway, room, user string, preset loadou
 		if err != nil {
 			return Update{}, err
 		}
+		if !i.board.Theme.AllowsHero(preset.Hero().ID) {
+			return Update{}, errors.New("hero unavailable on this map")
+		}
 		i.gameplay[user] = state
 		if err := i.initWallet(user, now); err != nil {
 			delete(i.gameplay, user)
 			return Update{}, err
 		}
+		i.worldRecord.Slots[user] = len(i.players)
 		i.revision++
 	}
 	if err := i.settle(user, now); err != nil {
@@ -65,6 +69,7 @@ func (i *GameInstance) JoinWithLoadout(gateway, room, user string, preset loadou
 		if ok {
 			i.players[user] = old
 		} else {
+			delete(i.worldRecord.Slots, user)
 			delete(i.players, user)
 			delete(i.gameplay, user)
 			i.revision--

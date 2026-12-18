@@ -221,6 +221,23 @@ func TestRecruitmentStream(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := m.Game(ctx, s, protocol.Message{Type: "game", Data: json.RawMessage(`{"type":"mapPreview","room_id":"other"}`)}); err == nil {
+		t.Fatal("preview outside room")
+	}
+	for range 2 {
+		send(`{"type":"mapPreview","room_id":"r"}`)
+		body, err := connection.ReadMessage(peer)
+		var preview struct {
+			Data struct {
+				Type     string
+				Accepted bool
+				State    map[string]string
+			}
+		}
+		if err != nil || json.Unmarshal(body, &preview) != nil || preview.Data.Type != "mapPreviewResponse" || !preview.Data.Accepted || len(preview.Data.State) != 2 || preview.Data.State["map_theme"] == "" || preview.Data.State["map_theme_zh"] == "" || s.Joined("m") {
+			t.Fatal(string(body), err)
+		}
+	}
 	type response struct {
 		Data struct {
 			Type     string

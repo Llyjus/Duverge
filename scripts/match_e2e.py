@@ -258,6 +258,18 @@ def recruitment_cases(room, names, tokens, clients):
                                                   targetStatus=True), token)['status'], 'ready')
     match = post('/room/room', dict(type='startGame', roomId=room), tokens[0])['gameInstanceId']
     metadata = redis_get('game_match:' + match)
+    check(json.loads(metadata)['DeadlineMS'] == 0, 'unlimited match acquired a deadline')
+    preview = None
+    for conn in clients:
+        send(conn, 'game', type='mapPreview', room_id=room)
+        reply = receive(conn, 'mapPreviewResponse')
+        check(reply['accepted'] and reply['instance_id'] == match, reply)
+        state = reply['state']
+        check(set(state) == {'map_theme', 'map_theme_zh'} and all(state.values()), state)
+        check(preview is None or preview == state, 'different themes in same room')
+        preview = state
+    check(redis_get('game_match:' + match) == metadata, 'preview modified metadata')
+    print('PASS pre-join theme and unlimited match', flush=True)
     latest = [{}, {}]
 
     def until(index, predicate):
@@ -457,7 +469,7 @@ if __name__ == '__main__':
                TEST_DURATION='90s' if args.memory_crash else ('12s' if args.recovery else '5s'),
                TEST_IDLE='90s' if args.recovery or args.memory_crash else '10s')
     if args.recruitment:
-        ENV.update(TEST_DURATION='30s', TEST_IDLE='30s', TEST_RECRUITMENT_INTERVAL='1s')
+        ENV.update(TEST_DURATION='0s', TEST_IDLE='30s', TEST_RECRUITMENT_INTERVAL='1s')
     certs = tempfile.TemporaryDirectory()
     ENV['TEST_CERTS'] = str(Path(certs.name) / 'tls')
     generate(Path(ENV['TEST_CERTS']))

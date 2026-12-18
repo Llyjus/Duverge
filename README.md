@@ -101,7 +101,7 @@ Duverge/
 1. **Registration and login.** Gateway reserves a message ID in Redis. UserData checks the credentials or creates the account in MySQL. On successful login Gateway issues a short-lived JWT and a refresh token.
 2. **TCP authentication and chat.** Send the access token in the first auth frame. Gateway binds the verified identity to the socket and initializes online status. Heartbeats renew the status TTL. Chat uses the local connection registry.
 3. **Room and match creation.** The host creates a room, another player joins and both prepare. Room records the instance ID in Redis. Gateway sends START over the existing Game stream and waits for RUNNING. If creation fails, Gateway requests an instance-scoped rollback.
-4. **Play and completion.** Send `playerJoin` with the room ID and then `playerAction` with the instance ID and increasing sequence numbers. Game broadcasts state snapshots. At the deadline Game sends GameCompleted. Gateway calls Room.EndGame and acknowledges the event so Game can release the instance. The same players can prepare again.
+4. **Play and completion.** Send `playerJoin` with the room ID and then `playerAction` with the instance ID and increasing sequence numbers. Game broadcasts state snapshots. Game sends GameCompleted on explicit completion or when a configured test timer expires. Gateway calls Room.EndGame and acknowledges the event so Game can release the instance. The same players can prepare again.
 
 ## Request dispatch and error propagation
 
@@ -652,6 +652,18 @@ UserData routes both BCrypt `encode()` (registration) and `matches()` (login) th
 
 When all permits are occupied and the waiter limit is reached or its timeout expires, the request fails explicitly; it is not silently treated as a bad password or successful registration. These settings are useful for controlled performance experiments and should be evaluated alongside BCrypt latency, permit wait, throughput, CPU and rejection metrics.
 
+### Map preview before joining
+
+After START, authenticated room members can send a TCP game frame before locking their loadout.
+
+```json
+{"version":"1.0","type":"game","data":{"type":"mapPreview","room_id":"12345"}}
+```
+
+The `mapPreviewResponse` returns the instance ID and two public fields in `data.state`, `map_theme` and `map_theme_zh`. This read does not join the match, reserve a spawn or expose coordinates. Existing clients can still join directly.
+
+By default matches have no deadline and snapshots omit `ends_at_unix_ms`. Use a positive `GAME_MATCH_DURATION` for timed tests. Combat victory detection is pending, so unlimited matches currently need explicit server completion or operational cleanup.
+
 ### Match lifecycle and recovery
 
 Compose runs one Game process. Choose `GAME_STATE_MODE` before starting it.
@@ -665,7 +677,7 @@ A disconnected player can reconnect while the original process is serving the ma
 
 Game renews its process lease every 5 seconds with a 15-second TTL. Room checks lost ownership again under Redis WATCH after `ROOM_ORPHAN_GRACE` (30s by default). Allow extra time for the scan. A replacement process gets a fresh ID. For a standalone Game without `GAME_REDIS_ADDR`, disable Room's orphan watcher. This deployment supports a single Game endpoint.
 
-On SIGTERM or SIGINT, Game rejects new matches while existing matches finish. Set `GAME_DRAIN_TIMEOUT` longer than a match and allow extra time for gRPC shutdown in Docker. Keep Gateway, Room and Redis running while draining Game. A simultaneous full-stack shutdown can interrupt completion delivery.
+On SIGTERM or SIGINT, Game rejects new matches while existing matches finish. Choose `GAME_DRAIN_TIMEOUT` for the deployment window and allow extra time for gRPC shutdown in Docker. The default is 15 seconds plus the configured match duration. Keep Gateway, Room and Redis running while draining Game. A simultaneous full-stack shutdown can interrupt completion delivery.
 
 Use `python3 scripts/match_e2e.py --memory-crash` to verify lost-match cleanup and room reuse. Use `python3 scripts/match_e2e.py --recovery` to check snapshot recovery, pending-event replay and missing-record cleanup. Both use a disposable Docker project. The load scripts default to checkpoint mode for their revision assertions.
 
@@ -745,7 +757,7 @@ cd userData/userdata
 - TCP connection state is held in one Gateway process's memory and is not shared across replicas.
 - Repeated room creation can overwrite the current user status without removing an older membership.
 - Chat is not persisted.
-- Game completion is handed to Gateway over the bidirectional `GameService.Connect` stream; Gateway forwards it to Room's `EndGame` RPC and retries transient failures. Game uses GAME_MATCH_DURATION (default 60s), and defaults to in-memory gameplay. See Match lifecycle and recovery for failure behavior.
+- Game completion is handed to Gateway over the bidirectional `GameService.Connect` stream; Gateway forwards it to Room's `EndGame` RPC and retries transient failures. Game uses `GAME_MATCH_DURATION` (default `0s`, unlimited), and defaults to in-memory gameplay. See Match lifecycle and recovery for failure behavior.
 - Add request size and field validation, rate limiting, immediate JWT revocation and fine-grained authorization before production use.
 - Metrics and dashboards are configured for local development/load testing. cAdvisor/container throttling metrics are not currently scraped.
 

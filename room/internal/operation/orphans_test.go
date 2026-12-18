@@ -85,3 +85,10 @@ func TestMemoryOrphanRecheck(t *testing.T) {
 		t.Fatal("orphan not cleaned", r, err)
 	}
 }
+
+func TestUnlimitedCheckpointHasNoOrphanDeadline(t *testing.T) {
+	raw := `{"Version":1,"ID":"i","RoomID":"r","DeadlineMS":0}`
+	if orphanCandidate(raw, "r", "i", time.Now().AddDate(50, 0, 0)) || !orphanCandidate(raw, "r", "other", time.Now()) {
+		t.Fatal("deadline-free checkpoint lost room ownership fencing")
+	}
+}

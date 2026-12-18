@@ -1,0 +1,39 @@
+package tile
+
+import "game/internal/character"
+
+type Position struct{ X, Y int }
+
+func (p Position) Distance(q Position) int {
+	return max(p.X, q.X) - min(p.X, q.X) + max(p.Y, q.Y) - min(p.Y, q.Y)
+}
+
+type Terrain string
+
+const (
+	Plains Terrain = "plains"
+	Hills  Terrain = "hills"
+	Water  Terrain = "water"
+)
+
+func (t Terrain) Valid() bool { return t == Plains || t == Hills || t == Water }
+
+type Building string
+
+const Base Building = "base"
+
+type Deposit struct {
+	OriginOre, CrystalOre int64
+}
+type Worker struct {
+	OwnerID, CharacterID string
+	Profession           character.Profession
+	WaterBound           bool
+}
+type Tile struct {
+	Terrain      Terrain
+	Building     Building
+	InfiniteCrop bool
+	Mine         Deposit
+	Occupant     Worker
+}

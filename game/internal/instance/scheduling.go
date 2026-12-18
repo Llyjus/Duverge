@@ -158,30 +158,30 @@ func (i *GameInstance) TaskResult(id string) (TaskResult, bool) {
 
 const batchLimit = 64
 
-// A nonzero wake time keeps the loop waiting. On failure roll back both
-// the queue and outputs. Only a restored outbox needs early delivery.
-func (i *GameInstance) step(replayPending bool) (time.Time, error) {
+// A zero wake time with complete=false waits for the next command.
+// Only a deadline or restored completion may trigger automatic delivery.
+func (i *GameInstance) step(replayPending bool) (wake time.Time, complete bool, err error) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	now := time.Now()
 	// Before the deadline the explicit caller owns completion retries. Neither
 	// the startup timer nor an old task wake should race that caller. A restored
 	// outbox has no caller, so it must be delivered immediately.
-	if i.state == StateFinishing && !replayPending && now.Before(i.deadline) {
-		return i.deadline, nil
+	if i.state == StateFinishing && !replayPending && (i.deadline.IsZero() || now.Before(i.deadline)) {
+		return i.deadline, false, nil
 	}
-	if i.state != StateRunning || !now.Before(i.deadline) {
-		return time.Time{}, nil
+	if i.state != StateRunning || (!i.deadline.IsZero() && !now.Before(i.deadline)) {
+		return time.Time{}, true, nil
 	}
 	if !i.lease.valid() {
-		return time.Time{}, errSuperseded
+		return time.Time{}, false, errSuperseded
 	}
 	next, ok := i.tasks.NextDeadline()
-	if !ok || !next.Before(i.deadline) {
-		return i.deadline, nil
+	if !ok || (!i.deadline.IsZero() && !next.Before(i.deadline)) {
+		return i.deadline, false, nil
 	}
 	if now.Before(next) {
-		return next, nil
+		return next, false, nil
 	}
 	before := i.tasks.Snapshot()
 	original := i.private.clone()
@@ -203,12 +203,12 @@ func (i *GameInstance) step(replayPending bool) (time.Time, error) {
 			w := i.private.Wallets[task.OwnerID]
 			if err := w.Recruitment.Credit(1); err != nil {
 				rollback()
-				return i.deadline, err
+				return i.deadline, false, err
 			}
 			i.private.Wallets[task.OwnerID] = w
 			if err := i.settle(task.OwnerID, now); err != nil {
 				rollback()
-				return i.deadline, err
+				return i.deadline, false, err
 			}
 			changed = true
 			continue
@@ -227,7 +227,7 @@ func (i *GameInstance) step(replayPending bool) (time.Time, error) {
 			data, err := i.handler(task, r)
 			if err != nil {
 				rollback()
-				return i.deadline, err
+				return i.deadline, false, err
 			}
 			r.Data = bytes.Clone(data)
 		}
@@ -241,7 +241,7 @@ func (i *GameInstance) step(replayPending bool) (time.Time, error) {
 	}
 	if err := persist(); err != nil {
 		rollback()
-		return i.deadline, err
+		return i.deadline, false, err
 	}
-	return now, nil
+	return now, false, nil
 }

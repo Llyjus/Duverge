@@ -72,7 +72,9 @@ func (m *Manager) CreateInstanceForRoom(id, roomID string) (*GameInstance, error
 	}
 	instance.private = newPrivate(m.rules)
 	if m.finish != nil && instance.roomID != "" {
-		instance.deadline = time.Now().Add(m.duration)
+		if m.duration > 0 {
+			instance.deadline = time.Now().Add(m.duration)
+		}
 		instance.db = m.db
 		instance.lease = m.lease
 		instance.initSchedule(m.handler)

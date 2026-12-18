@@ -6,6 +6,7 @@ import (
 	"game/internal/config"
 	"game/internal/player"
 	"game/internal/scheduler"
+	"game/internal/world"
 	"github.com/redis/go-redis/v9"
 	"strings"
 	"sync"
@@ -50,6 +51,8 @@ type CompletionNotifier interface {
 }
 
 type GameInstance struct {
+	board        *world.Map
+	worldRecord  *worldRecord
 	private      privateState
 	dispatch     *dispatch
 	tasks        *scheduler.Scheduler
@@ -81,6 +84,9 @@ func NewGameInstance(id string) (*GameInstance, error) {
 }
 
 func NewGameInstanceForRoom(id, roomID string) (*GameInstance, error) {
+	return newWithWorld(id, roomID, nil, nil)
+}
+func newWithWorld(id, roomID string, saved *worldRecord, players map[string]Player) (*GameInstance, error) {
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return nil, ErrInvalidInstanceID
@@ -89,6 +95,7 @@ func NewGameInstanceForRoom(id, roomID string) (*GameInstance, error) {
 	now := time.Now().UTC()
 	ctx, cancel := context.WithCancel(context.Background())
 	i := &GameInstance{
+		players:   players,
 		private:   newPrivate(config.Defaults()),
 		id:        id,
 		gameplay:  make(map[string]player.State),
@@ -98,6 +105,10 @@ func NewGameInstanceForRoom(id, roomID string) (*GameInstance, error) {
 		updatedAt: now,
 		ctx:       ctx,
 		cancel:    cancel,
+	}
+	if err := i.initWorld(saved); err != nil {
+		cancel()
+		return nil, err
 	}
 	i.initSchedule(nil)
 	return i, nil

@@ -38,10 +38,17 @@ func TestMatchDurationConfig(t *testing.T) {
 	if err := os.WriteFile(path, []byte("server:\n  grpc:\n    host: localhost\n    port: 26531\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	for _, raw := range []string{"0s", "-1s", "invalid"} {
+	for _, raw := range []string{"-1s", "invalid"} {
 		t.Setenv("GAME_MATCH_DURATION", raw)
 		if _, err := config.Load(path); err == nil {
 			t.Fatal("accepted duration", raw)
+		}
+	}
+	for _, raw := range []string{"", "0s"} {
+		t.Setenv("GAME_MATCH_DURATION", raw)
+		cfg, err := config.Load(path)
+		if err != nil || cfg.MatchDuration != 0 || cfg.DrainTimeout <= 0 {
+			t.Fatal(cfg, err)
 		}
 	}
 	t.Setenv("GAME_MATCH_DURATION", "90s")

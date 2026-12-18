@@ -26,7 +26,11 @@ func (h *GameHandler) player(s *GatewayStream, m *pb.GatewayMessage) error {
 		id = j.InstanceId
 		i, err := h.instances.GetInstance(id)
 		if err == nil {
-			update, err = i.Join(s.gatewayID, j.RoomId, j.UserId)
+			if string(j.InitialData) == "mapPreview" {
+				update.State, err = i.MapPreview(j.RoomId)
+			} else {
+				update, err = i.Join(s.gatewayID, j.RoomId, j.UserId)
+			}
 		}
 		r := &pb.JoinResponse{InstanceId: id, UserId: j.UserId, Accepted: err == nil, InitialState: update.State}
 		if err != nil {
@@ -67,7 +71,7 @@ func (h *GameHandler) player(s *GatewayStream, m *pb.GatewayMessage) error {
 			sendErr = err
 		}
 	}
-	if r := reply.GetJoinResponse(); sendErr == nil && r.GetAccepted() {
+	if r := reply.GetJoinResponse(); sendErr == nil && r.GetAccepted() && string(m.GetPlayerJoin().GetInitialData()) != "mapPreview" {
 		if match, err := h.instances.GetInstance(id); err == nil {
 			match.EnableViews(r.UserId, s.gatewayID, h.sendView)
 		}

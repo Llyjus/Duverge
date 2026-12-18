@@ -58,7 +58,7 @@ func Bind(manager *connection.ConnectionManager, store *redis.Client, client *ga
 	}
 	manager.Game = func(ctx context.Context, s *connection.Session, msg protocol.Message) error {
 		var in input
-		if json.Unmarshal(msg.Data, &in) != nil || in.Room == "" || (in.Instance == "" && in.Type != "playerJoin") || len(in.Room) > 64 || len(in.Instance) > 128 || len(msg.RequestID) > 128 {
+		if json.Unmarshal(msg.Data, &in) != nil || in.Room == "" || (in.Instance == "" && in.Type != "playerJoin" && in.Type != "mapPreview") || len(in.Room) > 64 || len(in.Instance) > 128 || len(msg.RequestID) > 128 {
 			return errors.New("invalid game request")
 		}
 		current, ok := manager.Get(s.UserID)
@@ -68,6 +68,8 @@ func Bind(manager *connection.ConnectionManager, store *redis.Client, client *ga
 		var join *pb.PlayerJoin
 		var action *pb.PlayerAction
 		switch in.Type {
+		case "mapPreview":
+			join = &pb.PlayerJoin{UserId: s.UserID, RoomId: in.Room, InstanceId: in.Instance, InitialData: []byte("mapPreview")}
 		case "playerJoin":
 			join = &pb.PlayerJoin{UserId: s.UserID, RoomId: in.Room, InstanceId: in.Instance}
 		case "playerReconnect":
@@ -116,7 +118,11 @@ func Bind(manager *connection.ConnectionManager, store *redis.Client, client *ga
 				out.Accepted = &j.Accepted
 				out.Error = j.ErrorMessage
 				out.State = j.InitialState
-				joined = j.Accepted
+				if in.Type == "mapPreview" {
+					out.Type = "mapPreviewResponse"
+				} else {
+					joined = j.Accepted
+				}
 			} else {
 				a := reply.GetActionResponse()
 				out.Type = "actionResponse"

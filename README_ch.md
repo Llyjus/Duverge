@@ -736,17 +736,25 @@ Compose 默认运行单个 Game 进程，通过 `GAME_REDIS_ADDR=redis:6379` 与
 
 Game 每 5 秒续租，租约有效期 15 秒。进程重启后取得全新 ID。Room 发现原进程失联后等待 `ROOM_ORPHAN_GRACE`（默认 30 秒），再通过 Redis WATCH 复核归属和租约。扫描周期会增加少量延迟。单独运行 Game 且不设置 `GAME_REDIS_ADDR` 时，应关闭 Room 的孤立房间扫描。当前部署仅支持单个 Game 服务端点。
 
-Game 收到 SIGTERM 或 SIGINT 后拒绝新局，允许已有对局继续至结束或排空超时。建议 `GAME_DRAIN_TIMEOUT` 长于一局，并为 Docker 停止过程额外预留 gRPC 关闭时间。排空期间请保持 Gateway、Room 和 Redis 运行。同时关闭整套服务可能中断结束通知。
+Game 收到 SIGTERM 或 SIGINT 后拒绝新局，允许已有对局继续至结束或排空超时。请按运维窗口设置 `GAME_DRAIN_TIMEOUT`（无限时模式默认 15 秒），并为 Docker 停止过程额外预留 gRPC 关闭时间。排空期间请保持 Gateway、Room 和 Redis 运行。同时关闭整套服务可能中断结束通知。
 
 运行 `python3 scripts/match_e2e.py --memory-crash` 验证内存模式异常清理和房间复用。运行 `python3 scripts/match_e2e.py --recovery` 验证快照恢复、待确认事件重放和缺失快照清理。两者都使用独立 Docker 测试项目。负载脚本默认使用 checkpoint 模式，以便核对最终快照版本。
 
 #### 对局计时与结束
 
-Game 成功注册关联房间的实例后开始计时，默认 60 秒。用环境变量 `GAME_MATCH_DURATION` 指定正时长，例如 `90s`、`3m`。重复 START、玩家加入和重连均不重置计时。即使无人加入，实例也会到期。已运行的实例不会读取配置变更。
+Game 创建对局时抽取地图主题。房间成员可在锁定阵容前通过已认证的 TCP 连接查询主题。
 
-加入回执和状态广播中的 `data.state.ends_at_unix_ms` 为服务器给出的截止时间（Unix 毫秒）。客户端可计算倒计时，服务器使用单调时钟判定到期。移动按事件处理，计时器独立运行，无需每秒推送快照。
+```json
+{"version":"1.0","type":"game","data":{"type":"mapPreview","room_id":"12345"}}
+```
 
-到时立即拒绝新加入和移动，实例从 RUNNING 进入 FINISHING。每次完成通知使用 8 秒上下文，失败后从 250 毫秒开始倍增退避，最长间隔 10 秒，沿用原始完成 ID 和时间。Gateway 确认处理后，实例进入 FINISHED 并移除。开局回滚的 STOP 会取消运行中的计时器，不发送正常完成事件。当前只判断时间，不计算胜负或奖励。
+`mapPreviewResponse` 返回实例 ID，`data.state` 只包含 `map_theme` 和 `map_theme_zh`。重复查询不会占用出生位、创建角色或改变玩家操作序号。旧客户端仍可直接 `playerJoin`。
+
+`GAME_MATCH_DURATION` 默认为 `0s`，对局无限时，加入回执和状态广播省略 `data.state.ends_at_unix_ms`。战斗胜利判定将在阶段六接入，目前无限时对局需由服务端显式完成或通过运维清理。
+
+限时测试可设置 `90s` 或 `3m`。Game 创建实例时开始计时，重复 START、加入、重连均不改变截止时间。服务器以单调时钟判断到期，客户端按 Unix 毫秒截止时间显示倒计时。
+
+限时局到期后拒绝新加入和移动，实例从 RUNNING 进入 FINISHING。完成通知使用 8 秒上下文，失败后从 250 毫秒开始倍增退避，最长间隔 10 秒，沿用原始完成 ID 和时间。Gateway 确认后，实例进入 FINISHED 并移除。开局回滚的 STOP 不会发送正常完成事件。
 
 在 gateway 目录运行 `go test -race ./test/integration_test -run TestTimedMatchThroughGateway -count=1`，使用真实 Game 进程和模拟 Room gRPC 服务验证自动结束。
 
@@ -1208,7 +1216,7 @@ HTTP 登录签发令牌；只有随后 TCP `auth` 成功，Gateway 才创建 `in
 python3 scripts/match_e2e.py
 ```
 
-脚本构建 Gateway、Room、Game 和 UserData，启动独立 MySQL 和 Redis，使用随机本机端口和临时数据库。两名客户端通过 HTTP 注册、登录并使用真实 TCP 连接加入同一房间，先连续玩两局，再用第三局验证断线重连，每局 5 秒。最后验证等待房主转移、10 秒测试空闲超时和空房间清理。测试校验移动广播、旧 HTTP 结束接口返回 404、到时自动结束、Room 状态复位、Game 收到确认并清理实例，以及再次开局获得新实例 ID。Redis 只用于读取验证，不写入测试夹具。脚本退出时清理本次 Compose 项目。正常部署的默认对局时长仍为 60 秒。
+脚本构建 Gateway、Room、Game 和 UserData，启动独立 MySQL 和 Redis，使用随机本机端口和临时数据库。两名客户端通过 HTTP 注册、登录并使用真实 TCP 连接加入同一房间，先连续玩两局，再用第三局验证断线重连，每局 5 秒。最后验证等待房主转移、10 秒测试空闲超时和空房间清理。测试校验移动广播、旧 HTTP 结束接口返回 404、到时自动结束、Room 状态复位、Game 收到确认并清理实例，以及再次开局获得新实例 ID。Redis 只用于读取验证，不写入测试夹具。脚本退出时清理本次 Compose 项目。正常部署默认不限时。
 
 已移除 HTTP 结束回调。Game 通过双向流触发 Gateway 调用内部 Room.EndGame。请限制 Room 的 gRPC 端口 26529 仅供受信网络访问。
 

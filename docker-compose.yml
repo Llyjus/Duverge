@@ -50,7 +50,7 @@ services:
       GAME_STATE_MODE: ${GAME_STATE_MODE:-memory}
       GAME_DRAIN_TIMEOUT: ${GAME_DRAIN_TIMEOUT:-}
       GAME_REDIS_ADDR: redis:6379
-      GAME_MATCH_DURATION: ${GAME_MATCH_DURATION:-60s}
+      GAME_MATCH_DURATION: ${GAME_MATCH_DURATION:-0s}
     expose:
       - "26531"
     networks:
