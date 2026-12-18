@@ -491,32 +491,7 @@ Gateway 仅在 UserData 返回 `result=true` 后签发 Token；旧 `session_id` 
 
 约束：用户必须在房间内，房间必须处于 `waiting`。重复设置 `true` 是幂等的；设置 `false` 会取消准备。
 
-创建、加入、离开、开始游戏和设置准备状态等变更支持 `Idempotency-Key`。key 按 JWT 验证后解析出的 UserID 隔离；Token 不参与 payload hash。完成记录默认保留 24 小时。相同 key 用于不同操作或业务参数会返回 `409 Conflict`。`getRoomInfo`、`/login_session` 和内部回调 `/room/endGame` 不在此客户端幂等范围内；缺少 header 时继续使用旧行为。
-
-### `POST /room/endGame`
-
-该接口设计为由 Game 服务调用，不是普通用户接口。
-
-请求：
-
-```json
-{
-  "type": "endGame",
-  "roomId": "12345"
-}
-```
-
-响应：
-
-```json
-{
-  "result": true
-}
-```
-
-结束游戏后房间回到 `waiting`，准备列表清空，成员状态回到 `in_room`。
-
-当前接口没有额外的内部服务认证，不能直接暴露到不可信网络。
+创建、加入、离开、开始游戏和设置准备状态等变更支持 `Idempotency-Key`。key 按 JWT 验证后解析出的 UserID 隔离；Token 不参与 payload hash。完成记录默认保留 24 小时。相同 key 用于不同操作或业务参数会返回 `409 Conflict`。`getRoomInfo`、`/login_session` 不在此客户端幂等范围内；缺少 header 时继续使用旧行为。
 
 ## TCP 协议
 
@@ -1133,6 +1108,16 @@ in_lobby ── joinRoom ──► in_room ── startGame ──► in_game
 
 ## 测试与验证
 
+在仓库根目录使用 Python 3 和 Docker Compose v2 或更新版本运行双人对局测试：
+
+```bash
+python3 scripts/match_e2e.py
+```
+
+脚本构建 Gateway、Room、Game 和 UserData，启动独立 MySQL 和 Redis，使用随机本机端口和临时数据库。两名客户端通过 HTTP 注册、登录并使用真实 TCP 连接加入同一房间，连续玩两局，每局 5 秒。测试校验移动广播、旧 HTTP 结束接口返回 404、到时自动结束、Room 状态复位、Game 收到确认并清理实例，以及再次开局获得新实例 ID。Redis 只用于读取验证，不写入测试夹具。脚本退出时清理本次 Compose 项目。正常部署的默认对局时长仍为 60 秒。
+
+已移除 HTTP 结束回调。Game 通过双向流触发 Gateway 调用内部 Room.EndGame。请限制 Room 的 gRPC 端口 26528 仅供受信网络访问。
+
 Gateway 和 Room 是独立 Go module：
 
 ```bash
@@ -1229,7 +1214,6 @@ go run scripts/heartbeat_blackbox.go
 - Compose 中 Redis 没有密码和 TLS；
 - HTTP 没有 HTTPS；
 - gRPC 没有 TLS 或服务间认证；
-- `/room/endGame` 没有内部调用认证；
 - TCP 连接管理器是单实例内存状态，Gateway 多副本时不会共享在线连接；
 - 聊天消息目前不持久化；
 - Room key 永久保存，只有空房间会删除；

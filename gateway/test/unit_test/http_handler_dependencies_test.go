@@ -14,7 +14,6 @@ import (
 	internalerrors "gateway/internal/errors"
 	"gateway/internal/service/auth"
 	"gateway/internal/service/html/login"
-	endgame "gateway/internal/service/html/room/endGame"
 	roomhandler "gateway/internal/service/html/room/room"
 	"gateway/internal/service/html/room/user"
 	prep "gateway/internal/service/html/room/userPreparation"
@@ -224,10 +223,6 @@ func (s *roomServiceFake) StartGame(ctx context.Context, _ *roompb.StartGameRequ
 	s.record(ctx)
 	return &roompb.StartGameResponse{Result: true}, nil
 }
-func (s *roomServiceFake) EndGame(ctx context.Context, _ *roompb.EndGameRequest) (*roompb.EndGameResponse, error) {
-	s.record(ctx)
-	return &roompb.EndGameResponse{Result: true}, nil
-}
 
 func requestWithMarker(handler http.Handler, body string) (*httptest.ResponseRecorder, any) {
 	marker := "request-context"
@@ -344,7 +339,6 @@ func TestRoomHandlersUseInjectedInterfacesAndPropagateContext(t *testing.T) {
 	}{
 		{"create room", middleware.JWTWithLegacyBodyToken(tokens, user.NewHandler(rooms, store)), `{"type":"createRoom","sessionId":"` + access.Value + `"}`},
 		{"set preparation", middleware.JWTWithLegacyBodyToken(tokens, prep.NewHandler(rooms, store)), `{"type":"setPreparation","sessionId":"` + access.Value + `","roomId":"r","targetStatus":true}`},
-		{"end game", endgame.NewHandler(rooms, store), `{"type":"endGame","roomId":"r"}`},
 		{"room info", middleware.JWTWithLegacyBodyToken(tokens, roomhandler.NewHandler(rooms, store)), `{"type":"getRoomInfo","sessionId":"` + access.Value + `","roomId":"r"}`},
 	}
 	for _, test := range tests {

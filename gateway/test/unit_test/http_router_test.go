@@ -68,11 +68,20 @@ func TestTimeoutMiddlewarePropagatesCancellation(t *testing.T) {
 
 func TestNewHTTPRouterKeepsRoutesRegistered(t *testing.T) {
 	handler := router.NewHTTPRouter(nil, nil, nil, time.Second, nil, nil, nil)
-	for _, path := range []string{"/login", "/health", "/auth/refresh", "/auth/logout", "/login_session", "/room/user", "/room/userPreparation", "/room/endGame", "/room/room"} {
+	for _, path := range []string{"/login", "/health", "/auth/refresh", "/auth/logout", "/login_session", "/room/user", "/room/userPreparation", "/room/room"} {
 		recorder := httptest.NewRecorder()
 		handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, path, nil))
 		if recorder.Code == http.StatusNotFound {
 			t.Errorf("route %q was not registered", path)
 		}
+	}
+}
+
+func TestLegacyEndGameRouteRemoved(t *testing.T) {
+	h := router.NewHTTPRouter(nil, nil, nil, time.Second, nil, nil, nil)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/room/endGame", nil))
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("legacy endGame returned %d", w.Code)
 	}
 }

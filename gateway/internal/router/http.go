@@ -10,7 +10,6 @@ import (
 	authhttp "gateway/internal/service/html/auth"
 	"gateway/internal/service/html/health"
 	"gateway/internal/service/html/login"
-	"gateway/internal/service/html/room/endGame"
 	rm "gateway/internal/service/html/room/room"
 	"gateway/internal/service/html/room/user"
 	prep "gateway/internal/service/html/room/userPreparation"
@@ -49,9 +48,6 @@ func NewHTTPRouter(userDataClient *userdata.Client,
 
 	// setPreparation
 	RegisterRoute(mux, "/room/userPreparation", middleware.JWTWithLegacyBodyToken(tokens, prep.NewHandler(roomClient, sessions)), policy)
-
-	// endGame
-	RegisterRoute(mux, "/room/endGame", endGame.NewHandler(roomClient, sessions), policy)
 
 	// getRoomInfo, joinRoom, leaveRoom, startGame
 	RegisterRoute(mux, "/room/room", middleware.JWTWithLegacyBodyToken(tokens, rm.NewHandler(roomClient, sessions, games...)), policy)

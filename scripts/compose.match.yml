@@ -1,0 +1,44 @@
+# Disposable stack. Only Gateway publishes ports, both loopback-only.
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: duverge
+      MYSQL_USER: player
+      MYSQL_PASSWORD: ${TEST_PASSWORD:?}
+      MYSQL_ROOT_PASSWORD: ${TEST_ROOT_PASSWORD:?}
+    tmpfs: [/var/lib/mysql]
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 --silent"]
+      interval: 2s
+      timeout: 3s
+      retries: 45
+  redis:
+    image: redis:latest
+    tmpfs: [/data]
+  userdata:
+    build: ../userData
+    environment:
+      MYSQL_DATABASE: duverge
+      MYSQL_USER: player
+      MYSQL_PASSWORD: ${TEST_PASSWORD:?}
+    depends_on:
+      mysql: {condition: service_healthy}
+      redis: {condition: service_started}
+  room:
+    build: ../room
+    environment: {REDIS_ADDR: "redis:6379"}
+    depends_on: [redis]
+  game:
+    build: ../game
+    environment: {GAME_MATCH_DURATION: "5s"}
+  gateway:
+    build: ../gateway
+    ports: ["127.0.0.1::26526", "127.0.0.1::26527"]
+    environment:
+      JWT_SECRET: ${TEST_JWT:?}
+      HTTP_IDEMPOTENCY_HMAC_KEY: ${TEST_JWT:?}
+      REDIS_ADDR: redis:6379
+      GATEWAY_GAME_GRPC_ADDR: game:26529
+      GATEWAY_ID: match-e2e
+    depends_on: [room, game, userdata]

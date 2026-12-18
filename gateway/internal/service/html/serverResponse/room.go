@@ -25,7 +25,3 @@ type StartGameResponse struct {
 	Result         bool   `json:"result"`
 	GameInstanceID string `json:"gameInstanceId,omitempty"`
 }
-
-type EndGameResponse struct {
-	Result bool `json:"result"`
-}

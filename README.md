@@ -221,7 +221,6 @@ State-changing requests may include an `Idempotency-Key` header (1–200 charact
 | `POST` | `/room/user` | Create a room |
 | `POST` | `/room/room` | Get room info, join, leave or start a game |
 | `POST` | `/room/userPreparation` | Set or cancel ready state |
-| `POST` | `/room/endGame` | Internal game-end callback |
 
 ### Register and login
 
@@ -297,15 +296,7 @@ Set ready state:
 
 The response is `{"status":true}` or `{"status":false}`.
 
-Create, join, leave, start-game and preparation mutations accept the same `Idempotency-Key` header. The key is scoped to the authenticated UserID obtained from verified JWT claims; the bearer token is excluded from the payload hash. Completed responses are retained for 24 hours by default. Reuse the key with a different operation or business payload to receive `409 Conflict`. `getRoomInfo`, `/login_session`, and the internal `/room/endGame` callback are not covered by this client idempotency API. Omitting the header keeps legacy behavior.
-
-End-game callback:
-
-```json
-{"type":"endGame","roomId":"12345"}
-```
-
-This callback has no service authentication and should not be exposed to untrusted clients.
+Create, join, leave, start-game and preparation mutations accept the same `Idempotency-Key` header. The key is scoped to the authenticated UserID obtained from verified JWT claims; the bearer token is excluded from the payload hash. Completed responses are retained for 24 hours by default. Reuse the key with a different operation or business payload to receive `409 Conflict`. `getRoomInfo` and `/login_session` are not covered by this client idempotency API. Omitting the header keeps legacy behavior.
 
 ## TCP API
 
@@ -543,6 +534,8 @@ When all permits are occupied and the waiter limit is reached or its timeout exp
 
 ## Development and tests
 
+Run `python3 scripts/match_e2e.py` from the repository root with Docker Compose v2 or newer. The isolated six-service stack uses temporary MySQL and Redis storage and random loopback ports. Two clients play two consecutive five-second rounds over real HTTP and TCP connections. The script checks state broadcasts, automatic completion, ACK and cleanup, room reset and distinct instance IDs. It also verifies that the removed HTTP callback returns 404. Restrict the internal Room gRPC service to trusted callers.
+
 Go services are separate modules:
 
 ```bash
@@ -598,10 +591,9 @@ Run black-box and load tests only against an isolated development stack. The K6 
 ## Security and current limitations
 
 - The default Compose Redis has no password or TLS; HTTP and gRPC have no TLS/service authentication.
-- `/room/endGame` has no internal authentication.
 - TCP connection state is held in one Gateway process's memory and is not shared across replicas.
 - Chat is not persisted.
-- Game completion is handed to Gateway over the bidirectional `GameService.Connect` stream; Gateway forwards it to Room's `EndGame` RPC and retries transient failures. Game has no automatic completion rule, and completion replay is not durable across a Game process crash; see the Game Server section above.
+- Game completion is handed to Gateway over the bidirectional `GameService.Connect` stream; Gateway forwards it to Room's `EndGame` RPC and retries transient failures. Game uses GAME_MATCH_DURATION (default 60s), and completion replay is not durable across a Game process crash; see the Game Server section above.
 - Add request size and field validation, rate limiting, immediate JWT revocation and fine-grained authorization before production use.
 - Metrics and dashboards are configured for local development/load testing. cAdvisor/container throttling metrics are not currently scraped.
 
