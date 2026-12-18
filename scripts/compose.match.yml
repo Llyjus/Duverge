@@ -44,7 +44,7 @@ services:
       JWT_SECRET: ${TEST_JWT:?}
       HTTP_IDEMPOTENCY_HMAC_KEY: ${TEST_JWT:?}
       REDIS_ADDR: redis:6379
-      GATEWAY_GAME_GRPC_ADDR: game:26529
+      GATEWAY_GAME_GRPC_ADDR: game:26531
       GATEWAY_ID: match-e2e
       GATEWAY_TCP_IDLE_TIMEOUT: ${TEST_IDLE:-10s}
     depends_on: [room, game, userdata]

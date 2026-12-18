@@ -3,16 +3,12 @@ package com.duverge.userdata.test;
 import com.example.userdata.grpc.UserDataServiceGrpc;
 
 import io.grpc.ManagedChannel;
-import io.grpc.ManagedChannelBuilder;
 
 public class GrpcTester {
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws java.io.IOException {
 
-        ManagedChannel channel = ManagedChannelBuilder
-                .forAddress("localhost", 26529)
-                .usePlaintext()
-                .build();
+        ManagedChannel channel = UserDataTestChannel.open();
 
         UserDataServiceGrpc.UserDataServiceBlockingStub stub =
                 UserDataServiceGrpc.newBlockingStub(channel);

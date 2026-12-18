@@ -63,7 +63,7 @@ func main() {
 	mux.Handle("/metrics", promhttp.Handler())
 
 	go func() {
-		fmt.Println("Room metrics server running on :9091")
+		fmt.Println("Gateway metrics server running on :9091")
 
 		if err := http.ListenAndServe(":9091", mux); err != nil {
 			fmt.Println("Metrics server failed:", err)
@@ -85,14 +85,14 @@ func main() {
 	}
 
 	// Create a new userdata client
-	userDataClient, err := userdata.NewClientWithRetryPolicy("userdata:26529", grpcRetryPolicy)
+	userDataClient, err := userdata.NewClientWithRetryPolicy("userdata:26530", grpcRetryPolicy)
 	if err != nil {
 		fmt.Println("Error creating userdata client:", err)
 		return
 	}
 	defer userDataClient.Close()
 	// create a new room client
-	roomClient, err := room.NewClientWithRetryPolicy("room:26528", grpcRetryPolicy)
+	roomClient, err := room.NewClientWithRetryPolicy("room:26529", grpcRetryPolicy)
 	if err != nil {
 		fmt.Println("Error creating room client:", err)
 		return

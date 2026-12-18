@@ -32,7 +32,7 @@ spring:
 
   grpc:
     server:
-      port: 26529
+      port: 26530
       ssl:
         enabled: true
         bundle: service

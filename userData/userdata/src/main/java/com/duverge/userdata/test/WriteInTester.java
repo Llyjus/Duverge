@@ -5,16 +5,12 @@ import com.example.userdata.grpc.UserRegistrationRequest;
 import com.example.userdata.grpc.UserRegistrationResponse;
 
 import io.grpc.ManagedChannel;
-import io.grpc.ManagedChannelBuilder;
 
 public class WriteInTester {
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws java.io.IOException {
 
-        ManagedChannel channel = ManagedChannelBuilder
-                .forAddress("localhost", 26529)
-                .usePlaintext()
-                .build();
+        ManagedChannel channel = UserDataTestChannel.open();
 
         UserDataServiceGrpc.UserDataServiceBlockingStub stub =
                 UserDataServiceGrpc.newBlockingStub(channel);

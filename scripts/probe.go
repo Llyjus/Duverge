@@ -20,7 +20,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	for _, addr := range []string{"room:26528", "game:26529", "userdata:26529"} {
+	for _, addr := range []string{"room:26529", "game:26531", "userdata:26530"} {
 		// TLS 1.2 reports a rejected client certificate during Dial, before any reads.
 		cfg := &tls.Config{RootCAs: roots, MaxVersion: tls.VersionTLS12, MinVersion: tls.VersionTLS12, NextProtos: []string{"h2"}}
 		d := &net.Dialer{Timeout: 3 * time.Second}

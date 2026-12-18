@@ -42,7 +42,7 @@ func main() {
 		go operation.WatchOrphans(ctx, redisClient, grace)
 	}
 	// gRPC listener
-	listener, err := net.Listen("tcp", ":26528")
+	listener, err := net.Listen("tcp", ":26529")
 	if err != nil {
 		fmt.Println("Error creating listener:", err)
 		return
@@ -76,7 +76,7 @@ func main() {
 
 	// Start server
 	go func() {
-		fmt.Println("Room gRPC server running on :26528")
+		fmt.Println("Room gRPC server running on :26529")
 
 		if err := grpcServer.Serve(listener); err != nil {
 			fmt.Println("gRPC server failed:", err)

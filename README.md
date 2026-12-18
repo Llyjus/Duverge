@@ -36,10 +36,10 @@ Duverge is an experimental multiplayer game backend. It contains a Go Gateway, a
 Client
   ├── HTTP :26526 ─┐
   └── TCP  :26527 ─┴──> Gateway (Go)
-                           ├──gRPC stream──> Game (Go) :26529
-                           ├──gRPC :26529──> UserData (Java) ──> MySQL :3306
+                           ├──gRPC stream──> Game (Go) :26531
+                           ├──gRPC :26530──> UserData (Java) ──> MySQL :3306
                            │                       └────────────┐
-                           ├──gRPC :26528──> Room (Go) ─────────┤
+                           ├──gRPC :26529──> Room (Go) ─────────┤
                            └────────────────────────────────────┴──> Redis :6379
                                   sessions / message IDs /
                                     user and room state
@@ -48,14 +48,14 @@ Prometheus ──scrapes──> Gateway :9091, Room :9091, UserData :9091
 Grafana ──────────────> Prometheus
 ```
 
-Game runs as a gRPC server on `:26529` in Compose. Gateway maintains one bidirectional `Connect` stream to the Game service. UserData also listens on port `26529` in its own container; the services have separate network namespaces.
+Game runs as a gRPC server on `:26531` in Compose. Gateway maintains one bidirectional `Connect` stream to the Game service. UserData listens on `userdata:26530`.
 
 | Compose service | Technology | Ports | Responsibility |
 |---|---|---|---|
 | `gateway` | Go | HTTP `26526`, TCP `26527`, metrics `9091` (internal) | External API, JWT auth, TCP auth/chat/heartbeat, room HTTP routes |
-| `room` | Go | gRPC `26528`, metrics `9091` (internal) | Room membership, ready state and game state |
-| `game` | Go | gRPC `26529` (internal Compose network) | Game instance lifecycle and completion events over the Gateway stream |
-| `userdata` | Java 25 / Spring Boot | gRPC `26529`, metrics `9091` (host-bound to `127.0.0.1`) | Registration, BCrypt password verification and database access |
+| `room` | Go | gRPC `26529`, metrics `9091` (internal) | Room membership, ready state and game state |
+| `game` | Go | gRPC `26531` (internal Compose network) | Game instance lifecycle and completion events over the Gateway stream |
+| `userdata` | Java 25 / Spring Boot | gRPC `26530`, metrics `9091` (host-bound to `127.0.0.1`) | Registration, BCrypt password verification and database access |
 | `redis` | Redis | `6379` | Online user status, room state and business idempotency; Gateway JWT validation is stateless |
 | `mysql` | MySQL 8.4 | `3306` | User records |
 | `prometheus` | Prometheus | host `127.0.0.1:9090` | Scrapes and stores service metrics |
@@ -63,7 +63,7 @@ Game runs as a gRPC server on `:26529` in Compose. Gateway maintains one bidirec
 | `adminer` | Adminer | `8080` | Development database UI |
 | `redisinsight` | RedisInsight | `5540` | Development Redis UI |
 
-Services use Compose DNS names internally: `gateway`, `game`, `room`, `userdata`, `redis`, and `mysql`. Gateway connects to Game at `game:26529`; Game completion events are forwarded by Gateway to Room. The same stream carries player joins, actions and snapshots.
+Services use Compose DNS names internally: `gateway`, `game`, `room`, `userdata`, `redis`, and `mysql`. Gateway connects to Game at `game:26531`; Game completion events are forwarded by Gateway to Room. The same stream carries player joins, actions and snapshots.
 
 ## Project layout
 
@@ -473,7 +473,7 @@ HTTP handlers depend on small interfaces declared close to the consuming code. T
 
 ## gRPC services
 
-Gateway connects to UserData at `userdata:26529` and Room at `room:26528` inside Compose.
+Gateway connects to UserData at `userdata:26530` and Room at `room:26529` inside Compose.
 
 UserData RPCs are `UserRegistration` and `UserLogin`, defined in [`proto/user_info/login.proto`](proto/user_info/login.proto). Room RPCs are `GetRoomInfo`, `CreateRoom`, `JoinRoom`, `LeaveRoom`, `SetPreparation`, `StartGame`, `EndGame`, `UserConnected` and `UserDisconnected`, defined in [`proto/room/room_4_gateway.proto`](proto/room/room_4_gateway.proto).
 
@@ -486,9 +486,9 @@ cd game
 go run ./cmd/game
 ```
 
-By default it reads [`game/config/config.yaml`](game/config/config.yaml) and listens on `0.0.0.0:26529`. Set `GAME_CONFIG` to use another YAML config path. The server supports graceful shutdown on SIGINT/SIGTERM. Build it with `cd game && go build ./...`. The stream contract and message definitions are documented in [`game/proto/README.md`](game/proto/README.md).
+By default it reads [`game/config/config.yaml`](game/config/config.yaml) and listens on `0.0.0.0:26531`. Set `GAME_CONFIG` to use another YAML config path. The server supports graceful shutdown on SIGINT/SIGTERM. Build it with `cd game && go build ./...`. The stream contract and message definitions are documented in [`game/proto/README.md`](game/proto/README.md).
 
-When running Gateway outside Compose, set `GATEWAY_GAME_GRPC_ADDR` to the reachable Game gRPC address (for example, `127.0.0.1:26529`).
+When running Gateway outside Compose, set `GATEWAY_GAME_GRPC_ADDR` to the reachable Game gRPC address (for example, `127.0.0.1:26531`).
 
 UserData maps password-hash/database admission exhaustion to `RESOURCE_EXHAUSTED`, repeated message IDs to `ALREADY_EXISTS`, and missing/invalid message ID state to `FAILED_PRECONDITION`. Gateway login currently exposes these as generic HTTP `500` responses. Gateway and Room gRPC clients use insecure transport credentials; these RPC endpoints have no service authentication.
 
@@ -722,8 +722,10 @@ MIT License: see [LICENSE](LICENSE).
 
 ### Internal transport and TCP limits
 
-Only Gateway ports 26526 and 26527 are exposed externally. Management and monitoring ports bind to loopback. Access Redis and MySQL via Compose, e.g. `docker compose exec redis redis-cli`. The shared network must remain trusted because Redis has no authentication.
+UDP port 26528 is reserved for Gateway and has no listener or published mapping. Only Gateway ports 26526 and 26527 are exposed externally. Management and monitoring ports bind to loopback. Access Redis and MySQL via Compose, e.g. `docker compose exec redis redis-cli`. The shared network must remain trusted because Redis has no authentication.
 
 Gateway verifies the DNS name of each gRPC server (Room, Game, UserData). Servers require a client certificate from a separate CA dedicated to Gateway. Each service mounts only its own directory read-only. The local certificate generator refuses to overwrite `.duverge-tls` and discards the CA keys. Before the 365-day certificates expire, stop services, move the directory aside, regenerate and recreate all four containers. Use managed certificates in production. Go services accept SERVICE_TLS_DIR for local runs. The default PEM directory for all services is /run/service.
 
 Each TCP connection allows 60 frames/s with a burst of 100, including unauthenticated frames. Chat also allows 3/s with a burst of 6. Exceeding either limit returns RATE_LIMITED and closes the socket. Room chat checks active connection ownership, room status and online membership before broadcasting. Failed authorization returns FORBIDDEN. Both Docker match suites generate temporary credentials and exercise these controls.
+
+The standalone Java UserData test clients require DNS access to `userdata:26530` and a trusted client PEM directory (`USERDATA_TEST_TLS_DIR` containing `ca.pem`, `cert.pem` and `key.pem`).

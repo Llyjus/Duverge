@@ -6,6 +6,7 @@ services:
     ports:
       - "26526:26526"
       - "26527:26527"
+      # 26528/udp reserved for Gateway
     expose:
       - "9091"
     depends_on:
@@ -24,7 +25,7 @@ services:
       - GATEWAY_REQUEST_TIMEOUT=${GATEWAY_REQUEST_TIMEOUT:-10s}
       - GATEWAY_GRPC_RETRY_MAX_ATTEMPTS=${GATEWAY_GRPC_RETRY_MAX_ATTEMPTS:-3}
       - GATEWAY_GRPC_RETRY_INTERVAL=${GATEWAY_GRPC_RETRY_INTERVAL:-200ms}
-      - GATEWAY_GAME_GRPC_ADDR=game:26529
+      - GATEWAY_GAME_GRPC_ADDR=game:26531
       - GATEWAY_ID=${GATEWAY_ID:-gateway-1}
       - GATEWAY_TCP_UNAUTHENTICATED_TIMEOUT=${GATEWAY_TCP_UNAUTHENTICATED_TIMEOUT:-10s}
       - GATEWAY_TCP_IDLE_TIMEOUT=${GATEWAY_TCP_IDLE_TIMEOUT:-45s}
@@ -42,7 +43,7 @@ services:
       GAME_REDIS_ADDR: redis:6379
       GAME_MATCH_DURATION: ${GAME_MATCH_DURATION:-60s}
     expose:
-      - "26529"
+      - "26531"
     networks:
       - game-net
 
@@ -51,6 +52,7 @@ services:
     build: ./room
     container_name: room
     expose:
+      - "26529"
       - "9091"
     networks:
       - game-net
@@ -85,6 +87,7 @@ services:
     ports:
       - "127.0.0.1:9091:9091"
     expose:
+      - "26530"
       - "9091"
     depends_on:
       mysql:

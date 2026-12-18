@@ -27,7 +27,7 @@ func (r *roomCompletionRecorder) NotifyGameCompleted(_ context.Context, completi
 func TestMainServerStopsInstancesWhenGRPCStartupFails(t *testing.T) {
 	server := appserver.New(config.Config{
 		Server: config.ServerConfig{
-			GRPC: config.GRPCConfig{Host: "invalid host", Port: 26529},
+			GRPC: config.GRPCConfig{Host: "invalid host", Port: 26531},
 		},
 	}, nil)
 

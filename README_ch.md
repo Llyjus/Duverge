@@ -36,27 +36,27 @@ Duverge 是一个面向多人游戏场景的后端实验项目。项目包含 Go
 Client ──HTTP/TCP──> Gateway (Go)
                        ├──gRPC──> UserData (Java) ──> MySQL
                        └──gRPC──> Room (Go) ──> Redis :6379
-Game (Go) 在 Compose 内监听 gRPC :26529，通过 Gateway 双向流通信
+Game (Go) 在 Compose 内监听 gRPC :26531，通过 Gateway 双向流通信
 ```
 
 | 服务 | 语言 | 容器/端口 | 职责 |
 |---|---|---|---|
 | `gateway` | Go 1.26 | `26526` HTTP、`26527` TCP、`9091` metrics（仅内部） | 对外入口、JWT 身份认证、TCP 认证、heartbeat、聊天、HTTP 房间 API |
-| `userdata` | Java 25 / Spring Boot | `26529` gRPC、`127.0.0.1:9091` metrics | 用户注册、BCrypt 密码校验与登录凭据验证 |
-| `room` | Go 1.26 | `26528` gRPC、`9091` metrics（仅内部） | 房间、成员、准备状态、开始/结束游戏 |
+| `userdata` | Java 25 / Spring Boot | `26530` gRPC、`127.0.0.1:9091` metrics | 用户注册、BCrypt 密码校验与登录凭据验证 |
+| `room` | Go 1.26 | `26529` gRPC、`9091` metrics（仅内部） | 房间、成员、准备状态、开始/结束游戏 |
 | `redis` | Redis | `6379` | 用户在线状态、房间状态与业务幂等记录；Gateway JWT 身份验证不依赖 Redis |
 | `mysql` | MySQL 8.4 | `3306` | UserData 用户持久化 |
 | `prometheus` | Prometheus | `127.0.0.1:9090` | 抓取并保存各服务指标 |
 | `grafana` | Grafana | `127.0.0.1:3000` | 查询 Prometheus 并展示仪表盘 |
 | `adminer` | Adminer | `8080` | 开发环境数据库管理界面 |
 | `redisinsight` | RedisInsight | `5540` | 开发环境 Redis 管理界面 |
-| `game` | Go 1.26 | gRPC `26529`（Compose 内部） | 接受 Gateway `Connect` 双向流；通过 Gateway 中转实例完成通知 |
+| `game` | Go 1.26 | gRPC `26531`（Compose 内部） | 接受 Gateway `Connect` 双向流；通过 Gateway 中转实例完成通知 |
 
-Compose 网络内通过服务名和容器端口通信：Gateway 访问 `userdata:26529`、`room:26528` 和 `redis:6379`；UserData 访问 `mysql:3306` 和 `redis:6379`；Room 访问 `redis:6379`。正常业务流程中客户端只连接 Gateway，Gateway 不直接访问 MySQL。Redis 由多个服务共享：Gateway 预留 message ID 并维护刷新令牌会话，UserData 或 Room 在各自处理成功后更新 message ID 状态。
+Compose 网络内通过服务名和容器端口通信：Gateway 访问 `userdata:26530`、`room:26529` 和 `redis:6379`；UserData 访问 `mysql:3306` 和 `redis:6379`；Room 访问 `redis:6379`。正常业务流程中客户端只连接 Gateway，Gateway 不直接访问 MySQL。Redis 由多个服务共享：Gateway 预留 message ID 并维护刷新令牌会话，UserData 或 Room 在各自处理成功后更新 message ID 状态。
 
 Compose 将 Gateway HTTP/TCP、Room gRPC、UserData gRPC、MySQL、Redis、Adminer 和 RedisInsight 端口发布到未限定地址的宿主机端口，其他机器可能可以访问。Prometheus、Grafana 和 UserData metrics 明确绑定到 `127.0.0.1`；Gateway/Room metrics 只在 Compose 网络内可访问。其余发布端口仅用于开发环境，部署时必须按需限制网络访问。
 
-Gateway 通过 Compose DNS `game:26529` 建立双向流连接。Gateway 通过同一条流转发开局、玩家加入、操作、状态广播和结束通知。
+Gateway 通过 Compose DNS `game:26531` 建立双向流连接。Gateway 通过同一条流转发开局、玩家加入、操作、状态广播和结束通知。
 
 ## 项目结构
 
@@ -727,9 +727,9 @@ cd game
 go run ./cmd/game
 ```
 
-默认读取 `game/config/config.yaml` 并监听 `0.0.0.0:26529`。Game 不直接连接 Room；实例完成后通过 `GameService.Connect` 双向流通知 Gateway，由 Gateway 调用 Room `EndGame`。可通过 `GAME_CONFIG` 指定其他 YAML 配置文件。收到 SIGINT 或 SIGTERM 后会尝试优雅关闭；构建检查可运行 `go build ./...`。协议及完成通知流程见 [`game/proto/README.md`](game/proto/README.md)。
+默认读取 `game/config/config.yaml` 并监听 `0.0.0.0:26531`。Game 不直接连接 Room；实例完成后通过 `GameService.Connect` 双向流通知 Gateway，由 Gateway 调用 Room `EndGame`。可通过 `GAME_CONFIG` 指定其他 YAML 配置文件。收到 SIGINT 或 SIGTERM 后会尝试优雅关闭；构建检查可运行 `go build ./...`。协议及完成通知流程见 [`game/proto/README.md`](game/proto/README.md)。
 
-在 Compose 外单独运行 Gateway 时，将 `GATEWAY_GAME_GRPC_ADDR` 设置为可访问的 Game gRPC 地址，例如 `127.0.0.1:26529`。
+在 Compose 外单独运行 Gateway 时，将 `GATEWAY_GAME_GRPC_ADDR` 设置为可访问的 Game gRPC 地址，例如 `127.0.0.1:26531`。
 
 ### TCP 错误码
 
@@ -872,7 +872,7 @@ docker compose up -d --build userdata
 
 Proto：[`proto/user_info/login.proto`](proto/user_info/login.proto)
 
-服务地址：`userdata:26529`
+服务地址：`userdata:26530`
 
 | RPC | 请求 | 响应 | 作用 |
 |---|---|---|---|
@@ -887,7 +887,7 @@ UserData 将密码哈希或数据库准入容量耗尽映射为 `RESOURCE_EXHAUS
 
 Proto：[`proto/room/room_4_gateway.proto`](proto/room/room_4_gateway.proto)
 
-服务地址：`room:26528`
+服务地址：`room:26529`
 
 | RPC | 作用 |
 |---|---|
@@ -907,7 +907,7 @@ Proto：[`proto/room/room_4_gateway.proto`](proto/room/room_4_gateway.proto)
 
 Proto：[`proto/game/game_4_game.proto`](proto/game/game_4_game.proto)（Gateway 侧副本：[`proto/game/game_4_gateway.proto`](proto/game/game_4_gateway.proto)）
 
-服务地址：默认 `0.0.0.0:26529`，通过 `game/config/config.yaml` 配置。
+服务地址：默认 `0.0.0.0:26531`，通过 `game/config/config.yaml` 配置。
 
 | RPC | 作用 |
 |---|---|
@@ -1180,7 +1180,7 @@ python3 scripts/match_e2e.py
 
 脚本构建 Gateway、Room、Game 和 UserData，启动独立 MySQL 和 Redis，使用随机本机端口和临时数据库。两名客户端通过 HTTP 注册、登录并使用真实 TCP 连接加入同一房间，先连续玩两局，再用第三局验证断线重连，每局 5 秒。最后验证等待房主转移、10 秒测试空闲超时和空房间清理。测试校验移动广播、旧 HTTP 结束接口返回 404、到时自动结束、Room 状态复位、Game 收到确认并清理实例，以及再次开局获得新实例 ID。Redis 只用于读取验证，不写入测试夹具。脚本退出时清理本次 Compose 项目。正常部署的默认对局时长仍为 60 秒。
 
-已移除 HTTP 结束回调。Game 通过双向流触发 Gateway 调用内部 Room.EndGame。请限制 Room 的 gRPC 端口 26528 仅供受信网络访问。
+已移除 HTTP 结束回调。Game 通过双向流触发 Gateway 调用内部 Room.EndGame。请限制 Room 的 gRPC 端口 26529 仅供受信网络访问。
 
 Gateway 和 Room 是独立 Go module：
 
@@ -1306,8 +1306,10 @@ cd userData/userdata
 
 ### 内部通信与 TCP 限流
 
-Compose 仅对外发布 Gateway 的 26526 和 26527。管理界面和监控端口仅绑定本机。Redis 和 MySQL 通过 Compose 内网访问，可使用 `docker compose exec redis redis-cli`。共享内网中的容器仍须可信，Redis 没有启用认证。
+26528 预留给 Gateway UDP，暂未监听或映射。Compose 仅对外发布 Gateway 的 26526 和 26527。管理界面和监控端口仅绑定本机。Redis 和 MySQL 通过 Compose 内网访问，可使用 `docker compose exec redis redis-cli`。共享内网中的容器仍须可信，Redis 没有启用认证。
 
 Gateway 与 Room、Game、UserData 之间的 gRPC 强制双向 TLS。Gateway 校验服务 DNS 名，服务端只信任专门签发 Gateway 证书的客户端 CA。每个容器只读挂载自己的证书目录。开发脚本不会覆盖已有的 `.duverge-tls`，签发后销毁 CA 私钥。证书有效期 365 天，更新时停服并移走旧目录，重新生成后重建四个容器。生产环境请使用受管证书。Go 服务本地启动时可将 SERVICE_TLS_DIR 指向对应子目录，默认路径为 /run/service。UserData 默认从 /run/service 加载 PEM 文件。
 
 每条 TCP 连接每秒恢复 60 条消息额度，上限 100 条。聊天另有每秒 3 条、上限 6 条的额度。认证前的消息也计入。超限返回 RATE_LIMITED 并断开。房间聊天校验当前连接归属、用户所在房间和在线成员列表，拒绝时返回 FORBIDDEN。运行 `python3 scripts/match_e2e.py` 和 `python3 scripts/match_e2e.py --recovery` 验证，测试自动生成临时证书。
+
+独立运行 Java 的 UserData 测试工具时，需要能够解析并访问 `userdata:26530`，并将 `USERDATA_TEST_TLS_DIR` 指向受信任的客户端证书目录，包含 `ca.pem`、`cert.pem` 和 `key.pem`。

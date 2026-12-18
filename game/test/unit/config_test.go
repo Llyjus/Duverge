@@ -10,7 +10,7 @@ import (
 
 func TestLoadGameGRPCConfig(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "game.yaml")
-	contents := "server:\n  grpc:\n    host: 0.0.0.0\n    port: 26529\n"
+	contents := "server:\n  grpc:\n    host: 0.0.0.0\n    port: 26531\n"
 	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -18,7 +18,7 @@ func TestLoadGameGRPCConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Server.GRPC.Host != "0.0.0.0" || cfg.Server.GRPC.Port != 26529 {
+	if cfg.Server.GRPC.Host != "0.0.0.0" || cfg.Server.GRPC.Port != 26531 {
 		t.Fatalf("loaded config=%+v", cfg)
 	}
 }
@@ -35,7 +35,7 @@ func TestLoadRejectsInvalidGameGRPCPort(t *testing.T) {
 
 func TestMatchDurationConfig(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	if err := os.WriteFile(path, []byte("server:\n  grpc:\n    host: localhost\n    port: 26529\n"), 0600); err != nil {
+	if err := os.WriteFile(path, []byte("server:\n  grpc:\n    host: localhost\n    port: 26531\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	for _, raw := range []string{"0s", "-1s", "invalid"} {
