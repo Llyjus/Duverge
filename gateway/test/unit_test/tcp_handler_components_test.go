@@ -187,12 +187,13 @@ func TestHandleConnectionProcessesMultipleFramesAndCleansUp(t *testing.T) {
 	}, disconnect)
 
 	packets := readResponsePackets(t, conn)
-	if len(packets) != 3 {
-		t.Fatalf("response packet count = %d, want invalid JSON, unsupported type and EOF responses", len(packets))
+	if len(packets) != 4 {
+		t.Fatalf("response packet count = %d, want invalid JSON, unsupported type, unavailable game and EOF responses", len(packets))
 	}
 	assertErrorPacket(t, packets[0], protocol.ErrCodeInvalidMessage, "非法消息格式")
 	assertErrorPacket(t, packets[1], protocol.ErrCodeInvalidMessage, "不支持的消息类型")
-	assertErrorPacket(t, packets[2], protocol.ErrCodeServerClosed, "连接已关闭")
+	assertErrorPacket(t, packets[2], protocol.ErrCodeInternal, "Game unavailable")
+	assertErrorPacket(t, packets[3], protocol.ErrCodeServerClosed, "连接已关闭")
 	if _, ok := manager.Get("alice"); ok {
 		t.Fatal("connection cleanup did not remove session")
 	}

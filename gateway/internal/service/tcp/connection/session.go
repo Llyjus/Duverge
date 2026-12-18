@@ -17,6 +17,10 @@ type Timeouts struct {
 }
 
 type Session struct {
+	gameMu           sync.Mutex
+	gameInstance     string
+	gameRevision     uint64
+	gameQueue        [][]byte
 	Conn             net.Conn
 	UserID           string
 	SessionID        string
@@ -71,4 +75,50 @@ func (s *Session) Close() error {
 	})
 
 	return err
+}
+
+// QueueGame serializes per-connection pushes without blocking the shared gRPC
+// reader on a slow socket. A new login must explicitly join before receiving state.
+func (s *Session) QueueGame(body []byte, instance string, join bool, revision uint64) {
+	s.gameMu.Lock()
+	defer s.gameMu.Unlock()
+	if join {
+		s.gameInstance = instance
+		s.gameRevision = 0
+	}
+	if revision != 0 {
+		if instance != s.gameInstance || revision <= s.gameRevision {
+			return
+		}
+		s.gameRevision = revision
+	}
+	if len(s.gameQueue) >= 32 || len(body) > MaxMessageSize {
+		_ = s.Close()
+		return
+	}
+	s.gameQueue = append(s.gameQueue, body)
+	if len(s.gameQueue) == 1 {
+		go s.drainGame()
+	}
+}
+func (s *Session) Joined(id string) bool {
+	s.gameMu.Lock()
+	defer s.gameMu.Unlock()
+	return id != "" && id == s.gameInstance
+}
+func (s *Session) drainGame() {
+	s.gameMu.Lock()
+	defer s.gameMu.Unlock()
+	for len(s.gameQueue) > 0 {
+		body := s.gameQueue[0]
+		s.gameMu.Unlock()
+		err := s.WriteMessage(body)
+		s.gameMu.Lock()
+		s.gameQueue[0] = nil
+		s.gameQueue = s.gameQueue[1:]
+		if err != nil {
+			s.gameQueue = nil
+			return
+		}
+	}
 }

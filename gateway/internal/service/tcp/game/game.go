@@ -1,28 +1,112 @@
 package game
 
 import (
-	"fmt"
-	"net"
+	"context"
+	"encoding/json"
+	"errors"
+	gameclient "gateway/internal/client/game"
+	"gateway/internal/service/tcp/connection"
+	"gateway/internal/service/tcp/protocol"
+	pb "gateway/proto/game/gen"
+	"github.com/redis/go-redis/v9"
+	"slices"
 )
 
-func HandleGame(conn net.Conn) {
-	// close the connection when the function returns
-	defer func() {
-		fmt.Printf("[TCP] player disconnected: %s\n", conn.RemoteAddr().String())
-		conn.Close()
-	}()
-	fmt.Printf("[TCP] player connected: %s\n", conn.RemoteAddr().String())
+type input struct {
+	Type     string          `json:"type"`
+	Room     string          `json:"room_id"`
+	Instance string          `json:"instance_id"`
+	Sequence uint64          `json:"sequence"`
+	Action   string          `json:"action_type"`
+	Payload  json.RawMessage `json:"payload"`
+}
+type output struct {
+	Type     string          `json:"type"`
+	Instance string          `json:"instance_id"`
+	Accepted *bool           `json:"accepted,omitempty"`
+	Sequence uint64          `json:"sequence,omitempty"`
+	Error    string          `json:"error,omitempty"`
+	State    json.RawMessage `json:"state,omitempty"`
+}
 
-	buf := make([]byte, 1024)
-	for {
-		// Read data from the connection
-		n, err := conn.Read(buf)
-		if err != nil {
-			break
+func frame(request string, data output) []byte {
+	raw, _ := json.Marshal(data)
+	body, _ := json.Marshal(protocol.Message{Version: protocol.Version, RequestID: request, Type: "game", Data: raw})
+	return body
+}
+
+// Bind installs both directions before starting the shared stream.
+func Bind(manager *connection.ConnectionManager, store *redis.Client, client *gameclient.Client) {
+	client.OnBroadcast = func(b *pb.Broadcast) {
+		var snapshot struct {
+			Revision uint64 `json:"revision"`
 		}
-
-		fmt.Printf("[Data] Received message: %s\n", string(buf[:n]))
-
-		conn.Write([]byte("Server Received: " + string(buf[:n])))
+		if b.Topic != "gameStateUpdate" || json.Unmarshal(b.Payload, &snapshot) != nil || snapshot.Revision == 0 {
+			return
+		}
+		body := frame("", output{Type: b.Topic, Instance: b.InstanceId, State: b.Payload})
+		for _, user := range b.TargetUserIds {
+			if s, ok := manager.Get(user); ok {
+				s.QueueGame(body, b.InstanceId, false, snapshot.Revision)
+			}
+		}
+	}
+	manager.Game = func(ctx context.Context, s *connection.Session, msg protocol.Message) error {
+		var in input
+		if json.Unmarshal(msg.Data, &in) != nil || in.Room == "" || (in.Instance == "" && in.Type != "playerJoin") || len(in.Room) > 64 || len(in.Instance) > 128 || len(msg.RequestID) > 128 {
+			return errors.New("invalid game request")
+		}
+		current, ok := manager.Get(s.UserID)
+		if !ok || current != s {
+			return errors.New("inactive connection")
+		}
+		var join *pb.PlayerJoin
+		var action *pb.PlayerAction
+		switch in.Type {
+		case "playerJoin":
+			join = &pb.PlayerJoin{UserId: s.UserID, RoomId: in.Room, InstanceId: in.Instance}
+		case "playerAction":
+			if !s.Joined(in.Instance) {
+				return errors.New("join required")
+			}
+			action = &pb.PlayerAction{UserId: s.UserID, InstanceId: in.Instance, Sequence: in.Sequence, ActionType: in.Action, Payload: in.Payload}
+		default:
+			return errors.New("unsupported game message")
+		}
+		var room struct {
+			Status   string   `json:"status"`
+			Instance string   `json:"gameInstanceId"`
+			Users    []string `json:"userIds"`
+		}
+		raw, err := store.Get(ctx, "room:"+in.Room).Bytes()
+		if err != nil || json.Unmarshal(raw, &room) != nil || room.Status != "in_game" || room.Instance == "" || (in.Instance != "" && room.Instance != in.Instance) || !slices.Contains(room.Users, s.UserID) {
+			return errors.New("not a member of this active game")
+		}
+		if join != nil {
+			in.Instance = room.Instance
+			join.InstanceId = room.Instance
+		}
+		err = client.Player(ctx, join, action, func(reply *pb.GameMessage) {
+			out := output{Instance: in.Instance}
+			joined := false
+			if j := reply.GetJoinResponse(); j != nil {
+				out.Type = "joinResponse"
+				out.Accepted = &j.Accepted
+				out.Error = j.ErrorMessage
+				out.State = j.InitialState
+				joined = j.Accepted
+			} else {
+				a := reply.GetActionResponse()
+				out.Type = "actionResponse"
+				out.Sequence = a.Sequence
+				out.Accepted = &a.Accepted
+				out.Error = a.ErrorMessage
+			}
+			s.QueueGame(frame(msg.RequestID, out), in.Instance, joined, 0)
+		})
+		if err != nil {
+			return errors.New("game stream unavailable")
+		}
+		return nil
 	}
 }

@@ -187,7 +187,12 @@ func (d tcpDispatcher) Dispatch(ctx context.Context, session *connection.Session
 		return DispatchResult{Respond: true, Success: true}
 
 	case "game":
-		log.Printf("[TCP] received game message from %s", session.UserID)
+		if d.manager.Game == nil {
+			return DispatchResult{Respond: true, ErrorCode: protocol.ErrCodeInternal, Detail: "Game unavailable"}
+		}
+		if err := d.manager.Game(ctx, session, msg); err != nil {
+			return DispatchResult{Respond: true, ErrorCode: protocol.ErrCodeInvalidMessage, Detail: err.Error()}
+		}
 		return DispatchResult{}
 
 	default:

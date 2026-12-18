@@ -60,6 +60,12 @@ func (h *GameHandler) Connect(stream gamev1.GameService_ConnectServer) error {
 		if session.gatewayID != message.GetGatewayId() {
 			return status.Error(codes.InvalidArgument, "gateway_id changed within Connect stream")
 		}
+		if message.GetPlayerJoin() != nil || message.GetPlayerAction() != nil {
+			if err := h.player(session, message); err != nil {
+				return err
+			}
+			continue
+		}
 		if control := message.GetGameControl(); control != nil {
 			result := h.control(control)
 			if err := session.Send(&gamev1.GameMessage{RequestId: message.RequestId, ProtocolVersion: message.ProtocolVersion, SentAt: timestamppb.Now(), Body: &gamev1.GameMessage_InstanceStatus{InstanceStatus: result}}); err != nil {

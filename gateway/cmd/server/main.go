@@ -19,6 +19,7 @@ import (
 	"gateway/internal/server"
 	"gateway/internal/service/auth"
 	"gateway/internal/service/tcp/connection"
+	tcpgame "gateway/internal/service/tcp/game"
 
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
@@ -98,6 +99,7 @@ func main() {
 	}
 	defer roomClient.Close()
 
+	manager := connection.NewConnectionManager()
 	var gameStream *gameclient.Client
 	var cancelGame context.CancelFunc
 	var gameDone chan struct{}
@@ -108,6 +110,7 @@ func main() {
 			fmt.Println("Error creating Game stream client:", err)
 			return
 		}
+		tcpgame.Bind(manager, redisClient, gameStream)
 		gameContext, stopGame := context.WithCancel(context.Background())
 		cancelGame = stopGame
 		gameDone = make(chan struct{})
@@ -120,7 +123,7 @@ func main() {
 	}
 
 	// Start the HTTP server
-	manager := connection.NewConnectionManager()
+
 	server.HttpServer(userDataClient, redisClient, roomClient, requestTimeout, tokenService, refreshTokens, manager, gameStream)
 
 	// Start the TCP server

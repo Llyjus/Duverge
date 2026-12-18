@@ -46,6 +46,8 @@ type CompletionNotifier interface {
 }
 
 type GameInstance struct {
+	players      map[string]Player
+	revision     uint64
 	mu           sync.RWMutex
 	completionMu sync.Mutex
 	id           string

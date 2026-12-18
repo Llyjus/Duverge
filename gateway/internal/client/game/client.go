@@ -27,12 +27,13 @@ type RoomEndGame interface {
 }
 
 type Client struct {
-	conn      *grpc.ClientConn
-	gatewayID string
-	rooms     RoomEndGame
-	logger    *slog.Logger
-	closeOnce sync.Once
-	commands  chan command
+	conn        *grpc.ClientConn
+	gatewayID   string
+	rooms       RoomEndGame
+	logger      *slog.Logger
+	closeOnce   sync.Once
+	commands    chan command
+	OnBroadcast func(*gamev1.Broadcast) // Set before Run. Must not block.
 }
 
 func NewClient(address, gatewayID string, rooms RoomEndGame, logger *slog.Logger) (*Client, error) {
@@ -144,12 +145,19 @@ func (c *Client) runStream(ctx context.Context) error {
 			if item.err != nil {
 				return item.err
 			}
-			if res := item.message.GetInstanceStatus(); res != nil {
-				key := item.message.GetRequestId()
-				if q, ok := pending[key]; ok && res.InstanceId == q.msg.GetGameControl().InstanceId {
-					delete(pending, key)
-					q.reply <- res
+			if b := item.message.GetBroadcast(); b != nil {
+				if c.OnBroadcast != nil {
+					c.OnBroadcast(b)
 				}
+				continue
+			}
+			key := item.message.GetRequestId()
+			if q, ok := pending[key]; ok && matches(q.msg, item.message) {
+				delete(pending, key)
+				if q.ctx.Err() == nil && q.deliver != nil {
+					q.deliver(item.message)
+				}
+				q.reply <- item.message
 				continue
 			}
 			if completed := item.message.GetGameCompleted(); completed != nil {
@@ -239,16 +247,22 @@ func (c *Client) Close() error {
 }
 
 type command struct {
-	ctx   context.Context
-	msg   *gamev1.GatewayMessage
-	reply chan *gamev1.InstanceStatus
+	ctx     context.Context
+	msg     *gamev1.GatewayMessage
+	reply   chan *gamev1.GameMessage
+	deliver func(*gamev1.GameMessage)
 }
 
 func (c *Client) control(ctx context.Context, room, id string, action gamev1.ControlAction) (*gamev1.InstanceStatus, error) {
 	msg := c.baseMessage()
 	msg.RequestId = uuid.NewString()
 	msg.Body = &gamev1.GatewayMessage_GameControl{GameControl: &gamev1.GameControl{InstanceId: id, RoomId: room, Action: action}}
-	q := command{ctx, msg, make(chan *gamev1.InstanceStatus, 1)}
+	result, err := c.exchange(ctx, msg, nil)
+	return result.GetInstanceStatus(), err
+}
+
+func (c *Client) exchange(ctx context.Context, msg *gamev1.GatewayMessage, deliver func(*gamev1.GameMessage)) (*gamev1.GameMessage, error) {
+	q := command{ctx, msg, make(chan *gamev1.GameMessage, 1), deliver}
 	select {
 	case c.commands <- q:
 	case <-ctx.Done():
@@ -302,4 +316,30 @@ func (c *Client) StartInstance(parent context.Context, room, id string) error {
 		}
 	}
 	return fmt.Errorf("room rollback unconfirmed: %w", err)
+}
+
+func matches(q *gamev1.GatewayMessage, r *gamev1.GameMessage) bool {
+	if v := q.GetGameControl(); v != nil {
+		return r.GetInstanceStatus() != nil && v.InstanceId == r.GetInstanceStatus().InstanceId
+	}
+	if v := q.GetPlayerJoin(); v != nil {
+		a := r.GetJoinResponse()
+		return a != nil && a.InstanceId == v.InstanceId && a.UserId == v.UserId
+	}
+	a, v := r.GetActionResponse(), q.GetPlayerAction()
+	return v != nil && a != nil && a.InstanceId == v.InstanceId && a.UserId == v.UserId && a.Sequence == v.Sequence
+}
+
+// Player sends through the same writer as START and ACK. The callback queues
+// the response before the stream loop can deliver the subsequent broadcast.
+func (c *Client) Player(ctx context.Context, join *gamev1.PlayerJoin, action *gamev1.PlayerAction, deliver func(*gamev1.GameMessage)) error {
+	msg := c.baseMessage()
+	msg.RequestId = uuid.NewString()
+	if join != nil {
+		msg.Body = &gamev1.GatewayMessage_PlayerJoin{PlayerJoin: join}
+	} else {
+		msg.Body = &gamev1.GatewayMessage_PlayerAction{PlayerAction: action}
+	}
+	_, err := c.exchange(ctx, msg, deliver)
+	return err
 }

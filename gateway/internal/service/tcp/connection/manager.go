@@ -1,6 +1,8 @@
 package connection
 
 import (
+	"context"
+	"gateway/internal/service/tcp/protocol"
 	"os"
 	"sync"
 	"time"
@@ -9,6 +11,7 @@ import (
 )
 
 type ConnectionManager struct {
+	Game        func(context.Context, *Session, protocol.Message) error
 	mu          sync.RWMutex
 	sessions    map[string]*Session
 	gatewayID   string
