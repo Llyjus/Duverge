@@ -7,6 +7,7 @@ import (
 	"maps"
 	"math"
 	"slices"
+	"time"
 )
 
 type personalMap struct {
@@ -100,24 +101,24 @@ func (i *GameInstance) ConcealRegion(user string, ps []tile.Position) error {
 func (i *GameInstance) editKnowledge(user string, edit func(*fog.Fog) error) error {
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	prev, ok := i.knowledge[user]
-	if !ok || !i.acceptsInput() || prev.Revision == math.MaxUint64 {
+	if _, ok := i.knowledge[user]; !ok || !i.acceptsInput() {
 		return ErrInvalidState
 	}
-	next := prev.Fog.Clone()
-	if err := edit(next); err != nil {
-		return err
-	}
-	if slices.Equal(prev.Fog.Tiles(i.board), next.Tiles(i.board)) {
-		return nil
-	}
-	i.knowledge[user] = personalMap{prev.Revision + 1, next}
-	if err := i.persistLocked(); err != nil {
-		i.knowledge[user] = prev
-		return err
-	}
-	i.notifyLocked()
-	return nil
+	return i.transact(user, time.Now(), func(now time.Time) error {
+		prev := i.knowledge[user]
+		if prev.Revision == math.MaxUint64 {
+			return ErrInvalidState
+		}
+		next := prev.Fog.Clone()
+		if err := edit(next); err != nil {
+			return err
+		}
+		if slices.Equal(prev.Fog.Tiles(i.board), next.Tiles(i.board)) {
+			return nil
+		}
+		i.knowledge[user] = personalMap{prev.Revision + 1, next}
+		return i.syncExploration(user, now)
+	})
 }
 
 func (i *GameInstance) CanUseTile(user string, p tile.Position) bool {
@@ -153,12 +154,14 @@ func (i *GameInstance) SetRiverCrossing(user, source string, enabled bool) error
 		return ErrInvalidState
 	}
 	old := i.board.Permissions
-	i.board.Permissions = next
-	if err := i.persistLocked(); err != nil {
+	err := i.transact(user, time.Now(), func(now time.Time) error {
+		i.board.Permissions = next
+		return i.syncExploration(user, now)
+	})
+	if err != nil {
 		i.board.Permissions = old
-		return err
 	}
-	return nil
+	return err
 }
 
 func canDeplete(old, next tile.Deposit) bool {

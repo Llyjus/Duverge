@@ -243,8 +243,11 @@ func TestRecruitmentStream(t *testing.T) {
 			Type     string
 			Accepted bool
 			State    struct {
-				Viewer string `json:"viewer_id"`
-				View   struct {
+				Viewer   string `json:"viewer_id"`
+				Mode     string `json:"mode"`
+				Due      int64  `json:"due_unix_ms"`
+				Interval int64  `json:"interval_ms"`
+				View     struct {
 					Resources   struct{ Food int }
 					Recruitment struct {
 						Balance int
@@ -257,7 +260,7 @@ func TestRecruitmentStream(t *testing.T) {
 			}
 		}
 	}
-	var last response
+	var last, scout response
 	readUntil := func(kind string) response {
 		t.Helper()
 		for {
@@ -268,6 +271,12 @@ func TestRecruitmentStream(t *testing.T) {
 			}
 			if err = json.Unmarshal(body, &msg); err != nil {
 				t.Fatal(err)
+			}
+			if msg.Data.Type == "explorationUpdate" {
+				if msg.Data.State.Viewer != "a" || msg.Data.State.Interval != 10000 || msg.Data.State.Due == 0 {
+					t.Fatal("invalid scout push", msg)
+				}
+				scout = msg
 			}
 			if msg.Data.Type == "privateStateUpdate" {
 				if msg.Data.State.Viewer != "a" || msg.Data.State.View.Resources.Food != 151 {
@@ -315,4 +324,23 @@ func TestRecruitmentStream(t *testing.T) {
 	if readUntil("privateStateUpdate").Data.State.View.Recruitment.Spent != 6 {
 		t.Fatal("reconnect lost spending")
 	}
+	if scout.Data.State.Mode != "random" {
+		t.Fatal("missing automatic exploration")
+	}
+	due := scout.Data.State.Due
+	send(`{"type":"playerAction","room_id":"r","instance_id":"m","action_type":"explore","sequence":3,"payload":{"mode":"manual","x":0,"y":0}}`)
+	if readUntil("actionResponse").Data.Accepted {
+		t.Fatal("accepted invalid target")
+	}
+	send(`{"type":"playerAction","room_id":"r","instance_id":"m","action_type":"explore","sequence":3,"payload":{"mode":"directional","x":9999,"y":0}}`)
+	if !readUntil("actionResponse").Data.Accepted {
+		t.Fatal("rejected direction or consumed rejected sequence")
+	}
+	if scout.Data.State.Mode != "directional" {
+		readUntil("explorationUpdate")
+	}
+	if scout.Data.State.Mode != "directional" || scout.Data.State.Due != due {
+		t.Fatal("reset timer or lost direction")
+	}
+
 }

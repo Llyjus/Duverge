@@ -272,6 +272,7 @@ def recruitment_cases(room, names, tokens, clients):
     print('PASS pre-join theme and unlimited match', flush=True)
     latest = [{}, {}]
     maps = [[], []]
+    exploration = [None, None]
 
     def until(index, predicate):
         deadline = time.monotonic() + 10
@@ -282,7 +283,13 @@ def recruitment_cases(room, names, tokens, clients):
             check(data['instance_id'] == match, data)
             kind = data['type']
             state = data.get('state', {})
-            if kind == 'mapSnapshot':
+            if kind == 'explorationUpdate':
+                check(state['viewer_id'] == names[index], 'wrong exploration viewer')
+                check(set(state) <= {'viewer_id', 'mode', 'target', 'destination', 'revision', 'population',
+                                     'paused', 'interval_ms', 'remaining_ms', 'due_unix_ms'}, 'server-only fields')
+                check(set(state['target']) == {'x', 'y'}, 'non-relative target')
+                exploration[index] = state
+            elif kind == 'mapSnapshot':
                 check(state['viewer_id'] == names[index], 'wrong map viewer')
                 check(set(state) == {'viewer_id', 'revision', 'tiles'}, 'map metadata leak')
                 tiles = state['tiles']
@@ -346,6 +353,24 @@ def recruitment_cases(room, names, tokens, clients):
           'private map changed on reconnect')
     print('PASS two isolated maps with relative spawn, crop and reconnect', flush=True)
     print('PASS timed recruitment, whole inventory, privacy, replay rejection and reconnect', flush=True)
+    initial = exploration[0]
+    check(initial['mode'] == 'random' and initial['interval_ms'] == 10000 and
+          initial['population'] == 1, 'initial scout clock')
+    target = initial['target']
+    send(clients[0], 'game', type='playerAction', instance_id=match, room_id=room,
+         action_type='explore', sequence=2, payload=dict(mode='manual', **target))
+    check(until(0, lambda k, d: k == 'actionResponse')['accepted'], 'manual denied')
+    if exploration[0]['mode'] != 'manual':
+        until(0, lambda k, d: k == 'explorationUpdate' and d['state']['mode'] == 'manual')
+    check(exploration[0]['due_unix_ms'] == initial['due_unix_ms'], 'target switch reset clock')
+    patch = until(0, lambda k, d: k == 'mapUpdate')['state']
+    check(patch['viewer_id'] == names[0] and len(patch['tiles']) == 1, 'wrong map change')
+    cell = patch['tiles'][0]
+    check(all(cell[key] == target[key] for key in ('x', 'y')) and
+          cell['knowledge'] == 'scouted', 'manual target mismatch')
+    until(0, lambda k, d: k == 'explorationUpdate' and d['state']['mode'] == 'random')
+    check(redis_get('game_match:' + match) == metadata, 'exploration rewrote memory metadata')
+    print('PASS shared sequence, private exploration, unchanged timer and automatic fallback', flush=True)
 
 
 def recovery_cases(room, names, tokens, clients, memory_crash):

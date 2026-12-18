@@ -85,3 +85,19 @@ func deliverMap(manager *connection.ConnectionManager, b *pb.Broadcast) {
 	}
 	s.QueueMap(b.InstanceId, update.Base, update.Revision, viewFrames(b, update.viewHeader))
 }
+
+func deliverExploration(manager *connection.ConnectionManager, b *pb.Broadcast) {
+	if b.ToAllPlayers || len(b.TargetUserIds) != 1 || b.InstanceId == "" {
+		return
+	}
+	user := b.TargetUserIds[0]
+	s, ok := manager.Get(user)
+	if !ok || user == "" || !s.WantsViews(b.InstanceId) {
+		return
+	}
+	var h viewHeader
+	if json.Unmarshal(b.Payload, &h) != nil || h.Viewer != user || h.Target != "" || h.Revision == 0 {
+		return
+	}
+	s.QueueExploration(b.InstanceId, h.Revision, viewFrames(b, h))
+}

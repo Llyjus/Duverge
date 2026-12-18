@@ -139,6 +139,7 @@ func (i *GameInstance) publish(d *dispatch) {
 	}
 	sent := map[pair]fingerprint{}
 	sentMaps := map[string]sentMap{}
+	sentExploration := map[string]explorationKey{}
 	for {
 		select {
 		case <-i.ctx.Done():
@@ -157,6 +158,7 @@ func (i *GameInstance) publish(d *dispatch) {
 		i.mu.RUnlock()
 		for _, viewer := range viewers {
 			i.publishMap(d, viewer, sentMaps)
+			i.publishExploration(d, viewer, sentExploration)
 		}
 		for _, p := range pairs {
 			i.mu.RLock()

@@ -759,6 +759,18 @@ Game 创建对局时抽取地图主题。房间成员可在锁定阵容前通过
 - 超长消息的类型带有 `Part` 后缀。按 `index` 从零开始依次解码各片的 Base64 数据，拼齐 `total` 片后解析完整 JSON。丢失基线时重新发送 `playerReconnect` 获取快照。
 - `discovered` 是发现时的历史记录，不能使用或向外延伸。`scouted` 提供实时资源信息，路径中断不影响其状态。只清除直接被迷雾覆盖的格子。客户端不能直接下达揭示命令。
 
+#### 探索操作
+
+首次成功加入后自动开始随机探索。所有探索角色共用一个计时器，基础单格耗时为 20 秒除以探索人口加一。没有探索人口或合法目标时暂停，不积攒额外次数。切换目标不重置计时，改变人口或效率时保留完成比例。
+
+```json
+{"version":"1.0","type":"game","data":{"type":"playerAction","room_id":"12345","instance_id":"game-example","sequence":1,"action_type":"explore","payload":{"mode":"directional","x":8,"y":6}}}
+```
+
+- `random` 只传 mode，未知和已发现的合法相邻格等概率入选。
+- `manual` 指定一个可探索格，`directional` 指定远处终点。两者都传相对基地的整数 x、y。定向允许地图外的终点，按曼哈顿距离选择最近候选，同距随机。手动完成一格或定向抵达终点后恢复随机。
+- 操作与移动、招募共用 sequence。无效请求不消耗序号。每次加入和重连带上 `private_updates: true`，可收到仅发给本人的 `explorationUpdate`。按实例和玩家分别处理 revision。使用相对坐标 target、destination 和 interval_ms、remaining_ms、paused、due_unix_ms 显示进度，暂停时没有截止时间。探索结果通过个人地图更新发送。
+
 `GAME_MATCH_DURATION` 默认为 `0s`，对局无限时，加入回执和状态广播省略 `data.state.ends_at_unix_ms`。战斗胜利判定将在阶段六接入，目前无限时对局需由服务端显式完成或通过运维清理。
 
 限时测试可设置 `90s` 或 `3m`。Game 创建实例时开始计时，重复 START、加入、重连均不改变截止时间。服务器以单调时钟判断到期，客户端按 Unix 毫秒截止时间显示倒计时。

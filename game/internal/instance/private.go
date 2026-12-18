@@ -3,6 +3,7 @@ package instance
 import (
 	"game/internal/config"
 	"game/internal/economy"
+	"game/internal/exploration"
 	"game/internal/player"
 	"game/internal/recruitment"
 	"game/internal/scheduler"
@@ -18,16 +19,18 @@ type Wallet struct {
 	Recruitment recruitment.Account
 }
 type privateState struct {
-	Rules    config.Rules
-	Wallets  map[string]Wallet
-	Grants   visibility.Grants
-	Revision uint64
+	Exploration map[string]exploration.State
+	Rules       config.Rules
+	Wallets     map[string]Wallet
+	Grants      visibility.Grants
+	Revision    uint64
 }
 
 func newPrivate(r config.Rules) privateState {
-	return privateState{Rules: r, Wallets: map[string]Wallet{}, Grants: visibility.Grants{}}
+	return privateState{Exploration: make(map[string]exploration.State), Rules: r, Wallets: map[string]Wallet{}, Grants: visibility.Grants{}}
 }
 func (p privateState) clone() privateState {
+	p.Exploration = maps.Clone(p.Exploration) // States are copied before mutation.
 	p.Wallets = maps.Clone(p.Wallets)
 	p.Grants = maps.Clone(p.Grants)
 	return p
@@ -37,7 +40,7 @@ const incomePrefix = "game/recruitment/"
 const expiryPrefix = "game/visibility/"
 
 func reserved(id string) bool {
-	return strings.HasPrefix(id, incomePrefix) || strings.HasPrefix(id, expiryPrefix)
+	return strings.HasPrefix(id, explorationPrefix) || strings.HasPrefix(id, incomePrefix) || strings.HasPrefix(id, expiryPrefix)
 }
 
 func (i *GameInstance) initWallet(user string, now time.Time) error {
@@ -105,9 +108,16 @@ func (i *GameInstance) transact(user string, now time.Time, edit func(time.Time)
 	old, queue := i.private.clone(), i.tasks.Snapshot()
 	p, s := i.players[user], i.gameplay[user]
 	revision := i.revision
+	known := i.knowledge[user]
 	err := i.settle(user, now)
 	if err == nil {
+		err = i.settleExploration(user, now)
+	}
+	if err == nil {
 		err = edit(now)
+	}
+	if err == nil && s.Attributes().Population.Exploration != i.explorers(user) {
+		err = i.syncExploration(user, now)
 	}
 	if err == nil {
 		err = i.commitPrivate()
@@ -116,6 +126,7 @@ func (i *GameInstance) transact(user string, now time.Time, edit func(time.Time)
 		i.private = old
 		i.tasks, _ = scheduler.Restore(queue)
 		i.players[user], i.gameplay[user] = p, s
+		i.knowledge[user] = known
 		i.revision = revision
 	}
 	return err
@@ -242,6 +253,8 @@ func (i *GameInstance) Revoke(viewer, target string, source visibility.Source) e
 	})
 }
 func (i *GameInstance) stopPlayer(user string) {
+	_ = i.tasks.Cancel(explorationPrefix + user)
+	delete(i.private.Exploration, user)
 	_ = i.tasks.Cancel(incomePrefix + user)
 	for key, g := range i.private.Grants {
 		if g.Viewer == user || g.Target == user {
@@ -253,6 +266,7 @@ func (i *GameInstance) stopPlayer(user string) {
 func (i *GameInstance) restorePrivate(saved *privateState, defaults config.Rules, now time.Time) error {
 	if saved == nil {
 		i.private = newPrivate(defaults)
+		i.private.Exploration = nil
 		for user := range i.players {
 			if err := i.initWallet(user, now); err != nil {
 				return err
@@ -266,6 +280,9 @@ func (i *GameInstance) restorePrivate(saved *privateState, defaults config.Rules
 		return ErrInvalidState
 	}
 	expected := map[string]bool{}
+	if err := i.restoreExploration(now, expected); err != nil {
+		return err
+	}
 	for user := range i.players {
 		w, ok := p.Wallets[user]
 		if !ok || !w.Resources.Valid() || !w.Recruitment.Valid() {

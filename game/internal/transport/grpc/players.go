@@ -43,7 +43,9 @@ func (h *GameHandler) player(s *GatewayStream, m *pb.GatewayMessage) error {
 		id = a.InstanceId
 		i, err := h.instances.GetInstance(id)
 		if err == nil {
-			if a.ActionType == "recruit" {
+			if a.ActionType == "explore" {
+				update, err = i.Explore(s.gatewayID, a.UserId, a.Sequence, a.Payload)
+			} else if a.ActionType == "recruit" {
 				update, err = i.Recruit(s.gatewayID, a.UserId, a.Sequence, a.Payload)
 			} else {
 				update, err = i.Move(s.gatewayID, a.UserId, a.Sequence, a.ActionType, a.Payload)

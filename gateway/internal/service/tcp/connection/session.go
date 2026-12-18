@@ -26,6 +26,7 @@ type Session struct {
 	gameMu                     sync.Mutex
 	gameInstance               string
 	gameRevision               uint64
+	explorationRevision        uint64
 	mapRevision                uint64
 	viewRevisions              map[string]uint64 // nil until the client opts in on join
 	gameQueue                  []queuedUpdate
@@ -93,6 +94,7 @@ func (s *Session) QueueJoin(body []byte, instance string, private bool) {
 	s.gameInstance = instance
 	s.gameRevision = 0
 	s.mapRevision = 0
+	s.explorationRevision = 0
 	s.viewRevisions = nil
 	if private {
 		s.viewRevisions = make(map[string]uint64)
@@ -145,6 +147,17 @@ func (s *Session) QueueMap(instance string, base, revision uint64, frames [][]by
 		return
 	}
 	s.mapRevision = revision
+	s.enqueueGame(frames...)
+}
+
+// Exploration has its own timeline independent of inventory and map revisions.
+func (s *Session) QueueExploration(instance string, revision uint64, frames [][]byte) {
+	s.gameMu.Lock()
+	defer s.gameMu.Unlock()
+	if instance == "" || instance != s.gameInstance || s.viewRevisions == nil || revision <= s.explorationRevision || len(frames) == 0 {
+		return
+	}
+	s.explorationRevision = revision
 	s.enqueueGame(frames...)
 }
 

@@ -134,7 +134,7 @@ func TestPhase3BViews(t *testing.T) {
 				t.Fatal("stale expiry")
 			}
 			tick3b(time.Second)
-			if i.CanView("a", "b", g.Fields) || len(i.GetTasksByOwner(scheduler.Player, "a")) != 1 {
+			if i.CanView("a", "b", g.Fields) || len(i.GetTasksByOwner(scheduler.Player, "a")) != 2 {
 				t.Fatal("still active")
 			}
 		})
@@ -145,7 +145,7 @@ func TestPhase3BViews(t *testing.T) {
 			out := make(chan instance.Delivery, 10)
 			enable := func() { i.EnableViews("a", "g", func(d instance.Delivery) { out <- d }); synctest.Wait() }
 			enable()
-			if len(out) != 3 || (<-out).Topic != "mapSnapshot" {
+			if len(out) != 4 || (<-out).Topic != "mapSnapshot" || (<-out).Topic != "explorationUpdate" {
 				t.Fatal("missing initial map or private views", len(out))
 			}
 			<-out
@@ -173,7 +173,7 @@ func TestPhase3BViews(t *testing.T) {
 			_, err := i.Reconnect("g", "a")
 			must3b(t, err)
 			enable()
-			if len(out) != 3 || (<-out).Topic != "mapSnapshot" {
+			if len(out) != 4 || (<-out).Topic != "mapSnapshot" || (<-out).Topic != "explorationUpdate" {
 				t.Fatal("missing replay")
 			}
 		})
@@ -222,7 +222,7 @@ func TestPhase3BRecruit(t *testing.T) {
 			}
 			_, err := i.Reconnect("g", "b")
 			must3b(t, err)
-			if wallet3b(t, i, "b").Recruitment.Balance != 2 || len(i.GetTasksByOwner(scheduler.Player, "b")) != 1 {
+			if wallet3b(t, i, "b").Recruitment.Balance != 2 || len(i.GetTasksByOwner(scheduler.Player, "b")) != 2 {
 				t.Fatal("duplicate credit")
 			}
 			tick3b(15 * time.Second)
@@ -390,16 +390,17 @@ func TestPhase3BStorage(t *testing.T) {
 			}
 			w := wallet3b(t, i, "a")
 			tasks := i.GetTasksByOwner(scheduler.Player, "a")
-			if len(tasks) != 1 || w.Recruitment.Amount != 3 {
+			income, ok := i.GetTask("game/recruitment/a")
+			if !ok || len(tasks) != 2 || w.Recruitment.Amount != 3 {
 				t.Fatal(w, tasks)
 			}
 			if mode == "legacy" {
-				if w.Resources[0] != 127 || tasks[0].Paused {
+				if w.Resources[0] != 127 || income.Paused {
 					t.Fatal(w, tasks)
 				}
 				return
 			}
-			if w.Resources[0] != 122 || !tasks[0].Paused || !i.CanView("a", "b", visibility.Food) {
+			if w.Resources[0] != 122 || !income.Paused || !i.CanView("a", "b", visibility.Food) {
 				t.Fatal(w, tasks)
 			}
 		})

@@ -134,7 +134,16 @@ V1 增加 Private，保存规则、钱包、授权和私有版本，周期进度
 
 - 每个玩家独立保存已知和已侦查两个位集。未记录的格子为 Unknown。Discovered 仅能读取首次发现时的 TileView，重复获得情报不会刷新余额。Scouted 可使用且读取当前值。只有已侦查且允许通行的格子能作为四方向探索起点。
 - Fog.Frontier 按需从全部已侦查格重建临时位集，调用时持有对局写锁。单格判定 CanScout 最多检查四邻。水源可侦查、可使用。SetRiverCrossing 以玩家和来源为单位授予或撤销通行权限，不修改已知地图。路径中断不触发降级。失去渡河权限后仍可从已侦查的对岸陆地向外拓展。
-- DiscoverTile、DiscoverRegion、ScoutTile、ConcealRegion 都是服务端接口，参数使用世界坐标。ConcealRegion 只清除直接覆盖的格子，保护本方基地。SetMineRemaining 只允许扣减矿量，变更只推动实际侦查者的地图版本。探索计时和生产人员状态分别留给后续组件。
+- DiscoverTile、DiscoverRegion、ScoutTile、ConcealRegion 都是服务端接口，参数使用世界坐标。ConcealRegion 只清除直接覆盖的格子，保护本方基地。SetMineRemaining 只允许扣减矿量，变更只推动实际侦查者的地图版本。探索计时见阶段 4C，生产人员状态在后续接入。
 - 玩家入局时创建以基地为原点的视图。地图推送与私人属性共用订阅和分片传输，单独记录地图版本。快照只含可见格子，增量相对上次推送计算。隐藏操作只发送需删除的相对坐标。客户端协议见 README_ch.md。
 - Checkpoint 的 Maps 保存认知位集、发现记录、玩家版本、渡河授权及矿量变化。恢复时校验归属、尺寸、越界位、历史记录和出生位，允许存在与基地不连通的已侦查地块。旧存档没有 Maps 时从基地和相邻作物开始。内存模式没有新增地图 Redis 操作。
 - 在 game 和 gateway 目录运行 `go test -race -count=1 ./...`，用 `-run Phase4B` 筛选专项测试。仓库根目录的 `python3 scripts/match_e2e.py --recruitment` 同时验证两名玩家的地图隔离、相对坐标和重新连接。
+
+## 阶段 4C 探索计时与自动探索
+
+- 每个活跃玩家首次加入时注册一个保留任务 `game/exploration/<user>`。探索人口 P 大于零时，单格周期为 20 秒除以 (P + 1) 再除以综合倍率。探索点数不参与计时。AddExplorationModifier 按来源设置百分比，同一来源覆盖，不同来源叠乘。RemoveExplorationModifier 撤销指定来源。按整数比例运算，最后截断至纳秒。
+- 默认随机模式从全部合法边界格中等概率选一个，已发现和未知格同权。手动模式只处理一格。定向探索按相对坐标与终点的曼哈顿距离选择最近候选，同距随机，允许指定地图以外的方向。目标失效时重新选取，禁止通过操作直接修改迷雾。停止渡河权限不会撤销以前侦查过的对岸地块。
+- 切换模式和目标保持原截止时间。人口或倍率变化调用 Scheduler.UpdateInterval，保留完成比例。没有探索人口或候选格时冻结剩余时间，恢复时不补发停顿期间的探索次数。断线期间继续，淘汰时取消。计时到期和操作同时发生时先完成原目标。迟到的唤醒按原截止时间逐格处理。
+- Checkpoint 的 Private.Exploration 保存当前目标、定向终点、倍率和随机数状态，Tasks 保留截止时间和暂停进度。地图、序号、角色及探索任务同步提交，失败一起回滚。旧存档的活跃玩家在恢复时初始化随机探索。内存模式不新增局内 Redis 操作。
+- Game 和 Gateway 复用私有订阅。explorationUpdate 使用独立去重记录，仅状态改变、首次加入和重连时推送。可用 GetExplorationProgress、GetExplorationInterval 和 GetExplorationEfficiency 查询。阶段 4D 将通过 famine 来源接入缺水惩罚。
+- 在 game 目录运行 `go test -race -count=10 -run Phase4C ./...`。在 gateway 目录运行 `go test -race -run TestRecruitmentStream ./test/integration_test`。仓库根目录的 `python3 scripts/match_e2e.py --recruitment` 验证两名玩家的订阅和实际手动探索。

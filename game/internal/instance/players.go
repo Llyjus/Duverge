@@ -38,6 +38,7 @@ func (i *GameInstance) JoinWithLoadout(gateway, room, user string, preset loadou
 	}
 	p, ok := i.players[user]
 	old := p
+	oldMap := i.knowledge[user]
 	prev, queue := i.private.clone(), i.tasks.Snapshot()
 	now := time.Now()
 	if !ok {
@@ -64,16 +65,26 @@ func (i *GameInstance) JoinWithLoadout(gateway, room, user string, preset loadou
 		i.worldRecord.Slots[user] = len(i.players)
 		i.revision++
 	}
-	if err := i.settle(user, now); err != nil {
-		return Update{}, err
+	var err error
+	if !ok {
+		err = i.initExploration(user, now)
+	} else {
+		err = i.settleExploration(user, now)
 	}
-	p.Gateway = gateway
-	i.players[user] = p
-	if err := i.commitPrivate(); err != nil {
+	if err == nil {
+		err = i.settle(user, now)
+	}
+	if err == nil {
+		p.Gateway = gateway
+		i.players[user] = p
+		err = i.commitPrivate()
+	}
+	if err != nil {
 		i.private = prev
 		i.tasks, _ = scheduler.Restore(queue)
 		if ok {
 			i.players[user] = old
+			i.knowledge[user] = oldMap
 		} else {
 			delete(i.knowledge, user)
 			delete(i.worldRecord.Slots, user)
@@ -142,21 +153,14 @@ func (i *GameInstance) Reconnect(gateway, user string) (Update, error) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	p, ok := i.players[user]
-	old := p
-	prev, queue := i.private.clone(), i.tasks.Snapshot()
-	now := time.Now()
 	if !ok || gateway == "" || !i.acceptsInput() {
 		return Update{}, errors.New("no active player to resume")
 	}
-	if err := i.settle(user, now); err != nil {
-		return Update{}, err
-	}
-	p.Gateway = gateway
-	i.players[user] = p
-	if err := i.commitPrivate(); err != nil {
-		i.private = prev
-		i.tasks, _ = scheduler.Restore(queue)
-		i.players[user] = old
+	if err := i.transact(user, time.Now(), func(time.Time) error {
+		p.Gateway = gateway
+		i.players[user] = p
+		return nil
+	}); err != nil {
 		return Update{}, err
 	}
 	if i.dispatch != nil {

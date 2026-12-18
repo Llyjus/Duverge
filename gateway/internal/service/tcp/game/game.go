@@ -40,6 +40,9 @@ func frame(request string, data output) []byte {
 func Bind(manager *connection.ConnectionManager, store *redis.Client, client *gameclient.Client) {
 	client.OnBroadcast = func(b *pb.Broadcast) {
 		switch b.Topic {
+		case "explorationUpdate":
+			deliverExploration(manager, b)
+			return
 		case "mapSnapshot", "mapUpdate", "fogUpdate":
 			deliverMap(manager, b)
 			return

@@ -671,6 +671,18 @@ Include `"private_updates":true` in the data of each `playerJoin` and `playerRec
 - For messages ending in `Part`, decode each Base64 payload in zero-based index order. Concatenate all `total` parts before decoding JSON. Use `playerReconnect` to restore a missing baseline.
 - A `discovered` tile holds historical intelligence. A `scouted` tile provides live resources and remains usable after a route is cut. Only direct fog coverage clears knowledge. Scouting and intelligence changes are server-side operations.
 
+#### Exploration actions
+
+Random scouting starts on first admission. Each player has one clock with a base period of 20 seconds divided by one plus the exploration population. Zero explorers or no legal targets pauses the clock. Retargeting preserves its deadline. Changes to population and speed preserve the completed fraction.
+
+```json
+{"version":"1.0","type":"game","data":{"type":"playerAction","room_id":"12345","instance_id":"game-example","sequence":1,"action_type":"explore","payload":{"mode":"directional","x":8,"y":6}}}
+```
+
+Use `random` without coordinates, `manual` for one frontier cell, or `directional` for a destination, including points beyond the map. Coordinates are integers relative to the base. Directional selection breaks Manhattan distance ties randomly. Completing a manual target or reaching a destination restores random scouting.
+
+Actions share the movement and recruitment sequence. Rejected actions do not consume it. Opt in with `private_updates: true` on each join and reconnect. The private `explorationUpdate` carries relative targets, population, mode, pause state, interval and remaining milliseconds, plus the active deadline in Unix milliseconds. Track its revision separately from inventory and maps.
+
 By default matches have no deadline and snapshots omit `ends_at_unix_ms`. Use a positive `GAME_MATCH_DURATION` for timed tests. Combat victory detection is pending, so unlimited matches currently need explicit server completion or operational cleanup.
 
 ### Match lifecycle and recovery

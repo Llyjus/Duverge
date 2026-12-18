@@ -3,6 +3,7 @@ package instance
 import (
 	"bytes"
 	"context"
+	"maps"
 	"strings"
 	"time"
 
@@ -185,9 +186,11 @@ func (i *GameInstance) step(replayPending bool) (wake time.Time, complete bool, 
 	}
 	before := i.tasks.Snapshot()
 	original := i.private.clone()
+	known := maps.Clone(i.knowledge)
 	changed := false
 	previous := make(map[string]TaskResult)
 	rollback := func() {
+		i.knowledge = known
 		i.private = original
 		i.tasks, _ = scheduler.Restore(before)
 		for id, r := range previous {
@@ -198,7 +201,22 @@ func (i *GameInstance) step(replayPending bool) (wake time.Time, complete bool, 
 			}
 		}
 	}
-	for _, task := range i.tasks.PopDue(now, batchLimit) {
+	// Consume one deadline at a time: scouting the final frontier cell
+	// can pause a recurring task before its next overdue cycle.
+	for range batchLimit {
+		due := i.tasks.PopDue(now, 1)
+		if len(due) == 0 {
+			break
+		}
+		task := due[0]
+		if strings.HasPrefix(task.ID, explorationPrefix) {
+			if err := i.finishExploration(task.OwnerID, task.Due); err != nil {
+				rollback()
+				return i.deadline, false, err
+			}
+			changed = true
+			continue
+		}
 		if strings.HasPrefix(task.ID, incomePrefix) {
 			w := i.private.Wallets[task.OwnerID]
 			if err := w.Recruitment.Credit(1); err != nil {
