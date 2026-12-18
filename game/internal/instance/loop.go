@@ -32,22 +32,32 @@ func (i *GameInstance) acceptsInput() bool {
 // every instance at a fixed frame rate when no simulation step is needed.
 func (m *Manager) runMatch(i *GameInstance) {
 	defer m.loops.Done()
-	delay := time.Until(i.deadline)
-	if i.GetState() == StateFinishing {
-		delay = 0
-	}
-	timer := time.NewTimer(delay)
+	timer := time.NewTimer(0)
 	defer timer.Stop()
 	backoff := 250 * time.Millisecond
+	wake := i.wake
 	for {
 		select {
 		case <-i.ctx.Done():
 			return
+		case <-wake:
 		case <-timer.C:
 		}
+		next, err := i.step()
+		if !next.IsZero() && err == nil {
+			timer.Reset(time.Until(next))
+			wake = i.wake
+			backoff = 250 * time.Millisecond
+			continue
+		}
+		// A queued schedule edit must never bypass completion retry backoff.
+		wake = nil
 		// Claim this exact instance before looking it up by ID. A compensating
 		// STOP that won the race must never complete a replacement instance.
-		if _, _, err := i.Complete(); err != nil {
+		if err == nil {
+			_, _, err = i.Complete()
+		}
+		if err != nil {
 			if errors.Is(err, errSuperseded) {
 				// The checkpoint was removed or replaced. Never retry a stale write
 				// forever or delete the replacement. Room independently fences cleanup.
@@ -60,6 +70,13 @@ func (m *Manager) runMatch(i *GameInstance) {
 				slog.Warn("discarding superseded match", "instance", i.id)
 				return
 			}
+			if !next.IsZero() {
+				slog.Warn("retrying scheduled tasks", "instance", i.id, "error", err)
+				timer.Reset(min(backoff, time.Until(i.deadline)))
+				backoff = min(2*backoff, 10*time.Second)
+				wake = i.wake
+				continue
+			}
 			if i.ctx.Err() != nil || i.GetState() != StateFinishing {
 				return
 			}
@@ -71,7 +88,7 @@ func (m *Manager) runMatch(i *GameInstance) {
 			return
 		}
 		ctx, cancel := context.WithTimeout(i.ctx, 8*time.Second)
-		err := m.finish(ctx, i.id)
+		err = m.finish(ctx, i.id)
 		cancel()
 		if err == nil || i.ctx.Err() != nil {
 			return

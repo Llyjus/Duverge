@@ -29,3 +29,20 @@
 先完成第 1 至 3 步。用测试时钟推进到第 29 秒和第 30 秒，检查只有到期时发点。招募后保存并恢复，核对余额、角色实例、人口和下次发点时间。从 game 目录执行 go test ./... 回归现有测试。
 
 文中的数值用于 V0.1 测试，统一从配置读取。第 5 步前确认地块容量、储量和饥荒时能否花存点。第 6 步前确认多点战力伤亡、平局、战中招募和重复争夺规则。现有截止时间触发完成，接入第 20 分钟终局阶段前需明确最终胜利条件。
+
+## 阶段一调度器
+
+每个定时房间独立维护任务堆，和对局截止时间共用一个计时器。通过 NewTimedManager 创建管理器并提供完成回调。普通实例没有事件循环，修改任务会返回 ErrInvalidState。玩法通过 GameInstance 调用下列方法，由实例锁串行处理。单独使用 scheduler.New 时由调用方同步访问并传入时间。
+
+```go
+err := match.RegisterTask(scheduler.Task{
+    ID: "player-1:example:1", Type: "example",
+    OwnerType: scheduler.Player, OwnerID: "player-1",
+    Interval: 30 * time.Second, Recurring: true,
+})
+```
+
+- Interval 必须为正。Recurring 默认为 false，此时 Interval 是单次延迟。ID 在本局内唯一，已执行的 ID 保留 TaskResult 至本局结束，不能重新注册。Payload 使用字节切片。Global 可省略 OwnerID，Player、Character、Tile、Battle、Trade 必须指定归属 ID。
+- GetTask 和 GetTasksByOwner 返回副本。CancelTask 和 CancelByOwner 同时清理堆与索引，包括暂停任务。GetProgress 返回 0 至 1。周期任务 UpdateInterval 保留完成比例，剩余时间向上取整至纳秒。BaseInterval 记录初始周期。Pause 冻结进度，暂停中仍可改周期，Resume 从剩余时间继续。Reschedule 传入未来绝对时间，重置当前轮时长 Cycle，下轮恢复 Interval。到期时暂停、改周期或重排返回 ErrDue，等当前轮执行后再修改。
+- 默认仅记录次数和最近一次计划时间。需要分发时使用 NewTimedManagerWithHandler，在纯函数中按 Task.Type 处理，返回新的结果数据。回调持有实例锁，必须快速返回，不得回调实例或产生外部副作用。失败会重试，同一回调可能再次运行。
+- 每批最多执行 64 次，按原到期时间和 ID 排序。对局截止优先。启用 Redis 时，队列和结果一起写入原 V1 检查点，失败整批回滚。旧记录按空队列恢复。恢复时已暂停的任务保持冻结，其他任务计入离线时间。完成通知仍沿用原重试流程。

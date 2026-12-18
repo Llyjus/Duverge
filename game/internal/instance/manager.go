@@ -18,6 +18,7 @@ var (
 )
 
 type Manager struct {
+	handler   TaskHandler
 	db        *redis.Client
 	duration  time.Duration
 	finish    func(context.Context, string) error
@@ -69,6 +70,7 @@ func (m *Manager) CreateInstanceForRoom(id, roomID string) (*GameInstance, error
 	if m.finish != nil && instance.roomID != "" {
 		instance.deadline = time.Now().Add(m.duration)
 		instance.db = m.db
+		instance.initSchedule(m.handler)
 		if err := instance.persistLocked(); err != nil {
 			m.mu.Unlock()
 			instance.cancel()

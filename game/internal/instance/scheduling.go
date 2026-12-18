@@ -1,0 +1,178 @@
+package instance
+
+import (
+	"bytes"
+	"context"
+	"time"
+
+	"game/internal/scheduler"
+)
+
+// TaskResult stores the most recent output and cumulative count for a task ID.
+type TaskResult struct {
+	Count   uint64
+	LastDue time.Time
+	Data    []byte
+}
+
+// TaskHandler runs under the instance lock and may be replayed after a failed
+// write. It must be pure, bounded and must not call back into the instance.
+type TaskHandler func(task scheduler.Task, previous TaskResult) ([]byte, error)
+
+func NewTimedManagerWithHandler(duration time.Duration, finish func(context.Context, string) error, handler TaskHandler) *Manager {
+	m := NewTimedManager(duration, finish)
+	m.handler = handler
+	return m
+}
+
+func (i *GameInstance) initSchedule(handler TaskHandler) {
+	i.tasks = scheduler.New()
+	i.results = make(map[string]TaskResult)
+	i.handler = handler
+	i.wake = make(chan struct{}, 1)
+}
+
+func (i *GameInstance) editTasks(edit func(*scheduler.Scheduler, time.Time) error) error {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	now := time.Now()
+	if i.tasks == nil || i.state != StateRunning || !now.Before(i.deadline) {
+		return ErrInvalidState
+	}
+	var before scheduler.Snapshot
+	if i.db != nil {
+		before = i.tasks.Snapshot()
+	}
+	if err := edit(i.tasks, now); err != nil {
+		return err
+	}
+	if err := i.persistLocked(); err != nil {
+		i.tasks, _ = scheduler.Restore(before)
+		return err
+	}
+	select {
+	case i.wake <- struct{}{}:
+	default:
+	}
+	return nil
+}
+func (i *GameInstance) RegisterTask(t scheduler.Task) error {
+	return i.editTasks(func(s *scheduler.Scheduler, now time.Time) error {
+		if _, used := i.results[t.ID]; used {
+			return scheduler.ErrDuplicate
+		}
+		return s.Register(t, now)
+	})
+}
+func (i *GameInstance) CancelTask(id string) error {
+	return i.editTasks(func(s *scheduler.Scheduler, _ time.Time) error { return s.Cancel(id) })
+}
+func (i *GameInstance) CancelByOwner(kind scheduler.OwnerType, id string) (int, error) {
+	var n int
+	err := i.editTasks(func(s *scheduler.Scheduler, _ time.Time) error { n = s.CancelByOwner(kind, id); return nil })
+	if err != nil {
+		return 0, err
+	}
+	return n, nil
+}
+func (i *GameInstance) UpdateInterval(id string, d time.Duration) error {
+	return i.editTasks(func(s *scheduler.Scheduler, now time.Time) error { return s.UpdateInterval(id, d, now) })
+}
+func (i *GameInstance) Pause(id string) error {
+	return i.editTasks(func(s *scheduler.Scheduler, now time.Time) error { return s.Pause(id, now) })
+}
+func (i *GameInstance) Resume(id string) error {
+	return i.editTasks(func(s *scheduler.Scheduler, now time.Time) error { return s.Resume(id, now) })
+}
+func (i *GameInstance) Reschedule(id string, due time.Time) error {
+	return i.editTasks(func(s *scheduler.Scheduler, now time.Time) error { return s.Reschedule(id, due, now) })
+}
+func (i *GameInstance) GetProgress(id string) (float64, error) {
+	i.mu.RLock()
+	defer i.mu.RUnlock()
+	if i.tasks == nil {
+		return 0, ErrInvalidState
+	}
+	return i.tasks.GetProgress(id, time.Now())
+}
+func (i *GameInstance) GetTasksByOwner(kind scheduler.OwnerType, id string) []scheduler.Task {
+	i.mu.RLock()
+	defer i.mu.RUnlock()
+	if i.tasks == nil {
+		return nil
+	}
+	return i.tasks.GetTasksByOwner(kind, id)
+}
+func (i *GameInstance) GetTask(id string) (scheduler.Task, bool) {
+	i.mu.RLock()
+	defer i.mu.RUnlock()
+	if i.tasks == nil {
+		return scheduler.Task{}, false
+	}
+	return i.tasks.Get(id)
+}
+func (i *GameInstance) TaskResult(id string) (TaskResult, bool) {
+	i.mu.RLock()
+	defer i.mu.RUnlock()
+	r, ok := i.results[id]
+	r.Data = bytes.Clone(r.Data)
+	return r, ok
+}
+
+const batchLimit = 64
+
+// step checks the match deadline first. A nonzero wake time means the
+// match is still running. On failure roll back both the queue and outputs.
+func (i *GameInstance) step() (time.Time, error) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	now := time.Now()
+	if i.state != StateRunning || !now.Before(i.deadline) {
+		return time.Time{}, nil
+	}
+	next, ok := i.tasks.NextDeadline()
+	if !ok || !next.Before(i.deadline) {
+		return i.deadline, nil
+	}
+	if now.Before(next) {
+		return next, nil
+	}
+	var before scheduler.Snapshot
+	if i.db != nil || i.handler != nil {
+		before = i.tasks.Snapshot()
+	}
+	previous := make(map[string]TaskResult)
+	rollback := func() {
+		i.tasks, _ = scheduler.Restore(before)
+		for id, r := range previous {
+			if r.Count == 0 {
+				delete(i.results, id)
+			} else {
+				i.results[id] = r
+			}
+		}
+	}
+	for _, task := range i.tasks.PopDue(now, batchLimit) {
+		r := i.results[task.ID]
+		if _, seen := previous[task.ID]; !seen {
+			previous[task.ID] = r
+		}
+		if i.handler != nil {
+			r.Data = bytes.Clone(r.Data)
+			data, err := i.handler(task, r)
+			if err != nil {
+				rollback()
+				return i.deadline, err
+			}
+			r.Data = bytes.Clone(data)
+		}
+		r.Count++
+		r.LastDue = task.Due
+		i.results[task.ID] = r
+	}
+	if err := i.persistLocked(); err != nil {
+		rollback()
+		return i.deadline, err
+	}
+	return now, nil
+}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"game/internal/scheduler"
 	"log/slog"
 	"time"
 
@@ -16,6 +17,8 @@ const matchPrefix = "game_match:"
 // A FINISHING record is also the durable outbox. No second write is needed
 // between committing the result and making it available for delivery.
 type checkpoint struct {
+	Tasks                scheduler.Snapshot    `json:",omitempty"`
+	Results              map[string]TaskResult `json:",omitempty"`
 	Version              int
 	ID, RoomID           string
 	CreatedAt, UpdatedAt time.Time
@@ -53,6 +56,10 @@ func (i *GameInstance) persistLocked() error {
 	}
 	cp := checkpoint{Version: 1, ID: i.id, RoomID: i.roomID, CreatedAt: i.createdAt, UpdatedAt: i.updatedAt,
 		DeadlineMS: i.deadline.UnixMilli(), Revision: i.revision, Players: i.players, Routes: map[string]string{}}
+	if i.tasks != nil {
+		cp.Tasks = i.tasks.Snapshot()
+		cp.Results = i.results
+	}
 	for user, p := range i.players {
 		cp.Routes[user] = p.Gateway
 	}
@@ -110,6 +117,16 @@ func (m *Manager) Recover(ctx context.Context, db *redis.Client) error {
 		i, err := NewGameInstanceForRoom(cp.ID, cp.RoomID)
 		if err != nil {
 			return err
+		}
+		i.initSchedule(m.handler)
+		i.tasks, err = scheduler.Restore(cp.Tasks)
+		if err != nil {
+			i.cancel()
+			slog.Error("invalid task snapshot left for inspection", "key", key, "error", err)
+			continue
+		}
+		if cp.Results != nil {
+			i.results = cp.Results
 		}
 		i.db, i.saved = db, raw
 		i.createdAt, i.updatedAt = cp.CreatedAt, cp.UpdatedAt

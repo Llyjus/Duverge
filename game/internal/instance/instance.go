@@ -3,6 +3,7 @@ package instance
 import (
 	"context"
 	"errors"
+	"game/internal/scheduler"
 	"github.com/redis/go-redis/v9"
 	"strings"
 	"sync"
@@ -47,6 +48,10 @@ type CompletionNotifier interface {
 }
 
 type GameInstance struct {
+	tasks        *scheduler.Scheduler
+	handler      TaskHandler
+	results      map[string]TaskResult
+	wake         chan struct{}
 	db           *redis.Client
 	saved        string
 	deadline     time.Time // Immutable after registration. Retains the monotonic clock.
