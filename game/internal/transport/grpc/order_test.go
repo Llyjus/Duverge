@@ -69,7 +69,7 @@ func TestPipelinedMatches(t *testing.T) {
 			}
 		}
 		if b := m.GetBroadcast(); b != nil {
-			if b.Topic == "privateStateUpdate" {
+			if b.Topic == "privateStateUpdate" || b.Topic == "mapSnapshot" {
 				if len(b.TargetUserIds) != 1 || b.TargetUserIds[0] != "u" || b.ToAllPlayers {
 					t.Fatalf("bad route %v", b)
 				}

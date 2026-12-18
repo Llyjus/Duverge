@@ -662,6 +662,15 @@ After START, authenticated room members can send a TCP game frame before locking
 
 The `mapPreviewResponse` returns the instance ID and two public fields in `data.state`, `map_theme` and `map_theme_zh`. This read does not join the match, reserve a spawn or expose coordinates. Existing clients can still join directly.
 
+#### Private maps and fog
+
+Include `"private_updates":true` in the data of each `playerJoin` and `playerReconnect` to subscribe. Each instance and viewer has an independent map revision. The initial map contains the base at (0,0) and one adjacent crop.
+
+- Replace the whole map on `mapSnapshot`, even when reconnecting at the same revision.
+- For `mapUpdate` and `fogUpdate`, replace cells in `tiles` by relative coordinates and forget all cells in `hidden`. Apply a patch only if `base_revision` matches the local map revision, then advance to `revision`. A patch can combine several changes.
+- For messages ending in `Part`, decode each Base64 payload in zero-based index order. Concatenate all `total` parts before decoding JSON. Use `playerReconnect` to restore a missing baseline.
+- A `discovered` tile holds historical intelligence. A `scouted` tile provides live resources and remains usable after a route is cut. Only direct fog coverage clears knowledge. Scouting and intelligence changes are server-side operations.
+
 By default matches have no deadline and snapshots omit `ends_at_unix_ms`. Use a positive `GAME_MATCH_DURATION` for timed tests. Combat victory detection is pending, so unlimited matches currently need explicit server completion or operational cleanup.
 
 ### Match lifecycle and recovery

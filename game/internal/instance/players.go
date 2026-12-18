@@ -3,6 +3,7 @@ package instance
 import (
 	"encoding/json"
 	"errors"
+	"game/internal/fog"
 	"game/internal/loadout"
 	"game/internal/player"
 	"game/internal/scheduler"
@@ -50,11 +51,16 @@ func (i *GameInstance) JoinWithLoadout(gateway, room, user string, preset loadou
 		if !i.board.Theme.AllowsHero(preset.Hero().ID) {
 			return Update{}, errors.New("hero unavailable on this map")
 		}
+		known, err := fog.New(i.board, user, i.board.Bases[len(i.players)])
+		if err != nil {
+			return Update{}, err
+		}
 		i.gameplay[user] = state
 		if err := i.initWallet(user, now); err != nil {
 			delete(i.gameplay, user)
 			return Update{}, err
 		}
+		i.knowledge[user] = personalMap{Revision: 1, Fog: known}
 		i.worldRecord.Slots[user] = len(i.players)
 		i.revision++
 	}
@@ -69,6 +75,7 @@ func (i *GameInstance) JoinWithLoadout(gateway, room, user string, preset loadou
 		if ok {
 			i.players[user] = old
 		} else {
+			delete(i.knowledge, user)
 			delete(i.worldRecord.Slots, user)
 			delete(i.players, user)
 			delete(i.gameplay, user)

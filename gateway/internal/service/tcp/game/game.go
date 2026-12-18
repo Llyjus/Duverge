@@ -39,6 +39,11 @@ func frame(request string, data output) []byte {
 // Bind installs both directions before starting the shared stream.
 func Bind(manager *connection.ConnectionManager, store *redis.Client, client *gameclient.Client) {
 	client.OnBroadcast = func(b *pb.Broadcast) {
+		switch b.Topic {
+		case "mapSnapshot", "mapUpdate", "fogUpdate":
+			deliverMap(manager, b)
+			return
+		}
 		if b.Topic == "privateStateUpdate" || b.Topic == "playerViewUpdate" {
 			deliverView(manager, b)
 			return

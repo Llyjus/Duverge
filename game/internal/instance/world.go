@@ -12,7 +12,7 @@ import (
 	"slices"
 )
 
-// Only the immutable generation recipe and admission order need checkpointing.
+// Mutable changes are checkpointed separately from the generation recipe.
 // Neither the seed nor the absolute spawn coordinates belong in client snapshots.
 type worldRecord struct {
 	Version int
@@ -52,6 +52,7 @@ func (i *GameInstance) initWorld(saved *worldRecord) error {
 	if err != nil {
 		return err
 	}
+	i.knowledge = make(map[string]personalMap)
 	i.board = board
 	i.worldRecord = saved
 	return nil

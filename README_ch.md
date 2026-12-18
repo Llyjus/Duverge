@@ -750,6 +750,15 @@ Game 创建对局时抽取地图主题。房间成员可在锁定阵容前通过
 
 `mapPreviewResponse` 返回实例 ID，`data.state` 只包含 `map_theme` 和 `map_theme_zh`。重复查询不会占用出生位、创建角色或改变玩家操作序号。旧客户端仍可直接 `playerJoin`。
 
+#### 个人地图和战争迷雾
+
+每次发送 `playerJoin` 或 `playerReconnect` 时，在 data 中带上 `"private_updates":true` 可订阅个人地图及已有私人信息。地图以本方基地为 (0,0)，初始只显示基地和相邻作物。使用独立的地图版本号，按实例和 `viewer_id` 区分。
+
+- `mapSnapshot` 完整替换客户端地图，包括重连时版本号未变的情况。
+- `mapUpdate` 按相对坐标替换 `tiles` 中的格子。`fogUpdate` 还要求清除 `hidden` 中的格子及其历史记录。两者都只应用在本地版本等于 `base_revision` 时，成功后将版本设为 `revision`。多次变化可能合并发送。
+- 超长消息的类型带有 `Part` 后缀。按 `index` 从零开始依次解码各片的 Base64 数据，拼齐 `total` 片后解析完整 JSON。丢失基线时重新发送 `playerReconnect` 获取快照。
+- `discovered` 是发现时的历史记录，不能使用或向外延伸。`scouted` 提供实时资源信息，路径中断不影响其状态。只清除直接被迷雾覆盖的格子。客户端不能直接下达揭示命令。
+
 `GAME_MATCH_DURATION` 默认为 `0s`，对局无限时，加入回执和状态广播省略 `data.state.ends_at_unix_ms`。战斗胜利判定将在阶段六接入，目前无限时对局需由服务端显式完成或通过运维清理。
 
 限时测试可设置 `90s` 或 `3m`。Game 创建实例时开始计时，重复 START、加入、重连均不改变截止时间。服务器以单调时钟判断到期，客户端按 Unix 毫秒截止时间显示倒计时。

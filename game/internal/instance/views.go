@@ -138,6 +138,7 @@ func (i *GameInstance) publish(d *dispatch) {
 		sum     [32]byte
 	}
 	sent := map[pair]fingerprint{}
+	sentMaps := map[string]sentMap{}
 	for {
 		select {
 		case <-i.ctx.Done():
@@ -146,12 +147,17 @@ func (i *GameInstance) publish(d *dispatch) {
 		}
 		i.mu.RLock()
 		var pairs []pair
+		var viewers []string
 		for viewer := range d.ready {
+			viewers = append(viewers, viewer)
 			for target := range i.players {
 				pairs = append(pairs, pair{viewer, target})
 			}
 		}
 		i.mu.RUnlock()
+		for _, viewer := range viewers {
+			i.publishMap(d, viewer, sentMaps)
+		}
 		for _, p := range pairs {
 			i.mu.RLock()
 			session, ok := d.ready[p.viewer]

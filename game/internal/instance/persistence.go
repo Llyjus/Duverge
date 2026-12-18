@@ -18,6 +18,7 @@ const matchPrefix = "game_match:"
 // A FINISHING record is also the durable outbox. No second write is needed
 // between committing the result and making it available for delivery.
 type checkpoint struct {
+	Maps                 *mapRecord                 `json:",omitempty"`
 	World                *worldRecord               `json:",omitempty"`
 	Private              *privateState              `json:",omitempty"`
 	Gameplay             map[string]player.Snapshot `json:",omitempty"`
@@ -65,7 +66,7 @@ func (i *GameInstance) persistLocked() error {
 	if i.lease != nil {
 		return i.persistMemoryLocked()
 	}
-	cp := checkpoint{World: i.worldRecord, Private: &i.private, Version: 1, ID: i.id, RoomID: i.roomID, CreatedAt: i.createdAt, UpdatedAt: i.updatedAt,
+	cp := checkpoint{Maps: i.saveMaps(), World: i.worldRecord, Private: &i.private, Version: 1, ID: i.id, RoomID: i.roomID, CreatedAt: i.createdAt, UpdatedAt: i.updatedAt,
 		DeadlineMS: i.endsAtMillis(), Revision: i.revision, Players: i.players, Routes: map[string]string{}}
 	if i.tasks != nil {
 		cp.Tasks = i.tasks.Snapshot()
@@ -156,6 +157,11 @@ func (m *Manager) Recover(ctx context.Context, db *redis.Client) error {
 		i, err := newWithWorld(cp.ID, cp.RoomID, cp.World, cp.Players)
 		if err != nil {
 			slog.Error("invalid world left for inspection", "key", key, "error", err)
+			continue
+		}
+		if err := i.restoreMaps(cp.Maps); err != nil {
+			i.cancel()
+			slog.Error("invalid player maps left for inspection", "key", key, "error", err)
 			continue
 		}
 		i.initSchedule(m.handler)

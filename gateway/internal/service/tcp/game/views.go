@@ -59,3 +59,29 @@ func viewFrames(b *pb.Broadcast, h viewHeader) [][]byte {
 	}
 	return frames
 }
+
+// Map messages are always addressed to exactly one viewer. They do not
+// share the player's inventory revision or a foreign view target.
+func deliverMap(manager *connection.ConnectionManager, b *pb.Broadcast) {
+	if b.ToAllPlayers || len(b.TargetUserIds) != 1 || b.InstanceId == "" {
+		return
+	}
+	user := b.TargetUserIds[0]
+	s, ok := manager.Get(user)
+	if !ok || !s.WantsViews(b.InstanceId) {
+		return
+	}
+	var update struct {
+		viewHeader
+		Base   uint64            `json:"base_revision"`
+		Tiles  []json.RawMessage `json:"tiles"`
+		Hidden []json.RawMessage `json:"hidden"`
+	}
+	if json.Unmarshal(b.Payload, &update) != nil || update.Viewer != user || user == "" || update.Target != "" || update.Revision <= update.Base {
+		return
+	}
+	if (b.Topic == "mapSnapshot") != (update.Base == 0) || (b.Topic == "fogUpdate") != (len(update.Hidden) > 0) || (len(update.Tiles) == 0 && len(update.Hidden) == 0) {
+		return
+	}
+	s.QueueMap(b.InstanceId, update.Base, update.Revision, viewFrames(b, update.viewHeader))
+}

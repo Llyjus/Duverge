@@ -1,0 +1,100 @@
+package instance
+
+import (
+	"encoding/json"
+	"game/internal/fog"
+)
+
+// A snapshot replaces the entire local map. A patch replaces each listed
+// cell and forgets the coordinates in Hidden, including their old balances.
+type MapView struct {
+	Revision     uint64         `json:"revision"`
+	Viewer       string         `json:"viewer_id"`
+	Tiles        []fog.TileView `json:"tiles,omitempty"`
+	BaseRevision uint64         `json:"base_revision,omitempty"`
+	Hidden       []relativeCell `json:"hidden,omitempty"`
+}
+type relativeCell struct {
+	X int `json:"x"`
+	Y int `json:"y"`
+}
+type sentMap struct {
+	session uint64
+	view    MapView
+}
+
+func (i *GameInstance) MapView(user string) (MapView, bool) {
+	i.mu.RLock()
+	defer i.mu.RUnlock()
+	known, ok := i.knowledge[user]
+	if !ok {
+		return MapView{}, false
+	}
+	return MapView{Viewer: user, Revision: known.Revision, Tiles: known.Fog.Tiles(i.board)}, true
+}
+
+func mapPatch(prev, now MapView) (string, MapView) {
+	if prev.Revision == 0 {
+		return "mapSnapshot", now
+	}
+	old := make(map[relativeCell]fog.TileView, len(prev.Tiles))
+	for _, v := range prev.Tiles {
+		old[relativeCell{v.X, v.Y}] = v
+	}
+	patch := MapView{Viewer: now.Viewer, Revision: now.Revision, BaseRevision: prev.Revision}
+	for _, v := range now.Tiles {
+		key := relativeCell{v.X, v.Y}
+		if old[key] != v {
+			patch.Tiles = append(patch.Tiles, v)
+		}
+		delete(old, key)
+	}
+	if len(old) > 0 {
+		for _, v := range prev.Tiles {
+			key := relativeCell{v.X, v.Y}
+			if _, ok := old[key]; ok {
+				patch.Hidden = append(patch.Hidden, key)
+			}
+		}
+		return "fogUpdate", patch
+	}
+	if len(patch.Tiles) == 0 {
+		return "", MapView{}
+	}
+	return "mapUpdate", patch
+}
+
+// Compare against the last dispatched view, not the last individual edit.
+// Coalesced changes can span several revisions. Rejoins reset the baseline.
+func (i *GameInstance) publishMap(d *dispatch, user string, sent map[string]sentMap) {
+	i.mu.RLock()
+	session, ok := d.ready[user]
+	prev := sent[user]
+	if prev.session != session {
+		prev = sentMap{}
+	}
+	known := i.knowledge[user]
+	if !ok || known.Revision == prev.view.Revision || !i.acceptsInput() {
+		i.mu.RUnlock()
+		return
+	}
+	gateway := i.players[user].Gateway
+	now := MapView{Viewer: user, Revision: known.Revision, Tiles: known.Fog.Tiles(i.board)}
+	i.mu.RUnlock()
+	topic, patch := mapPatch(prev.view, now)
+	if topic == "" {
+		return
+	}
+	raw, err := json.Marshal(patch)
+	if err != nil {
+		return
+	}
+	i.mu.RLock()
+	current, active := d.ready[user]
+	valid := active && current == session && i.knowledge[user].Revision == now.Revision && i.acceptsInput()
+	i.mu.RUnlock()
+	if valid {
+		d.send(Delivery{gateway, i.id, user, topic, raw})
+		sent[user] = sentMap{session, now}
+	}
+}

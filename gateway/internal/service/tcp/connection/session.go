@@ -26,6 +26,7 @@ type Session struct {
 	gameMu                     sync.Mutex
 	gameInstance               string
 	gameRevision               uint64
+	mapRevision                uint64
 	viewRevisions              map[string]uint64 // nil until the client opts in on join
 	gameQueue                  []queuedUpdate
 	gameQueueBytes             int
@@ -91,6 +92,7 @@ func (s *Session) QueueJoin(body []byte, instance string, private bool) {
 	defer s.gameMu.Unlock()
 	s.gameInstance = instance
 	s.gameRevision = 0
+	s.mapRevision = 0
 	s.viewRevisions = nil
 	if private {
 		s.viewRevisions = make(map[string]uint64)
@@ -128,6 +130,21 @@ func (s *Session) QueueView(instance, target string, revision uint64, frames [][
 		return
 	}
 	s.viewRevisions[target] = revision
+	s.enqueueGame(frames...)
+}
+
+// Map deltas are only meaningful with the matching snapshot. A new
+// join resets this timeline independently of player and movement versions.
+func (s *Session) QueueMap(instance string, base, revision uint64, frames [][]byte) {
+	s.gameMu.Lock()
+	defer s.gameMu.Unlock()
+	if instance == "" || instance != s.gameInstance || s.viewRevisions == nil || revision <= s.mapRevision || len(frames) == 0 {
+		return
+	}
+	if base != 0 && base != s.mapRevision {
+		return
+	}
+	s.mapRevision = revision
 	s.enqueueGame(frames...)
 }
 

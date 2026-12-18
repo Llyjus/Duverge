@@ -145,8 +145,8 @@ func TestPhase3BViews(t *testing.T) {
 			out := make(chan instance.Delivery, 10)
 			enable := func() { i.EnableViews("a", "g", func(d instance.Delivery) { out <- d }); synctest.Wait() }
 			enable()
-			if len(out) != 2 {
-				t.Fatal(len(out))
+			if len(out) != 3 || (<-out).Topic != "mapSnapshot" {
+				t.Fatal("missing initial map or private views", len(out))
 			}
 			<-out
 			<-out
@@ -173,7 +173,7 @@ func TestPhase3BViews(t *testing.T) {
 			_, err := i.Reconnect("g", "a")
 			must3b(t, err)
 			enable()
-			if len(out) != 2 {
+			if len(out) != 3 || (<-out).Topic != "mapSnapshot" {
 				t.Fatal("missing replay")
 			}
 		})

@@ -6,6 +6,7 @@ import (
 	"game/internal/config"
 	"game/internal/player"
 	"game/internal/scheduler"
+	"game/internal/tile"
 	"game/internal/world"
 	"github.com/redis/go-redis/v9"
 	"strings"
@@ -52,6 +53,8 @@ type CompletionNotifier interface {
 
 type GameInstance struct {
 	board        *world.Map
+	knowledge    map[string]personalMap
+	mineChanges  map[int]tile.Deposit
 	worldRecord  *worldRecord
 	private      privateState
 	dispatch     *dispatch

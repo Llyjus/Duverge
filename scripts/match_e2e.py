@@ -271,6 +271,7 @@ def recruitment_cases(room, names, tokens, clients):
     check(redis_get('game_match:' + match) == metadata, 'preview modified metadata')
     print('PASS pre-join theme and unlimited match', flush=True)
     latest = [{}, {}]
+    maps = [[], []]
 
     def until(index, predicate):
         deadline = time.monotonic() + 10
@@ -281,7 +282,17 @@ def recruitment_cases(room, names, tokens, clients):
             check(data['instance_id'] == match, data)
             kind = data['type']
             state = data.get('state', {})
-            if kind in ('privateStateUpdate', 'playerViewUpdate'):
+            if kind == 'mapSnapshot':
+                check(state['viewer_id'] == names[index], 'wrong map viewer')
+                check(set(state) == {'viewer_id', 'revision', 'tiles'}, 'map metadata leak')
+                tiles = state['tiles']
+                check(len(tiles) == 2 and all(t['knowledge'] == 'scouted' for t in tiles), 'initial fog')
+                check(any(t['x'] == t['y'] == 0 and t['building'] == 'base' for t in tiles), 'base')
+                check(any(abs(t['x']) + abs(t['y']) == 1 and t['infinite_crop'] for t in tiles), 'crop')
+                check(all(set(t) <= {'x','y','building','terrain','knowledge','infinite_crop',
+                                     'origin_ore','crystal_ore'} for t in tiles), 'hidden map fields')
+                maps[index].append(state)
+            elif kind in ('privateStateUpdate', 'playerViewUpdate'):
                 check(state['viewer_id'] == names[index], 'wrong recipient')
                 if kind == 'privateStateUpdate':
                     check(state['target_id'] == names[index], 'wrong owner')
@@ -331,6 +342,9 @@ def recruitment_cases(room, names, tokens, clients):
     check(latest[1]['recruitment']['total_spent'] == 0 and len(latest[1]['characters']) == 3,
           'cross-player mutation')
     check(redis_get('game_match:' + match) == metadata, 'memory match rewrote its record')
+    check(all(len(history) == 2 and history[0] == history[1] for history in maps),
+          'private map changed on reconnect')
+    print('PASS two isolated maps with relative spawn, crop and reconnect', flush=True)
     print('PASS timed recruitment, whole inventory, privacy, replay rejection and reconnect', flush=True)
 
 
