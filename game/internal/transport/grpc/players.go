@@ -46,7 +46,9 @@ func (h *GameHandler) player(s *GatewayStream, m *pb.GatewayMessage) error {
 		id = a.InstanceId
 		i, err := h.instances.GetInstance(id)
 		if err == nil {
-			if a.ActionType == "contactChat" {
+			if a.ActionType == "pickHero" || a.ActionType == "confirmHero" {
+				update, err = i.DraftAction(s.gatewayID, a.UserId, a.Sequence, a.ActionType, a.Payload)
+			} else if a.ActionType == "contactChat" {
 				err = h.contactChat(s, i, a)
 			} else if trade.IsAction(a.ActionType) {
 				var command trade.Action
