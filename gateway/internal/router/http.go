@@ -41,6 +41,8 @@ func NewHTTPRouter(userDataClient *userdata.Client,
 	RegisterRoute(mux, "/auth/refresh", authhttp.NewRefreshHandler(refreshTokens), policy)
 	RegisterRoute(mux, "/auth/logout", authhttp.NewLogoutHandler(refreshTokens, connections), policy)
 
+	RegisterRoute(mux, "/lobby/me", middleware.JWT(tokens, lobbyMe(userDataClient)), policy)
+
 	RegisterRoute(mux, "/login_session", middleware.JWTWithLegacyBodyToken(tokens, sessionLogin.NewHandler()), policy)
 
 	RegisterRoute(mux, "/profile/themes", middleware.JWT(tokens, themes(redisClient)), policy)

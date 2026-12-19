@@ -26,7 +26,7 @@ class UserServerMessageIdTests {
 
     @Test
     void resolvesPublicIdsInBothDirectionsAndRejectsBadRequests() {
-        var server = new UserServer(new SuccessfulUserService(), new SimpleMeterRegistry());
+        var server = new UserServer(new SuccessfulUserService(), new SimpleMeterRegistry(), null);
         var forward = new RecordingObserver<PlayerIdResponse>();
         server.resolvePlayerId(PlayerIdRequest.newBuilder().setAccountId("alice").build(), forward);
         assertTrue(forward.completed);
@@ -47,7 +47,7 @@ class UserServerMessageIdTests {
 
     @Test
     void echoesMessageIdForLoginAndRegistrationResponses() {
-        var server = new UserServer(new SuccessfulUserService(), new SimpleMeterRegistry());
+        var server = new UserServer(new SuccessfulUserService(), new SimpleMeterRegistry(), null);
         var loginObserver = new RecordingObserver<UserLoginResponse>();
         var registrationObserver = new RecordingObserver<UserRegistrationResponse>();
 
@@ -72,7 +72,7 @@ class UserServerMessageIdTests {
 
     @Test
     void mapsDuplicateMessageIdToAlreadyExistsForLoginAndRegistration() {
-        var server = new UserServer(new DuplicateMessageIdUserService(), new SimpleMeterRegistry());
+        var server = new UserServer(new DuplicateMessageIdUserService(), new SimpleMeterRegistry(), null);
         var loginObserver = new RecordingObserver<UserLoginResponse>();
         var registrationObserver = new RecordingObserver<UserRegistrationResponse>();
 

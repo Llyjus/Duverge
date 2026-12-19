@@ -387,6 +387,150 @@ func (x *PlayerIdResponse) GetPlayerId() string {
 	return ""
 }
 
+type PlayerProgressRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	PlayerId      string                 `protobuf:"bytes,1,opt,name=player_id,json=playerId,proto3" json:"player_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PlayerProgressRequest) Reset() {
+	*x = PlayerProgressRequest{}
+	mi := &file_proto_user_info_login_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PlayerProgressRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PlayerProgressRequest) ProtoMessage() {}
+
+func (x *PlayerProgressRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_user_info_login_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PlayerProgressRequest.ProtoReflect.Descriptor instead.
+func (*PlayerProgressRequest) Descriptor() ([]byte, []int) {
+	return file_proto_user_info_login_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *PlayerProgressRequest) GetPlayerId() string {
+	if x != nil {
+		return x.PlayerId
+	}
+	return ""
+}
+
+type PlayerProgressResponse struct {
+	state                 protoimpl.MessageState `protogen:"open.v1"`
+	PlayerId              string                 `protobuf:"bytes,1,opt,name=player_id,json=playerId,proto3" json:"player_id,omitempty"`
+	Level                 int32                  `protobuf:"varint,2,opt,name=level,proto3" json:"level,omitempty"`
+	Experience            int32                  `protobuf:"varint,3,opt,name=experience,proto3" json:"experience,omitempty"`
+	RankedPoints          int32                  `protobuf:"varint,4,opt,name=ranked_points,json=rankedPoints,proto3" json:"ranked_points,omitempty"`
+	SoloLeaguePoints      int32                  `protobuf:"varint,5,opt,name=solo_league_points,json=soloLeaguePoints,proto3" json:"solo_league_points,omitempty"`
+	DuoLeaguePoints       int32                  `protobuf:"varint,6,opt,name=duo_league_points,json=duoLeaguePoints,proto3" json:"duo_league_points,omitempty"`
+	ExperienceToNextLevel *int32                 `protobuf:"varint,7,opt,name=experience_to_next_level,json=experienceToNextLevel,proto3,oneof" json:"experience_to_next_level,omitempty"`
+	RankedPosition        *int32                 `protobuf:"varint,8,opt,name=ranked_position,json=rankedPosition,proto3,oneof" json:"ranked_position,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
+}
+
+func (x *PlayerProgressResponse) Reset() {
+	*x = PlayerProgressResponse{}
+	mi := &file_proto_user_info_login_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PlayerProgressResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PlayerProgressResponse) ProtoMessage() {}
+
+func (x *PlayerProgressResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_user_info_login_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PlayerProgressResponse.ProtoReflect.Descriptor instead.
+func (*PlayerProgressResponse) Descriptor() ([]byte, []int) {
+	return file_proto_user_info_login_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *PlayerProgressResponse) GetPlayerId() string {
+	if x != nil {
+		return x.PlayerId
+	}
+	return ""
+}
+
+func (x *PlayerProgressResponse) GetLevel() int32 {
+	if x != nil {
+		return x.Level
+	}
+	return 0
+}
+
+func (x *PlayerProgressResponse) GetExperience() int32 {
+	if x != nil {
+		return x.Experience
+	}
+	return 0
+}
+
+func (x *PlayerProgressResponse) GetRankedPoints() int32 {
+	if x != nil {
+		return x.RankedPoints
+	}
+	return 0
+}
+
+func (x *PlayerProgressResponse) GetSoloLeaguePoints() int32 {
+	if x != nil {
+		return x.SoloLeaguePoints
+	}
+	return 0
+}
+
+func (x *PlayerProgressResponse) GetDuoLeaguePoints() int32 {
+	if x != nil {
+		return x.DuoLeaguePoints
+	}
+	return 0
+}
+
+func (x *PlayerProgressResponse) GetExperienceToNextLevel() int32 {
+	if x != nil && x.ExperienceToNextLevel != nil {
+		return *x.ExperienceToNextLevel
+	}
+	return 0
+}
+
+func (x *PlayerProgressResponse) GetRankedPosition() int32 {
+	if x != nil && x.RankedPosition != nil {
+		return *x.RankedPosition
+	}
+	return 0
+}
+
 var File_proto_user_info_login_proto protoreflect.FileDescriptor
 
 const file_proto_user_info_login_proto_rawDesc = "" +
@@ -422,8 +566,24 @@ const file_proto_user_info_login_proto_rawDesc = "" +
 	"\x10PlayerIdResponse\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tR\taccountId\x12\x1b\n" +
-	"\tplayer_id\x18\x02 \x01(\tR\bplayerId2\x88\x02\n" +
-	"\x0fUserDataService\x12L\n" +
+	"\tplayer_id\x18\x02 \x01(\tR\bplayerId\"4\n" +
+	"\x15PlayerProgressRequest\x12\x1b\n" +
+	"\tplayer_id\x18\x01 \x01(\tR\bplayerId\"\x87\x03\n" +
+	"\x16PlayerProgressResponse\x12\x1b\n" +
+	"\tplayer_id\x18\x01 \x01(\tR\bplayerId\x12\x14\n" +
+	"\x05level\x18\x02 \x01(\x05R\x05level\x12\x1e\n" +
+	"\n" +
+	"experience\x18\x03 \x01(\x05R\n" +
+	"experience\x12#\n" +
+	"\rranked_points\x18\x04 \x01(\x05R\frankedPoints\x12,\n" +
+	"\x12solo_league_points\x18\x05 \x01(\x05R\x10soloLeaguePoints\x12*\n" +
+	"\x11duo_league_points\x18\x06 \x01(\x05R\x0fduoLeaguePoints\x12<\n" +
+	"\x18experience_to_next_level\x18\a \x01(\x05H\x00R\x15experienceToNextLevel\x88\x01\x01\x12,\n" +
+	"\x0franked_position\x18\b \x01(\x05H\x01R\x0erankedPosition\x88\x01\x01B\x1b\n" +
+	"\x19_experience_to_next_levelB\x12\n" +
+	"\x10_ranked_position2\xe4\x02\n" +
+	"\x0fUserDataService\x12Z\n" +
+	"\x11GetPlayerProgress\x12 .user_info.PlayerProgressRequest\x1a!.user_info.PlayerProgressResponse\"\x00\x12L\n" +
 	"\x0fResolvePlayerId\x12\x1a.user_info.PlayerIdRequest\x1a\x1b.user_info.PlayerIdResponse\"\x00\x12]\n" +
 	"\x10UserRegistration\x12\".user_info.UserRegistrationRequest\x1a#.user_info.UserRegistrationResponse\"\x00\x12H\n" +
 	"\tUserLogin\x12\x1b.user_info.UserLoginRequest\x1a\x1c.user_info.UserLoginResponse\"\x00B9\n" +
@@ -441,7 +601,7 @@ func file_proto_user_info_login_proto_rawDescGZIP() []byte {
 	return file_proto_user_info_login_proto_rawDescData
 }
 
-var file_proto_user_info_login_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
+var file_proto_user_info_login_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
 var file_proto_user_info_login_proto_goTypes = []any{
 	(*UserRegistrationRequest)(nil),  // 0: user_info.UserRegistrationRequest
 	(*UserRegistrationResponse)(nil), // 1: user_info.UserRegistrationResponse
@@ -449,16 +609,20 @@ var file_proto_user_info_login_proto_goTypes = []any{
 	(*UserLoginResponse)(nil),        // 3: user_info.UserLoginResponse
 	(*PlayerIdRequest)(nil),          // 4: user_info.PlayerIdRequest
 	(*PlayerIdResponse)(nil),         // 5: user_info.PlayerIdResponse
+	(*PlayerProgressRequest)(nil),    // 6: user_info.PlayerProgressRequest
+	(*PlayerProgressResponse)(nil),   // 7: user_info.PlayerProgressResponse
 }
 var file_proto_user_info_login_proto_depIdxs = []int32{
-	4, // 0: user_info.UserDataService.ResolvePlayerId:input_type -> user_info.PlayerIdRequest
-	0, // 1: user_info.UserDataService.UserRegistration:input_type -> user_info.UserRegistrationRequest
-	2, // 2: user_info.UserDataService.UserLogin:input_type -> user_info.UserLoginRequest
-	5, // 3: user_info.UserDataService.ResolvePlayerId:output_type -> user_info.PlayerIdResponse
-	1, // 4: user_info.UserDataService.UserRegistration:output_type -> user_info.UserRegistrationResponse
-	3, // 5: user_info.UserDataService.UserLogin:output_type -> user_info.UserLoginResponse
-	3, // [3:6] is the sub-list for method output_type
-	0, // [0:3] is the sub-list for method input_type
+	6, // 0: user_info.UserDataService.GetPlayerProgress:input_type -> user_info.PlayerProgressRequest
+	4, // 1: user_info.UserDataService.ResolvePlayerId:input_type -> user_info.PlayerIdRequest
+	0, // 2: user_info.UserDataService.UserRegistration:input_type -> user_info.UserRegistrationRequest
+	2, // 3: user_info.UserDataService.UserLogin:input_type -> user_info.UserLoginRequest
+	7, // 4: user_info.UserDataService.GetPlayerProgress:output_type -> user_info.PlayerProgressResponse
+	5, // 5: user_info.UserDataService.ResolvePlayerId:output_type -> user_info.PlayerIdResponse
+	1, // 6: user_info.UserDataService.UserRegistration:output_type -> user_info.UserRegistrationResponse
+	3, // 7: user_info.UserDataService.UserLogin:output_type -> user_info.UserLoginResponse
+	4, // [4:8] is the sub-list for method output_type
+	0, // [0:4] is the sub-list for method input_type
 	0, // [0:0] is the sub-list for extension type_name
 	0, // [0:0] is the sub-list for extension extendee
 	0, // [0:0] is the sub-list for field type_name
@@ -473,13 +637,14 @@ func file_proto_user_info_login_proto_init() {
 		(*PlayerIdRequest_AccountId)(nil),
 		(*PlayerIdRequest_PlayerId)(nil),
 	}
+	file_proto_user_info_login_proto_msgTypes[7].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_user_info_login_proto_rawDesc), len(file_proto_user_info_login_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   6,
+			NumMessages:   8,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -7,7 +7,10 @@ import com.duverge.userdata.error.DuplicateMessageIdException;
 import com.duverge.userdata.error.MessageIdStateException;
 import com.duverge.userdata.error.MessageIdProcessingException;
 import com.duverge.userdata.error.PasswordHashUnavailableException;
+import com.duverge.userdata.service.PlayerProgressService;
 import com.duverge.userdata.service.UserService;
+import com.example.userdata.grpc.PlayerProgressRequest;
+import com.example.userdata.grpc.PlayerProgressResponse;
 import com.example.userdata.grpc.PlayerIdRequest;
 import com.example.userdata.grpc.PlayerIdResponse;
 import com.example.userdata.grpc.UserDataServiceGrpc;
@@ -26,9 +29,41 @@ public class UserServer extends UserDataServiceGrpc.UserDataServiceImplBase {
     private final UserService userService;
     private final MeterRegistry meterRegistry;
 
-    public UserServer(UserService userService, MeterRegistry meterRegistry) {
+    private final PlayerProgressService progressService;
+
+    public UserServer(UserService userService, MeterRegistry meterRegistry, PlayerProgressService progressService) {
+        this.progressService = progressService;
         this.userService = userService;
         this.meterRegistry = meterRegistry;
+    }
+
+    @Override
+    public void getPlayerProgress(PlayerProgressRequest request, StreamObserver<PlayerProgressResponse> observer) {
+        if (!request.getPlayerId().matches("[1-9][0-9]{11}")) {
+            observer.onError(Status.INVALID_ARGUMENT.withDescription("Invalid player ID").asRuntimeException());
+            return;
+        }
+        try {
+            var progress = recordLatency("getPlayerProgress",
+                    () -> progressService.findByPlayerId(request.getPlayerId()));
+            if (progress.isEmpty()) {
+                observer.onError(Status.NOT_FOUND.withDescription("Player not found").asRuntimeException());
+                return;
+            }
+            var row = progress.get();
+            observer.onNext(PlayerProgressResponse.newBuilder()
+                    .setPlayerId(request.getPlayerId())
+                    .setLevel(row.getLevel())
+                    .setExperience(row.getExperience())
+                    .setRankedPoints(row.getRankedPoints())
+                    .setSoloLeaguePoints(row.getSoloLeaguePoints())
+                    .setDuoLeaguePoints(row.getDuoLeaguePoints())
+                    .build());
+            observer.onCompleted();
+        } catch (DatabaseCapacityUnavailableException e) {
+            observer.onError(Status.RESOURCE_EXHAUSTED
+                    .withDescription("Database capacity is temporarily exhausted").asRuntimeException());
+        }
     }
 
     @Override

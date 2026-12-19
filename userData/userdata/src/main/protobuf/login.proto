@@ -7,6 +7,7 @@ option java_multiple_files = true;
 option java_package = "com.example.userdata.grpc";
 
 service UserDataService {
+  rpc GetPlayerProgress(PlayerProgressRequest) returns (PlayerProgressResponse) {}
   // Internal identity lookup. Never return account_id in public profile JSON.
   rpc ResolvePlayerId(PlayerIdRequest) returns (PlayerIdResponse) {}
   rpc UserRegistration(UserRegistrationRequest) returns (UserRegistrationResponse) {}
@@ -46,4 +47,19 @@ message PlayerIdRequest {
 message PlayerIdResponse {
   string account_id = 1;
   string player_id = 2;
+}
+
+message PlayerProgressRequest {
+  string player_id = 1;
+}
+
+message PlayerProgressResponse {
+  string player_id = 1;
+  int32 level = 2;
+  int32 experience = 3;
+  int32 ranked_points = 4;
+  int32 solo_league_points = 5;
+  int32 duo_league_points = 6;
+  optional int32 experience_to_next_level = 7;
+  optional int32 ranked_position = 8;
 }
