@@ -8,6 +8,7 @@ Duverge 是一个面向多人游戏场景的后端实验项目。项目包含 Go
 
 ## 目录
 
+- [对局玩法与开发进度](#对局玩法与开发进度)
 - [架构与服务](#架构与服务)
 - [项目结构](#项目结构)
 - [端到端请求工作流](#端到端请求工作流)
@@ -29,6 +30,93 @@ Duverge 是一个面向多人游戏场景的后端实验项目。项目包含 Go
 - [状态机与业务约束](#状态机与业务约束)
 - [测试与验证](#测试与验证)
 - [安全与已知限制](#安全与已知限制)
+
+## 对局玩法与开发进度
+
+客户端通过 Gateway 的 HTTP 接口管理房间，通过已认证的 TCP 连接发送 `game` 消息。开局后先用 `mapPreview` 查看地图，再用 `playerJoin` 锁定阵容。后续 `playerAction` 共用玩家操作序号。启用 `private_updates` 接收私人状态，重连后用新快照重建视图。
+
+### 房间、组队与匹配
+
+| `room_type` | 单打 `solo` | 双打 `duo` |
+|---|---|---|
+| `custom` | 2–4 人直接开局 | 必须 2v2 |
+| `match` | 1–3 人排队 | 1–3 人，三人按选队拆成 2+1 |
+| `ranked` | 1–2 人排队 | 1–2 人排队 |
+| `league` | 单人报名 | 邀请一名队友 |
+
+创建时指定 `room_type`、`game_mode`，双打可用 `team_id` 选队（1 或 2）。等待期间房主可 `setMode`，成员可 `chooseTeam`，换队需经 `requestSwap`、`acceptSwap` 或 `declineSwap`。联赛邀请用 `inviteTeammate` 和 `revokeInvite`。非自定义房人数指报名小队，系统补齐四人。`startGame` 返回 `searching: true` 时仍在搜索，可 `cancelSearch`。用 `getRoomInfo` 刷新实际房间和实例。
+
+### 开局、人口与时钟
+
+主角色之外，军事、生产、探索各选 5 个不同模板，费用任意，可全选一费。局内按模板 ID 重复招募。每个职业分别记录人口和能力点，共六项，开局全为零。没有自动上阵的普通角色。招募先用该职业的 1 点专属额度，再用共享的 2 点自由额度。未花点数不占人口、不耗粮、不可交易。默认每 30 秒增加 1 自由点，战斗中也可招募。
+
+每局独立调度，每名玩家的招募、生产和粮耗周期可分别调整。默认由 Game 进程在内存维护对局，Redis 保存进程租约等协调信息。进程存活时可重连，进程丢失后清理孤儿对局。可选快照恢复与优雅排空详见后文。
+
+### 探索、迷雾与隐藏奖励
+
+开局按种子抽取冰河旅梦、汉斯沙漠、喧闹丛林、稻中水乡或极境孤岛。平原、山丘和水域是基础地形。个人地图区分未知、已发现（历史情报）和已侦查（实时可用）。只有已侦查格能向四邻扩展，路径断开不会降级。渡河由权限控制。
+
+有探索人口时，单格基础耗时为 `20 / (探索人口 + 1)` 秒。支持指定单格或方向，切换目标保留进度，默认随机探索相邻未知格。零人口或无目标时暂停，不囤积探索次数。
+
+| 奖励 | 对局分钟 | 每次重置范围 |
+|---|---|---|
+| 一级核心 | 3、6、9、12 | 4×4 |
+| 二级核心 | 15、18 | 5×5 |
+| 三级核心 | 20 | 6×6 |
+| 魔石 | 25 起每 5 分钟 | 7×7 |
+
+每次在秘密区域随机放一件奖励，首位实际侦查该格者获得。区域避开基地。空白平原恢复未知，原已侦查的山丘、水域和有内容的格子降为已发现。逐格重探，只有本人能解救被困工人。被困期间无法工作或离开，仍耗粮。
+
+### 生产与饥荒
+
+初始 150 粮，其余库存为零。每格限一人。每 10 秒默认产 15 粮食、5 原矿或 3 精矿。作物无限，矿区初始储量均为 30，耗尽恢复空地，迷雾中的旧标记清除。效率默认 1，独立于费用，产量四舍五入为整数。整周期连续工作才结算，原子换人有效，撤回再派或争夺中断均失去当期产出。
+
+首次侦查到的淡水锁定取水点，海水不可用。开局及水源被重置后各有三分钟恢复取水。手动绑定一名生产人员后不可撤回。每 10 秒每名实际人口消耗 10 粮，缺口持续累加为债务，粮食收入优先还债。清偿债务且没有生效的缺水状态才解除饥荒。
+
+饥荒时探索速度减半，暂停招募点增长，禁止进攻、派兵防守和资源争夺。仍可生产、花已有点数招募、交易和回收。预警由客户端负责。
+
+### 接触、战争与结算
+
+侦查到他人基地或生产点、他人在自己已侦查区域开工、双方争夺资源，均可建立永久双向接触。双方记录首次接触的位置、时间和原因。接触后可私聊、定向交易。双打队友接触后共享地图，经济独立，从开局起禁止互攻和互相争夺。
+
+多场战斗独立并行，每场限两人，派兵窗口 15 秒。`deployBattle` 选择军人，同一军人不能重复参战。`confirmBattle` 双方确认立即结算，超时按已选名单，`abandonBattle` 按零兵。双方投入全部损耗，平局也一样。
+
+- 已知占用的地块只能主动争夺。双方基于同一空地版本在 500 毫秒内派工可自动触发争夺。第三人不能加入。胜者复工，平局无人控制。保护从获胜起持续至胜者下一生产周期边界后 60 秒，若当场新开周期则从当场计 60 秒。
+- `attackBase` 攻击已侦查的敌方基地。默认生命值 10，对外隐藏，已侦查者可见受袭状态。每座基地同时只能防守一场，存活即保护 60 秒。每点实际伤害掠夺粮食和两种矿石各 10%，上限 50%。摧毁后转移全部七种库存，掠夺前撤销相关挂单。
+- 存活时禁止观战。淘汰后用 `spectate` 查看目标完整私人视角，`stopSpectating` 退出。单打可选任意存活者，双打仅限存活队友。最后一人或一队获胜。结算记录排名、招募、损耗、探索、生产、拾取、饥荒时长、攻防、争夺和掠夺，支持重试投递。
+
+### 交易、拍卖与回收
+
+同刻先结算战斗。每名玩家的经济队列串行处理，拍卖优先于等待中的交易，不能打断执行中的交易。事件在所有参与者队首才开始倒计时。
+
+- `tradeCreate` 指定已接触的玩家、双方物品与数量，可赠送或转让空闲军人。每个目标同时一笔，10 秒有效，无手续费。只预扣发起方物品，`tradeAccept` 时核验对方支付能力。`tradeReject`、`tradeCancel` 或超时退回。
+- 饥荒玩家可 `auctionCreate`，每人限一场。其他存活者无需接触即可匿名 `auctionBid`。起价 1 粮，最少加 1，有效加价重置 5 秒窗口。只锁最高报价，截止时最高者成交。同价按服务器到达顺序，同刻可复现随机决胜。
+- `systemSell` 即时换粮。原矿、精矿每单位分别换 5、10 粮，军事人口每人 10 粮，一至三级核心分别换 100、200、400 粮，魔石换 500 粮。
+
+### 科技与待实现内容
+
+`upgradeTechnology` 立即升一级，无分支，不耗人口或招募点。每次可附加一个佐合物，跳过后不能补加。升级历史为私人数据。
+
+| 目标等级 | 原矿 | 精矿 | 额外消耗一件 |
+|---|---:|---:|---|
+| 1 | 30 | 0 | 无 |
+| 2 | 30 | 15 | 一级核心或魔石 |
+| 3 | 60 | 30 | 二级核心或魔石 |
+| 4 | 60 | 30 | 三级核心或魔石 |
+
+以下接口供后续扩展。默认对局尚未启用对应内容。
+
+- 角色库、技能、地图限制（`AllowsHero`）、渡河能力（`SetRiverCrossing`）、情报授权（`Grant`、`Revoke`）、基地强化与修复（`SetBaseStats`、`RepairBase`）、特殊侦测（`EstablishContact`）和悬赏（`TradeException`）仍需具体玩法配置。
+- `LevelProvider` 和 `CatalystProvider` 预留普通与特殊科技效果。`DiscoveryProvider` 支持在本人侦查时发现隐藏佐合物，生成条件待定。满级后预留 `MutationProvider` 消耗魔石触发异变，不再升级。
+- [随机事件](game/internal/event)已有注册与可复现抽取（`NewRegistry`、`Select`）、选择校验（`Choice`）、效果计划（`EffectProvider`）、存档（`LifecycleCheckpoint`）及私人通知（`NoticeDelivery`）接口。正式事件池、实际执行、对局恢复和 Gateway 推送仍待接入。
+- 后续工作还包括客户端对局界面与预警、赛季积分、联赛赛制与奖励、历史战绩、回放、家园和正式服压测。匹配队列本身不计算赛季积分。
+
+[Game 测试说明](game/test/README.md)涵盖单元与集成测试。跨服务用例见 [test/e2e](test/e2e)。在仓库根目录运行以下命令。
+
+```sh
+(cd game && go test ./test/unit/... ./test/integration/...)
+(cd gateway && go test -count=1 -run '^TestThemeSync$' ./test/integration_test/router)
+```
 
 ## 架构与服务
 
@@ -388,6 +476,18 @@ Gateway 仅在 UserData 返回 `result=true` 后签发 Token；旧 `session_id` 
 | `401` | Token 缺失、格式错误、签名无效、过期或 Claims 不匹配 |
 | `503` | 当前端点无法提供认证服务 |
 
+### `POST /profile/themes`
+
+携带 `Authorization: Bearer <accessToken>`。发送 `{}` 读取自己，`ids` 最多附带 100 个公开资料查询，每个 ID 非空且不超过 128 字节。只能写入认证用户。下例同时更新三组字段并查询两人。
+
+```json
+{"ids":["alice","bob"],"save":true,"card":2,"home":1,"savePortrait":true,"portrait":3,"frame":0,"saveBio":true,"nickname":"Kai","signature":"Hello"}
+```
+
+分别用 `save`（`card` 0–5、`home` 0–4）、`savePortrait`（`portrait` 0–8、`frame` 0–4）、`saveBio`（`nickname` 1–12、`signature` 0–32）整组覆盖。未开启的组保留。文本去除首尾空白后按 UTF-16 码元计数，禁止控制符和行、段分隔符。
+
+返回 `self` 和按 `ids` 顺序排列的 `items`，缺省字段为零或空串，`hasPortrait`、`hasBio` 表示是否已有对应数据。Redis 分组键为 `profile:theme:v1:<id>`、`profile:portrait:v1:<id>` 和 `profile:bio:v1:<id>`。响应禁止缓存。参数非法、未知字段或超过 32 KiB 返回 400，认证失败 401，方法错误 405，Redis 不可用 503。
+
 ### `POST /room/user`
 
 当前支持的 `type`：
@@ -399,6 +499,8 @@ Gateway 仅在 UserData 返回 `result=true` 后签发 Token；旧 `session_id` 
 ```json
 {
   "type": "createRoom",
+  "room_type": "custom",
+  "game_mode": "solo",
   "sessionId": "<signed-jwt; prefer Authorization: Bearer>"
 }
 ```
@@ -411,7 +513,7 @@ Gateway 仅在 UserData 返回 `result=true` 后签发 Token；旧 `session_id` 
 }
 ```
 
-创建者自动成为房主并加入房间，初始房间状态为 `waiting`，最大人数为 `4`。
+创建者自动成为房主并加入房间，初始房间状态为 `waiting`，报名人数上限由房间类型和模式决定。
 
 #### 创建房间错误
 
@@ -444,7 +546,7 @@ Gateway 仅在 UserData 返回 `result=true` 后签发 Token；旧 `session_id` 
 }
 ```
 
-> 当前响应字段名 `roomId` 实际承载用户 ID 数组，这是现有代码行为；后续建议改成 `userIds`。
+> 上例仅展示兼容字段。实际房间号看 `active_room_id`，成员看 `user_ids`，另有 `room_type`、`game_mode`、`teams`、`maximum_size`、`status` 和 `game_instance_id`。
 
 #### 加入房间：`joinRoom`
 
@@ -481,7 +583,7 @@ Gateway 仅在 UserData 返回 `result=true` 后签发 Token；旧 `session_id` 
 }
 ```
 
-约束：请求者必须是房主、房间处于 `waiting`、所有成员已准备、至少有 2 名玩家。成功后房间变为 `in_game`，所有成员变为 `in_game`。
+等待中的房间由房主发起，全员须准备且满足房型人数要求。上例为已开局响应。返回 `searching: true` 时仍在匹配，尚无实例 ID。
 
 #### 房间操作错误
 
@@ -716,7 +818,7 @@ Game 和 Gateway 通过现有的 `GameService.Connect` 双向流传递实例完�
 ```
 
 - 初始普通角色为零。每个职业选择 5 个不同模板，费用可重复。用 template_id 招募 1 至 100 名同模板角色，旧版职业与费用组合只在唯一匹配时生效。本人 view.recruitment.dedicated 内 military、production、exploration 各 1 点，另有 2 点自由点。定时发放和余额、累计收支仅计算自由点。上例先扣 1 个生产专属点，再扣 1 个自由点，获得第一名生产角色，生产能力为 1.8。
-- 初始粮食由 `GAME_INITIAL_FOOD` 指定，默认 150，其余库存为 0。粮食、源矿、晶矿、一级核心、二级核心、三级核心和魔石分别使用 `food`、`origin_ore`、`crystal_ore`、`tier1_core`、`tier2_core`、`tier3_core`、`mana_stone`，数量均为整数。招募点独立计算。默认每 30 秒（`GAME_RECRUITMENT_INTERVAL`）获得 1 点（`GAME_RECRUITMENT_AMOUNT`）。首次晚加入按开局以来的完整周期补发，暂停时冻结进度，已有余额仍可使用。
+- 初始粮食由 `GAME_INITIAL_FOOD` 指定，默认 150，其余库存为 0。粮食、原矿、精矿、一级核心、二级核心、三级核心和魔石分别使用 `food`、`origin_ore`、`crystal_ore`、`tier1_core`、`tier2_core`、`tier3_core`、`mana_stone`，数量均为整数。招募点独立计算。默认每 30 秒（`GAME_RECRUITMENT_INTERVAL`）获得 1 点（`GAME_RECRUITMENT_AMOUNT`）。首次晚加入按开局以来的完整周期补发，暂停时冻结进度，已有余额仍可使用。
 - 以 `actionResponse` 判断操作成败，异步推送可能在回执之前或之后到达。`privateStateUpdate` 发送本人状态，`playerViewUpdate` 发送获准查看的某个玩家的状态。两者与公共 `gameStateUpdate` 的版本独立。按实例、`viewer_id` 和 `target_id` 分别记录 `data.state.revision`。加入或重连时清空旧视图，之后用较新消息的 `view` 整体覆盖该目标的视图。缺失字段表示未知，显式的 0 表示已知数量为零，空对象表示撤销之前可见的全部信息。
 - 本人 `view.recruitment` 包含余额 `balance`、累计获得 `total_earned`、累计消耗 `total_spent`、每次发放量 `amount`、周期 `interval_ms`、下次发放时间 `next_at_unix_ms` 和暂停状态 `paused`。获授权的观察者只能看余额。每个职业的 `population` 为人数，`power` 为实际能力点的千分值，例如 2800 表示 2.8 点。客户端不能自行授予权限。
 - 单条更新超过 64 KiB 时，消息类型加 `Part` 后缀。按实例、类型、观察者、目标和版本分组，将每个 `data.state.data` 做 Base64 解码，按从 0 开始的 `index` 拼接。收齐 `total` 个分片后再解析完整 JSON 状态。重连时丢弃未收齐的分片。
@@ -771,7 +873,7 @@ Game 创建对局时抽取地图主题。房间成员可在锁定阵容前通过
 - `manual` 指定一个可探索格，`directional` 指定远处终点。两者都传相对基地的整数 x、y。定向允许地图外的终点，按曼哈顿距离选择最近候选，同距随机。手动完成一格或定向抵达终点后恢复随机。
 - 操作与移动、招募共用 sequence。无效请求不消耗序号。每次加入和重连带上 `private_updates: true`，可收到仅发给本人的 `explorationUpdate`。按实例和玩家分别处理 revision。使用相对坐标 target、destination 和 interval_ms、remaining_ms、paused、due_unix_ms 显示进度，暂停时没有截止时间。探索结果通过个人地图更新发送。
 
-`GAME_MATCH_DURATION` 默认为 `0s`，对局无限时，加入回执和状态广播省略 `data.state.ends_at_unix_ms`。战斗胜利判定将在阶段六接入，目前无限时对局需由服务端显式完成或通过运维清理。
+`GAME_MATCH_DURATION` 默认为 `0s`，对局无限时，加入回执和状态广播省略 `data.state.ends_at_unix_ms`。仅剩一名玩家或一个队伍时自动结算。
 
 限时测试可设置 `90s` 或 `3m`。Game 创建实例时开始计时，重复 START、加入、重连均不改变截止时间。服务器以单调时钟判断到期，客户端按 Unix 毫秒截止时间显示倒计时。
 
@@ -1036,7 +1138,7 @@ TTL：`0`（无过期时间，除非房间为空时删除）
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | `roomId` | string | 5 位房间号 |
-| `maximumSize` | integer | 当前固定为 `4` |
+| `maximumSize` | integer | 按房间类型和模式确定 |
 | `userIds` | string[] | 房间成员 |
 | `hosterId` | string | 房主用户 ID |
 | `prepared` | string[] | 已准备成员 |
@@ -1226,8 +1328,7 @@ HTTP 登录签发令牌；只有随后 TCP `auth` 成功，Gateway 才创建 `in
 1. 请求者是 `hosterId`；
 2. 房间状态为 `waiting`；
 3. 所有成员都在 `prepared`；
-4. 成员数量至少为 `2`；
-5. 成员数量不能超过 `maximumSize`（当前为 `4`）。
+4. 成员人数和队伍分配符合房型及模式要求，排队房还需匹配补齐四人。
 
 ## 测试与验证
 

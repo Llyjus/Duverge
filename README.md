@@ -2,12 +2,13 @@
 
 [English](README.md) | [中文](README_ch.md)
 
-Duverge is an experimental multiplayer game backend. It contains a Go Gateway, a Go Room service, an initial Go Game gRPC server, a Java/Spring UserData service, Redis and MySQL. Prometheus and Grafana are included in Docker Compose for service and load-test monitoring.
+Duverge is an experimental multiplayer game backend. It contains a Go Gateway, a Go Room service, a Go Game gRPC server, a Java/Spring UserData service, Redis and MySQL. Prometheus and Grafana are included in Docker Compose for service and load-test monitoring.
 
 > This project is under active development. The API, storage format and operational behavior documented here describe the current code, not a stable production contract.
 
 ## Contents
 
+- [Gameplay and implementation status](#gameplay-and-implementation-status)
 - [Architecture](#architecture)
 - [Project layout](#project-layout)
 - [End-to-end request workflows](#end-to-end-request-workflows)
@@ -29,6 +30,93 @@ Duverge is an experimental multiplayer game backend. It contains a Go Gateway, a
 - [Development and tests](#development-and-tests)
 - [Security and current limitations](#security-and-current-limitations)
 - [License](#license)
+
+## Gameplay and implementation status
+
+Clients manage rooms over Gateway HTTP and send `game` messages over authenticated TCP. After start, preview the map with `mapPreview` before locking the loadout with `playerJoin`. All `playerAction` commands share a per-player sequence. Enable `private_updates` for private state and rebuild the view from fresh snapshots on reconnect.
+
+### Rooms, teams and matchmaking
+
+| `room_type` | Solo (`solo`) | Doubles (`duo`) |
+|---|---|---|
+| `custom` | Start with 2–4 players | Requires 2v2 |
+| `match` | Queue with 1–3 | Queue with 1–3, splitting three into 2+1 by team choice |
+| `ranked` | Queue with 1–2 | Queue with 1–2 |
+| `league` | Enter alone | Invite one partner |
+
+Set `room_type` and `game_mode` at creation. Use `team_id` (1 or 2) for doubles. While waiting, hosts can use `setMode` and members can `chooseTeam`. Seat swaps require consent via `requestSwap`, `acceptSwap` or `declineSwap`. League partners use `inviteTeammate` and `revokeInvite`. Outside custom rooms, limits apply to the entering party. Matchmaking fills four seats. A `startGame` result with `searching: true` means the search is pending. Use `cancelSearch` to withdraw or `getRoomInfo` to refresh the active room and instance.
+
+### Loadouts, population and clocks
+
+Alongside the hero, choose five distinct templates each for military, production and exploration. Any cost mix works, including five one-cost templates. Recruit repeatedly by template ID. Population and power are separate for each profession. All six values start at zero with no ordinary characters deployed. Spend the profession’s one credit before the two shared points. Unused credits take no population or food and cannot be traded. Gain one free point every 30 seconds by default. Recruitment stays available during battle.
+
+Each match has its own scheduler. Recruitment, production and upkeep intervals vary independently per player. By default Game holds live state in memory and Redis tracks coordination data such as process leases. Players can reconnect while the process survives. Lost matches undergo orphan cleanup. See the lifecycle notes below for optional snapshot recovery and graceful drain.
+
+### Scouting, fog and hidden rewards
+
+Seeded generation selects Glacial Reverie, Hans Desert, Raucous Jungle, Paddy Waterlands or Frontier Isle. Terrain includes plains, hills and water. Each player tracks unknown, discovered (historical) and scouted (live, usable) cells. Expand from scouted cells in four cardinal directions. A broken route preserves knowledge. River crossing requires permission.
+
+With explorers, a cell takes `20 / (exploration population + 1)` seconds before modifiers. Target a cell or direction, or default to a random unknown neighbor. Retargeting retains progress. With no explorers or targets the clock pauses without banking moves.
+
+| Reward | Match minutes | Reset area per spawn |
+|---|---|---|
+| Tier 1 core | 3, 6, 9, 12 | 4×4 |
+| Tier 2 core | 15, 18 | 5×5 |
+| Tier 3 core | 20 | 6×6 |
+| Mana stone | Every 5 minutes from minute 25 | 7×7 |
+
+Each secret region hides one random reward for the first player to scout its cell. Regions avoid bases. Empty plains become unknown. Scouted hills, water and occupied cells revert to discovered. Revisit cells individually. Only the owner can free trapped workers by scouting again. They cannot work or leave and still consume food.
+
+### Production and famine
+
+Start with 150 food and zero other resources. One worker per site produces 15 food, 5 Origin Ore or 3 Crystal Ore per 10 seconds by default. Crops are unlimited. Both mines start with 30 units and return to empty ground on depletion, clearing stale fog markers. Efficiency starts at 1 independently of cost. Round output to whole units. A full uninterrupted cycle is required. Atomic swaps qualify. Recall followed by reassignment or a contest forfeits the cycle.
+
+The first personally scouted fresh water fixes the collection point. Sea water cannot supply it. Start collection within three minutes of opening or losing the source to fog. Manually bind one producer permanently. Every 10 seconds charge 10 food per actual population. Shortfalls accumulate as debt and food income repays debt first. Famine ends once debt and any active water shortage are both cleared.
+
+Famine halves scouting speed, pauses new credits and blocks attacks, defensive deployment and contests. Production, recruitment with existing points, trading and system sales remain available. Clients handle advance warnings.
+
+### Contact, combat and settlement
+
+Scouting another base or working site, observing production start on scouted land or entering a contest establishes permanent bilateral contact. Both sides record the first location, time and cause. Contact enables private chat and directed trades. Partners share vision after contact, keep separate economies and can never attack or contest each other.
+
+Battles run concurrently with independent 15-second deployment windows for two players each. Select troops with `deployBattle`. A soldier can serve in only one battle. Both `confirmBattle` decisions resolve immediately. Timeout uses the current selections and `abandonBattle` commits zero. All deployed troops on both sides are lost, even on a draw.
+
+- Challenge a known occupied site explicitly. Assignments within 500 ms against the same vacant revision can trigger a contest automatically. No third party may join. The winner resumes work. A draw vacates the site. Protection starts at victory and expires 60 seconds after the winner’s next production boundary, or 60 seconds from victory if a new clock starts then.
+- Use `attackBase` against a scouted enemy base. Health starts at 10 and stays private. Scouts can see attacks. Each base defends once at a time and gains 60 seconds of protection if it survives. Each point of damage loots 10% of food and both ores, capped at 50%. Destruction transfers all seven stocks. Affected orders are canceled before looting.
+- Only eliminated players may `spectate` a full private perspective. Use `stopSpectating` to leave. Solo allows any survivor, doubles only a surviving partner. The last player or team wins. Retryable scorecards include rank, recruitment, losses, scouting, output, pickups, famine duration, attacks, defenses, contests and loot.
+
+### Trade, auctions and system sales
+
+Combat resolves first at equal timestamps. Each player processes one economic event at a time. Auctions precede waiting trades without interrupting active trades. The timer starts when the event heads every participant’s queue.
+
+- Use `tradeCreate` to specify a contact and both sides’ assets and quantities, including gifts and idle soldiers. Allow one offer per target for 10 seconds with no fee. Only the sender’s assets enter escrow. Check payment at `tradeAccept` and refund on `tradeReject`, `tradeCancel` or expiry.
+- A starving player may open one `auctionCreate` at a time. Other survivors can submit anonymous bids via `auctionBid` without contact. Start at one food, raise by at least one and restart the five-second window on a valid raise. Only the leading bid is held. Highest wins at expiry. Equal bids use server arrival order with a reproducible draw for identical timestamps.
+- `systemSell` pays food immediately. Origin Ore pays 5, Crystal Ore 10, military population 10 per person, tier 1–3 cores 100, 200 and 400 respectively, and mana stones 500 each.
+
+### Technology and remaining work
+
+`upgradeTechnology` advances one level immediately along a single path without spending population or credits. Include at most one optional catalyst (佐合物) per upgrade. It cannot be added retroactively. Upgrade history is private.
+
+| Target level | Origin Ore | Crystal Ore | One additional item |
+|---|---:|---:|---|
+| 1 | 30 | 0 | None |
+| 2 | 30 | 15 | Tier 1 core or mana stone |
+| 3 | 60 | 30 | Tier 2 core or mana stone |
+| 4 | 60 | 30 | Tier 3 core or mana stone |
+
+The following extension points reserve content that is not enabled in default matches.
+
+- Character catalogs, skills, map restrictions (`AllowsHero`), crossing abilities (`SetRiverCrossing`), intelligence permissions (`Grant`, `Revoke`), base upgrades and repair (`SetBaseStats`, `RepairBase`), special detection (`EstablishContact`) and bounties (`TradeException`) still need content rules.
+- `LevelProvider` and `CatalystProvider` reserve ordinary and special technology effects. `DiscoveryProvider` supports hidden catalysts on personal scouting. Spawn rules remain open. At level four, `MutationProvider` reserves mana-consuming mutations without further levels.
+- [Random events](game/internal/event) support registration and reproducible selection (`NewRegistry`, `Select`), choice validation (`Choice`), effect plans (`EffectProvider`), checkpoints (`LifecycleCheckpoint`) and private notifications (`NoticeDelivery`). Live event pools, effect execution, match recovery integration and Gateway delivery remain pending.
+- Further work includes client match screens and warnings, seasonal ratings, league formats and rewards, match history, replays, housing and production load testing. Matchmaking alone does not award seasonal points.
+
+See the [Game test guide](game/test/README.md) for unit and integration suites and [test/e2e](test/e2e) for cross-service checks. Run these commands from the repository root.
+
+```sh
+(cd game && go test ./test/unit/... ./test/integration/...)
+(cd gateway && go test -count=1 -run '^TestThemeSync$' ./test/integration_test/router)
+```
 
 ## Architecture
 
@@ -328,12 +416,24 @@ Refresh and logout requests use this body:
 
 A valid Bearer JWT returns `{"success":true}`. Use `Authorization: Bearer <accessToken>` for protected HTTP requests. For a transition period, room routes and `/login_session` accept the legacy JSON `sessionId` field only when it contains a JWT; Redis Session IDs are no longer valid. Missing, invalid, expired, wrong-issuer or wrong-audience tokens return `401`. The `accessToken` is also returned in the legacy response field `sessionId` so older clients can migrate without changing response parsing.
 
+### `POST /profile/themes`
+
+Send `Authorization: Bearer <accessToken>`. Use `{}` to read yourself. Add up to 100 public profile IDs in `ids`, each nonblank and at most 128 bytes. Only the authenticated account can be updated. This example writes all three groups and reads two other profiles.
+
+```json
+{"ids":["alice","bob"],"save":true,"card":2,"home":1,"savePortrait":true,"portrait":3,"frame":0,"saveBio":true,"nickname":"Kai","signature":"Hello"}
+```
+
+Each flag replaces its group. Use `save` (`card` 0–5, `home` 0–4), `savePortrait` (`portrait` 0–8, `frame` 0–4) or `saveBio` (`nickname` 1–12, `signature` 0–32). Other groups stay unchanged. Text limits count UTF-16 code units after trimming. Control characters and line or paragraph separators are invalid.
+
+Responses contain `self` and `items` in `ids` order. Missing values default to zero or empty strings. `hasPortrait` and `hasBio` indicate saved groups. Redis keys are `profile:theme:v1:<id>`, `profile:portrait:v1:<id>` and `profile:bio:v1:<id>`. Responses use `no-store`. Invalid input, unknown fields or bodies over 32 KiB return 400, authentication failures 401, wrong methods 405 and Redis failures 503.
+
 ### Room routes
 
 Create a room:
 
 ```json
-{"type":"createRoom","sessionId":"<signed-jwt; prefer Authorization: Bearer>"}
+{"type":"createRoom","room_type":"custom","game_mode":"solo","sessionId":"<signed-jwt; prefer Authorization: Bearer>"}
 ```
 
 ```json
@@ -346,13 +446,13 @@ Get members:
 {"type":"getRoomInfo","sessionId":"<signed-jwt; prefer Authorization: Bearer>","roomId":"12345"}
 ```
 
-The response currently uses the legacy field `roomId` for the user ID array:
+Read `active_room_id`, `user_ids`, `room_type`, `game_mode`, `teams`, `maximum_size`, `status` and `game_instance_id`. The legacy `roomId` also carries the user list. Partial response below.
 
 ```json
 {"success":true,"roomId":["alice","bob"]}
 ```
 
-Join, leave and start operations use `type` values `joinRoom`, `leaveRoom` and `startGame`, with `sessionId` and `roomId`; successful operations return `result=true`. A successful start also returns `gameInstanceId`. Join requires a `user_status` entry in `in_lobby`, a `waiting` room and a free seat. Leave requires the user to be in the room; an empty room is deleted. A room has a maximum size of four. Starting requires the host, at least two players, a `waiting` room and all members prepared. These room routes resolve the account from the supplied session ID in Redis.
+Use `joinRoom`, `leaveRoom` and `startGame` with `roomId` and the authenticated JWT. Join requires a free seat in a waiting room and lobby status. A successful start returns `gameInstanceId` for a running match or `searching: true` while matchmaking.
 
 Set ready state:
 
@@ -527,7 +627,7 @@ TCP auth -> in_lobby
   endGame: in_game/finished -> waiting; connected members -> in_room
 ```
 
-Rooms have four seats. Only the host can start a `waiting` room, and it must have at least two members with every member prepared. `SetPreparation` is valid only for a member in a `waiting` room; repeating the same ready value is a no-op. Room state transitions currently use `waiting` and `in_game`; `finished` is defined and accepted as an input to end-game cleanup, but the normal end-game path transitions directly back to `waiting`.
+The host can start a `waiting` room once everyone is prepared and the party meets the room and mode requirements. `SetPreparation` is valid only for a member in a `waiting` room; repeating the same ready value is a no-op. Room state transitions currently use `waiting` and `in_game`; `finished` is defined and accepted as an input to end-game cleanup, but the normal end-game path transitions directly back to `waiting`.
 
 ## Storage
 
@@ -683,7 +783,7 @@ Use `random` without coordinates, `manual` for one frontier cell, or `directiona
 
 Actions share the movement and recruitment sequence. Rejected actions do not consume it. Opt in with `private_updates: true` on each join and reconnect. The private `explorationUpdate` carries relative targets, population, mode, pause state, interval and remaining milliseconds, plus the active deadline in Unix milliseconds. Track its revision separately from inventory and maps.
 
-By default matches have no deadline and snapshots omit `ends_at_unix_ms`. Use a positive `GAME_MATCH_DURATION` for timed tests. Combat victory detection is pending, so unlimited matches currently need explicit server completion or operational cleanup.
+By default matches have no deadline and snapshots omit `ends_at_unix_ms`. Use a positive `GAME_MATCH_DURATION` for timed tests. The last surviving player or team wins.
 
 ### Water and famine
 
@@ -744,7 +844,7 @@ The server opens a two-player battle after validating its trigger. With `private
 | `confirmBattle` | `{"battle_id":"1"}` | Freeze your current selection. |
 | `abandonBattle` | `{"battle_id":"1"}` | Release your selection and confirm zero troops. |
 
-Selected soldiers continue consuming food and cannot join another battle. The server resolves immediately on the second confirmation or at the deadline (default 10 seconds). Each side loses all deployed soldiers, including on a tie. Famine withdraws soldiers even after confirmation. The owner's `battle_results` contains their own losses and power, the opponent, end time and winner (empty for ties), filtered from the match's most recent 32 results.
+Selected soldiers continue consuming food and cannot join another battle. The server resolves immediately on the second confirmation or at the deadline (default 15 seconds). Each side loses all deployed soldiers, including on a tie. Famine withdraws soldiers even after confirmation. The owner's `battle_results` contains their own losses and power, the opponent, end time and winner (empty for ties), filtered from the match's most recent 32 results.
 
 ### Base attacks
 
