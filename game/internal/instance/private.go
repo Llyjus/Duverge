@@ -22,6 +22,7 @@ type Wallet struct {
 	Recruitment recruitment.Account
 }
 type privateState struct {
+	Battles     battleState
 	Consumption map[string]upkeep
 	Production  map[string]productionState
 	Events      eventState
@@ -40,6 +41,7 @@ func (p privateState) clone() privateState {
 	p.Consumption = maps.Clone(p.Consumption)
 	p.Production = maps.Clone(p.Production)
 	p.Events = p.Events.clone()
+	p.Battles.Active = maps.Clone(p.Battles.Active)
 	p.Life = maps.Clone(p.Life)
 	p.Exploration = maps.Clone(p.Exploration) // States are copied before mutation.
 	p.Wallets = maps.Clone(p.Wallets)
@@ -51,7 +53,7 @@ const incomePrefix = "game/recruitment/"
 const expiryPrefix = "game/visibility/"
 
 func reserved(id string) bool {
-	return strings.HasPrefix(id, consumptionPrefix) || strings.HasPrefix(id, productionPrefix) || id == resourceTask || strings.HasPrefix(id, waterPrefix) || strings.HasPrefix(id, explorationPrefix) || strings.HasPrefix(id, incomePrefix) || strings.HasPrefix(id, expiryPrefix)
+	return strings.HasPrefix(id, battlePrefix) || strings.HasPrefix(id, consumptionPrefix) || strings.HasPrefix(id, productionPrefix) || id == resourceTask || strings.HasPrefix(id, waterPrefix) || strings.HasPrefix(id, explorationPrefix) || strings.HasPrefix(id, incomePrefix) || strings.HasPrefix(id, expiryPrefix)
 }
 
 func (i *GameInstance) initWallet(user string, now time.Time) error {
@@ -132,6 +134,7 @@ func (i *GameInstance) transact(user string, now time.Time, edit func(time.Time)
 	}
 	old, queue := i.private.clone(), i.tasks.Snapshot()
 	p, s := i.players[user], i.gameplay[user]
+	rosters := maps.Clone(i.gameplay)
 	revision := i.revision
 	known := maps.Clone(i.knowledge)
 	err := i.settleLife(user, now)
@@ -155,7 +158,7 @@ func (i *GameInstance) transact(user string, now time.Time, edit func(time.Time)
 		}
 		i.private = old
 		i.tasks, _ = scheduler.Restore(queue)
-		i.players[user], i.gameplay[user] = p, s
+		i.players[user], i.gameplay = p, rosters
 		i.knowledge = known
 		i.revision = revision
 	}
@@ -296,6 +299,12 @@ func (i *GameInstance) Revoke(viewer, target string, source visibility.Source) e
 	})
 }
 func (i *GameInstance) stopPlayer(user string) {
+	for id, m := range i.private.Battles.Active {
+		if m.Index(user) >= 0 {
+			delete(i.private.Battles.Active, id)
+			_ = i.tasks.Cancel(battlePrefix + id)
+		}
+	}
 	_ = i.tasks.Cancel(productionPrefix + user)
 	_ = i.tasks.Cancel(consumptionPrefix + user)
 	delete(i.private.Consumption, user)
@@ -349,6 +358,9 @@ func (i *GameInstance) restorePrivate(saved *privateState, defaults config.Rules
 		return err
 	}
 	if err := i.restoreLife(now, expected, p.Consumption == nil); err != nil {
+		return err
+	}
+	if err := i.restoreBattles(expected); err != nil {
 		return err
 	}
 	for user := range i.players {

@@ -61,7 +61,7 @@ func (i *GameInstance) AddCharacter(user string, p character.Profession, cost in
 }
 func (i *GameInstance) RemoveCharacter(user, id string) error {
 	return i.editPlayer(user, func(s *player.State) error {
-		if i.boundWorker(user, id) {
+		if i.boundWorker(user, id) || i.battleLocked(id) {
 			return ErrInvalidState
 		}
 		if err := s.Remove(id); err != nil {
@@ -86,7 +86,7 @@ func (i *GameInstance) SetCharacterModifier(user, id string, delta power.Points)
 }
 func (i *GameInstance) SetCharacterStatus(user, id string, status character.Status) error {
 	return i.editPlayer(user, func(s *player.State) error {
-		if status == character.Trapped || i.boundWorker(user, id) {
+		if status == character.Trapped || i.boundWorker(user, id) || i.battleLocked(id) {
 			return ErrInvalidState
 		}
 		return s.SetStatus(id, status)

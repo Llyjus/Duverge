@@ -128,3 +128,28 @@ func (s *State) AddBatch(p character.Profession, cost, n int) error {
 	s.serial += uint64(n)
 	return nil
 }
+
+// RemoveMilitary validates the whole deployment and recalculates totals once.
+func (s *State) RemoveMilitary(ids []string) error {
+	if s.status != Active || len(ids) > len(s.roster) {
+		return ErrInvalid
+	}
+	dead := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		dead[id] = true
+	}
+	next := make([]character.Instance, 0, len(s.roster)-len(ids))
+	for _, c := range s.roster {
+		if !dead[c.ID] {
+			next = append(next, c)
+			continue
+		}
+		if c.Template.Profession != character.Military || c.Status != character.Idle {
+			return ErrInvalid
+		}
+	}
+	if len(next)+len(ids) != len(s.roster) {
+		return ErrInvalid
+	}
+	return s.replace(next)
+}

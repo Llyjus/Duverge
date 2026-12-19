@@ -105,6 +105,9 @@ func (i *GameInstance) changeLife(user string, next life, at time.Time) error {
 	if (old.Shortages != 0) != hungry {
 		s := i.private.Exploration[user].Clone()
 		if hungry {
+			if err := i.withdrawBattles(user); err != nil {
+				return err
+			}
 			if err := s.SetMultiplier(exploration.FamineSource, 50); err != nil {
 				return err
 			}

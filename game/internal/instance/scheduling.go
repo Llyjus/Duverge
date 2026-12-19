@@ -215,6 +215,14 @@ func (i *GameInstance) stepLocked(replayPending bool, now time.Time) (time.Time,
 			break
 		}
 		task := due[0]
+		if id, ok := strings.CutPrefix(task.ID, battlePrefix); ok {
+			if err := i.resolveBattle(id, task.Due); err != nil {
+				rollback()
+				return i.deadline, false, err
+			}
+			changed = true
+			continue
+		}
 		if strings.HasPrefix(task.ID, consumptionPrefix) {
 			if err := i.consume(task.OwnerID, task.Due); err != nil {
 				rollback()

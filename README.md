@@ -721,6 +721,18 @@ With `private_updates: true`, consume `productionUpdate` as a full owner snapsho
 
 Run `python3 scripts/match_e2e.py --production` for a two-client Docker check.
 
+### Battle decisions
+
+Only server rules can open a two-player contest or siege. With `private_updates: true`, the owner's `privateStateUpdate.view.battles` lists active decisions. Each contains `battle_id`, `kind`, `opponent`, `attacker` (siege only role flag), `due_unix_ms`, your `character_ids`, `power` in thousandths and `confirmed`. Treat absent battle lists as empty when replacing a snapshot. Decisions use the shared player action sequence.
+
+| Action | Example payload | Effect |
+| --- | --- | --- |
+| `deployBattle` | `{"battle_id":"1","character_ids":["1","4"]}` | Replace your selection with idle military characters using local roster IDs. An empty array releases all selections. |
+| `confirmBattle` | `{"battle_id":"1"}` | Freeze your current selection. |
+| `abandonBattle` | `{"battle_id":"1"}` | Release your selection and confirm zero troops. |
+
+Selected soldiers continue consuming food and cannot join another battle. The server resolves immediately on the second confirmation or at the deadline (default 10 seconds). Each side loses all deployed soldiers, including on a tie. Famine withdraws soldiers even after confirmation. The owner's `battle_results` contains their own losses and power, the opponent, end time and winner (empty for ties), filtered from the match's most recent 32 results.
+
 ### Hidden cores and mana stones
 
 A fog reset clears known empty plains. Previously scouted hills, water, crops, mines and occupied tiles become discovered, with a frozen report. Unknown tiles stay unknown. Reset regions avoid every base. Only the worker's owner can reactivate a covered site by scouting it again.

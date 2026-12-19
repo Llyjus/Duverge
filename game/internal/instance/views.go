@@ -60,6 +60,9 @@ func (i *GameInstance) viewLocked(viewer, target string, now time.Time) View {
 	}
 	group("resources", visibility.Food, []string{"food", "origin_ore", "crystal_ore", "tier1_core", "tier2_core", "tier3_core", "mana_stone"}, w.Resources[:])
 	i.foodFields(target, allowed, fields)
+	if viewer == target {
+		i.battleFields(viewer, fields)
+	}
 	if allowed&visibility.Recruitment != 0 {
 		t, ok := i.tasks.Get(incomePrefix + target)
 		v := incomeView{Account: w.Recruitment, Interval: t.Interval.Milliseconds(), Paused: !ok || t.Paused}
