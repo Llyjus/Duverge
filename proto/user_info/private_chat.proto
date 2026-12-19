@@ -9,6 +9,8 @@ option java_package = "com.example.userdata.grpc";
 service PrivateChatService {
   rpc SavePrivate(PrivatePost) returns (PrivatePost) {}
   rpc History(ChatPage) returns (ChatHistory) {}
+  rpc Conversations(ConversationPage) returns (ConversationList) {}
+  rpc Older(OlderPage) returns (ChatHistory) {}
   rpc MarkRead(ChatRead) returns (ChatReceipt) {}
 }
 
@@ -42,4 +44,28 @@ message ChatRead {
 
 message ChatReceipt {
   int32 changed = 1;
+}
+
+message ConversationPage {
+  string player_id = 1;
+  int64 before = 2;
+  int32 limit = 3;
+}
+
+message OlderPage {
+  string player_id = 1;
+  string peer_id = 2;
+  int64 before = 3;
+  int32 limit = 4;
+}
+
+message ConversationSummary {
+  string peer_id = 1;
+  PrivatePost latest = 2;
+  int64 unread_count = 3;
+}
+
+message ConversationList {
+  repeated ConversationSummary items = 1;
+  int64 total_unread_count = 2;
 }

@@ -10,6 +10,10 @@ import com.example.userdata.grpc.ChatHistory;
 import com.example.userdata.grpc.ChatPage;
 import com.example.userdata.grpc.ChatRead;
 import com.example.userdata.grpc.ChatReceipt;
+import com.example.userdata.grpc.ConversationList;
+import com.example.userdata.grpc.ConversationPage;
+import com.example.userdata.grpc.ConversationSummary;
+import com.example.userdata.grpc.OlderPage;
 import com.example.userdata.grpc.PrivateChatServiceGrpc;
 import com.example.userdata.grpc.PrivatePost;
 
@@ -41,6 +45,31 @@ public class PrivateChatServer extends PrivateChatServiceGrpc.PrivateChatService
         respond(observer, () -> {
             var result = ChatHistory.newBuilder();
             for (var message : chat.history(request.getPlayerId(), request.getPeerId(), request.getAfter(), request.getLimit())) {
+                result.addItems(post(message));
+            }
+            return result.build();
+        });
+    }
+
+    @Override
+    public void conversations(ConversationPage request, StreamObserver<ConversationList> observer) {
+        respond(observer, () -> {
+            var inbox = chat.conversations(request.getPlayerId(), request.getBefore(), request.getLimit());
+            var result = ConversationList.newBuilder().setTotalUnreadCount(inbox.totalUnreadCount());
+            for (var row : inbox.items()) {
+                result.addItems(ConversationSummary.newBuilder().setPeerId(row.peerId())
+                        .setLatest(post(row.latest())).setUnreadCount(row.unreadCount()));
+            }
+            return result.build();
+        });
+    }
+
+    @Override
+    public void older(OlderPage request, StreamObserver<ChatHistory> observer) {
+        respond(observer, () -> {
+            var result = ChatHistory.newBuilder();
+            for (var message : chat.older(request.getPlayerId(), request.getPeerId(),
+                    request.getBefore(), request.getLimit())) {
                 result.addItems(post(message));
             }
             return result.build();

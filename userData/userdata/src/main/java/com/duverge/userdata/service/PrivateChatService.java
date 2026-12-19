@@ -21,6 +21,10 @@ public class PrivateChatService {
     public record Message(long cursor, String messageId, String senderId, String recipientId,
             String type, String content, long sentAtUnixMillis, boolean read) { }
 
+    public record Conversation(String peerId, Message latest, long unreadCount) { }
+
+    public record Inbox(List<Conversation> items, long totalUnreadCount) { }
+
     private static final Set<String> TYPES = Set.of("text", "emoji", "room_invite");
     private final PrivateChatRepository chats;
     private final UserRepository users;
@@ -71,17 +75,49 @@ public class PrivateChatService {
         if (!"".equals(peerId)) {
             validatePair(playerId, peerId);
         }
-        if (after < 0 || limit < 1 || limit > 101) {
-            throw new IllegalArgumentException("Invalid history page");
-        }
+        var page = page(after, limit);
         return database.execute(() -> {
-            if (users.findAccountIdByPlayerId(playerId).isEmpty()
-                    || (!peerId.isEmpty() && users.findAccountIdByPlayerId(peerId).isEmpty())) {
-                throw new IllegalArgumentException("Unknown player");
-            }
-            return chats.history(playerId, peerId, after, PageRequest.of(0, limit))
+            requirePlayers(playerId, peerId);
+            return chats.history(playerId, peerId, after, page)
                     .stream().map(PrivateChatService::message).toList();
         });
+    }
+
+    public List<Message> older(String playerId, String peerId, long before, int limit) {
+        validatePair(playerId, peerId);
+        var page = page(before, limit);
+        return database.execute(() -> {
+            requirePlayers(playerId, peerId);
+            return chats.older(playerId, peerId, before, page)
+                    .stream().map(PrivateChatService::message).toList();
+        });
+    }
+
+    public Inbox conversations(String playerId, long before, int limit) {
+        validateId(playerId);
+        var page = page(before, limit);
+        // Both the badge and the page must see the same MySQL snapshot.
+        return database.execute(() -> transactions.execute(status -> {
+            requirePlayers(playerId, "");
+            var rows = chats.conversations(playerId, before, page).stream()
+                    .map(row -> new Conversation(row.getPeerId(), message(row.getLatest()), row.getUnreadCount()))
+                    .toList();
+            return new Inbox(rows, chats.countByRecipientIdAndReadFalse(playerId));
+        }));
+    }
+
+    private static PageRequest page(long cursor, int limit) {
+        if (cursor < 0 || limit < 1 || limit > 101) {
+            throw new IllegalArgumentException("Invalid history page");
+        }
+        return PageRequest.of(0, limit);
+    }
+
+    private void requirePlayers(String playerId, String peerId) {
+        if (users.findAccountIdByPlayerId(playerId).isEmpty()
+                || (!peerId.isEmpty() && users.findAccountIdByPlayerId(peerId).isEmpty())) {
+            throw new IllegalArgumentException("Unknown player");
+        }
     }
 
     public int markRead(String playerId, String peerId, long through) {

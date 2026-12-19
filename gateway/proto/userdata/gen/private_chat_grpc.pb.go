@@ -19,9 +19,11 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	PrivateChatService_SavePrivate_FullMethodName = "/user_info.PrivateChatService/SavePrivate"
-	PrivateChatService_History_FullMethodName     = "/user_info.PrivateChatService/History"
-	PrivateChatService_MarkRead_FullMethodName    = "/user_info.PrivateChatService/MarkRead"
+	PrivateChatService_SavePrivate_FullMethodName   = "/user_info.PrivateChatService/SavePrivate"
+	PrivateChatService_History_FullMethodName       = "/user_info.PrivateChatService/History"
+	PrivateChatService_Conversations_FullMethodName = "/user_info.PrivateChatService/Conversations"
+	PrivateChatService_Older_FullMethodName         = "/user_info.PrivateChatService/Older"
+	PrivateChatService_MarkRead_FullMethodName      = "/user_info.PrivateChatService/MarkRead"
 )
 
 // PrivateChatServiceClient is the client API for PrivateChatService service.
@@ -30,6 +32,8 @@ const (
 type PrivateChatServiceClient interface {
 	SavePrivate(ctx context.Context, in *PrivatePost, opts ...grpc.CallOption) (*PrivatePost, error)
 	History(ctx context.Context, in *ChatPage, opts ...grpc.CallOption) (*ChatHistory, error)
+	Conversations(ctx context.Context, in *ConversationPage, opts ...grpc.CallOption) (*ConversationList, error)
+	Older(ctx context.Context, in *OlderPage, opts ...grpc.CallOption) (*ChatHistory, error)
 	MarkRead(ctx context.Context, in *ChatRead, opts ...grpc.CallOption) (*ChatReceipt, error)
 }
 
@@ -61,6 +65,26 @@ func (c *privateChatServiceClient) History(ctx context.Context, in *ChatPage, op
 	return out, nil
 }
 
+func (c *privateChatServiceClient) Conversations(ctx context.Context, in *ConversationPage, opts ...grpc.CallOption) (*ConversationList, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ConversationList)
+	err := c.cc.Invoke(ctx, PrivateChatService_Conversations_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *privateChatServiceClient) Older(ctx context.Context, in *OlderPage, opts ...grpc.CallOption) (*ChatHistory, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ChatHistory)
+	err := c.cc.Invoke(ctx, PrivateChatService_Older_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *privateChatServiceClient) MarkRead(ctx context.Context, in *ChatRead, opts ...grpc.CallOption) (*ChatReceipt, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ChatReceipt)
@@ -77,6 +101,8 @@ func (c *privateChatServiceClient) MarkRead(ctx context.Context, in *ChatRead, o
 type PrivateChatServiceServer interface {
 	SavePrivate(context.Context, *PrivatePost) (*PrivatePost, error)
 	History(context.Context, *ChatPage) (*ChatHistory, error)
+	Conversations(context.Context, *ConversationPage) (*ConversationList, error)
+	Older(context.Context, *OlderPage) (*ChatHistory, error)
 	MarkRead(context.Context, *ChatRead) (*ChatReceipt, error)
 	mustEmbedUnimplementedPrivateChatServiceServer()
 }
@@ -93,6 +119,12 @@ func (UnimplementedPrivateChatServiceServer) SavePrivate(context.Context, *Priva
 }
 func (UnimplementedPrivateChatServiceServer) History(context.Context, *ChatPage) (*ChatHistory, error) {
 	return nil, status.Error(codes.Unimplemented, "method History not implemented")
+}
+func (UnimplementedPrivateChatServiceServer) Conversations(context.Context, *ConversationPage) (*ConversationList, error) {
+	return nil, status.Error(codes.Unimplemented, "method Conversations not implemented")
+}
+func (UnimplementedPrivateChatServiceServer) Older(context.Context, *OlderPage) (*ChatHistory, error) {
+	return nil, status.Error(codes.Unimplemented, "method Older not implemented")
 }
 func (UnimplementedPrivateChatServiceServer) MarkRead(context.Context, *ChatRead) (*ChatReceipt, error) {
 	return nil, status.Error(codes.Unimplemented, "method MarkRead not implemented")
@@ -154,6 +186,42 @@ func _PrivateChatService_History_Handler(srv interface{}, ctx context.Context, d
 	return interceptor(ctx, in, info, handler)
 }
 
+func _PrivateChatService_Conversations_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ConversationPage)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PrivateChatServiceServer).Conversations(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PrivateChatService_Conversations_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PrivateChatServiceServer).Conversations(ctx, req.(*ConversationPage))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PrivateChatService_Older_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(OlderPage)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PrivateChatServiceServer).Older(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PrivateChatService_Older_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PrivateChatServiceServer).Older(ctx, req.(*OlderPage))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _PrivateChatService_MarkRead_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ChatRead)
 	if err := dec(in); err != nil {
@@ -186,6 +254,14 @@ var PrivateChatService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "History",
 			Handler:    _PrivateChatService_History_Handler,
+		},
+		{
+			MethodName: "Conversations",
+			Handler:    _PrivateChatService_Conversations_Handler,
+		},
+		{
+			MethodName: "Older",
+			Handler:    _PrivateChatService_Older_Handler,
 		},
 		{
 			MethodName: "MarkRead",

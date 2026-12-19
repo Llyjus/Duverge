@@ -337,6 +337,246 @@ func (x *ChatReceipt) GetChanged() int32 {
 	return 0
 }
 
+type ConversationPage struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	PlayerId      string                 `protobuf:"bytes,1,opt,name=player_id,json=playerId,proto3" json:"player_id,omitempty"`
+	Before        int64                  `protobuf:"varint,2,opt,name=before,proto3" json:"before,omitempty"`
+	Limit         int32                  `protobuf:"varint,3,opt,name=limit,proto3" json:"limit,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ConversationPage) Reset() {
+	*x = ConversationPage{}
+	mi := &file_proto_user_info_private_chat_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ConversationPage) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ConversationPage) ProtoMessage() {}
+
+func (x *ConversationPage) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_user_info_private_chat_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ConversationPage.ProtoReflect.Descriptor instead.
+func (*ConversationPage) Descriptor() ([]byte, []int) {
+	return file_proto_user_info_private_chat_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *ConversationPage) GetPlayerId() string {
+	if x != nil {
+		return x.PlayerId
+	}
+	return ""
+}
+
+func (x *ConversationPage) GetBefore() int64 {
+	if x != nil {
+		return x.Before
+	}
+	return 0
+}
+
+func (x *ConversationPage) GetLimit() int32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+type OlderPage struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	PlayerId      string                 `protobuf:"bytes,1,opt,name=player_id,json=playerId,proto3" json:"player_id,omitempty"`
+	PeerId        string                 `protobuf:"bytes,2,opt,name=peer_id,json=peerId,proto3" json:"peer_id,omitempty"`
+	Before        int64                  `protobuf:"varint,3,opt,name=before,proto3" json:"before,omitempty"`
+	Limit         int32                  `protobuf:"varint,4,opt,name=limit,proto3" json:"limit,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OlderPage) Reset() {
+	*x = OlderPage{}
+	mi := &file_proto_user_info_private_chat_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OlderPage) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OlderPage) ProtoMessage() {}
+
+func (x *OlderPage) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_user_info_private_chat_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OlderPage.ProtoReflect.Descriptor instead.
+func (*OlderPage) Descriptor() ([]byte, []int) {
+	return file_proto_user_info_private_chat_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *OlderPage) GetPlayerId() string {
+	if x != nil {
+		return x.PlayerId
+	}
+	return ""
+}
+
+func (x *OlderPage) GetPeerId() string {
+	if x != nil {
+		return x.PeerId
+	}
+	return ""
+}
+
+func (x *OlderPage) GetBefore() int64 {
+	if x != nil {
+		return x.Before
+	}
+	return 0
+}
+
+func (x *OlderPage) GetLimit() int32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+type ConversationSummary struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	PeerId        string                 `protobuf:"bytes,1,opt,name=peer_id,json=peerId,proto3" json:"peer_id,omitempty"`
+	Latest        *PrivatePost           `protobuf:"bytes,2,opt,name=latest,proto3" json:"latest,omitempty"`
+	UnreadCount   int64                  `protobuf:"varint,3,opt,name=unread_count,json=unreadCount,proto3" json:"unread_count,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ConversationSummary) Reset() {
+	*x = ConversationSummary{}
+	mi := &file_proto_user_info_private_chat_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ConversationSummary) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ConversationSummary) ProtoMessage() {}
+
+func (x *ConversationSummary) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_user_info_private_chat_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ConversationSummary.ProtoReflect.Descriptor instead.
+func (*ConversationSummary) Descriptor() ([]byte, []int) {
+	return file_proto_user_info_private_chat_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *ConversationSummary) GetPeerId() string {
+	if x != nil {
+		return x.PeerId
+	}
+	return ""
+}
+
+func (x *ConversationSummary) GetLatest() *PrivatePost {
+	if x != nil {
+		return x.Latest
+	}
+	return nil
+}
+
+func (x *ConversationSummary) GetUnreadCount() int64 {
+	if x != nil {
+		return x.UnreadCount
+	}
+	return 0
+}
+
+type ConversationList struct {
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	Items            []*ConversationSummary `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
+	TotalUnreadCount int64                  `protobuf:"varint,2,opt,name=total_unread_count,json=totalUnreadCount,proto3" json:"total_unread_count,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *ConversationList) Reset() {
+	*x = ConversationList{}
+	mi := &file_proto_user_info_private_chat_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ConversationList) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ConversationList) ProtoMessage() {}
+
+func (x *ConversationList) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_user_info_private_chat_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ConversationList.ProtoReflect.Descriptor instead.
+func (*ConversationList) Descriptor() ([]byte, []int) {
+	return file_proto_user_info_private_chat_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *ConversationList) GetItems() []*ConversationSummary {
+	if x != nil {
+		return x.Items
+	}
+	return nil
+}
+
+func (x *ConversationList) GetTotalUnreadCount() int64 {
+	if x != nil {
+		return x.TotalUnreadCount
+	}
+	return 0
+}
+
 var File_proto_user_info_private_chat_proto protoreflect.FileDescriptor
 
 const file_proto_user_info_private_chat_proto_rawDesc = "" +
@@ -364,10 +604,28 @@ const file_proto_user_info_private_chat_proto_rawDesc = "" +
 	"\apeer_id\x18\x02 \x01(\tR\x06peerId\x12\x18\n" +
 	"\athrough\x18\x03 \x01(\x03R\athrough\"'\n" +
 	"\vChatReceipt\x12\x18\n" +
-	"\achanged\x18\x01 \x01(\x05R\achanged2\xca\x01\n" +
+	"\achanged\x18\x01 \x01(\x05R\achanged\"]\n" +
+	"\x10ConversationPage\x12\x1b\n" +
+	"\tplayer_id\x18\x01 \x01(\tR\bplayerId\x12\x16\n" +
+	"\x06before\x18\x02 \x01(\x03R\x06before\x12\x14\n" +
+	"\x05limit\x18\x03 \x01(\x05R\x05limit\"o\n" +
+	"\tOlderPage\x12\x1b\n" +
+	"\tplayer_id\x18\x01 \x01(\tR\bplayerId\x12\x17\n" +
+	"\apeer_id\x18\x02 \x01(\tR\x06peerId\x12\x16\n" +
+	"\x06before\x18\x03 \x01(\x03R\x06before\x12\x14\n" +
+	"\x05limit\x18\x04 \x01(\x05R\x05limit\"\x81\x01\n" +
+	"\x13ConversationSummary\x12\x17\n" +
+	"\apeer_id\x18\x01 \x01(\tR\x06peerId\x12.\n" +
+	"\x06latest\x18\x02 \x01(\v2\x16.user_info.PrivatePostR\x06latest\x12!\n" +
+	"\funread_count\x18\x03 \x01(\x03R\vunreadCount\"v\n" +
+	"\x10ConversationList\x124\n" +
+	"\x05items\x18\x01 \x03(\v2\x1e.user_info.ConversationSummaryR\x05items\x12,\n" +
+	"\x12total_unread_count\x18\x02 \x01(\x03R\x10totalUnreadCount2\xd0\x02\n" +
 	"\x12PrivateChatService\x12?\n" +
 	"\vSavePrivate\x12\x16.user_info.PrivatePost\x1a\x16.user_info.PrivatePost\"\x00\x128\n" +
-	"\aHistory\x12\x13.user_info.ChatPage\x1a\x16.user_info.ChatHistory\"\x00\x129\n" +
+	"\aHistory\x12\x13.user_info.ChatPage\x1a\x16.user_info.ChatHistory\"\x00\x12K\n" +
+	"\rConversations\x12\x1b.user_info.ConversationPage\x1a\x1b.user_info.ConversationList\"\x00\x127\n" +
+	"\x05Older\x12\x14.user_info.OlderPage\x1a\x16.user_info.ChatHistory\"\x00\x129\n" +
 	"\bMarkRead\x12\x13.user_info.ChatRead\x1a\x16.user_info.ChatReceipt\"\x00B9\n" +
 	"\x19com.example.userdata.grpcP\x01Z\x1agateway/proto/userdata/genb\x06proto3"
 
@@ -383,27 +641,37 @@ func file_proto_user_info_private_chat_proto_rawDescGZIP() []byte {
 	return file_proto_user_info_private_chat_proto_rawDescData
 }
 
-var file_proto_user_info_private_chat_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
+var file_proto_user_info_private_chat_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
 var file_proto_user_info_private_chat_proto_goTypes = []any{
-	(*PrivatePost)(nil), // 0: user_info.PrivatePost
-	(*ChatPage)(nil),    // 1: user_info.ChatPage
-	(*ChatHistory)(nil), // 2: user_info.ChatHistory
-	(*ChatRead)(nil),    // 3: user_info.ChatRead
-	(*ChatReceipt)(nil), // 4: user_info.ChatReceipt
+	(*PrivatePost)(nil),         // 0: user_info.PrivatePost
+	(*ChatPage)(nil),            // 1: user_info.ChatPage
+	(*ChatHistory)(nil),         // 2: user_info.ChatHistory
+	(*ChatRead)(nil),            // 3: user_info.ChatRead
+	(*ChatReceipt)(nil),         // 4: user_info.ChatReceipt
+	(*ConversationPage)(nil),    // 5: user_info.ConversationPage
+	(*OlderPage)(nil),           // 6: user_info.OlderPage
+	(*ConversationSummary)(nil), // 7: user_info.ConversationSummary
+	(*ConversationList)(nil),    // 8: user_info.ConversationList
 }
 var file_proto_user_info_private_chat_proto_depIdxs = []int32{
 	0, // 0: user_info.ChatHistory.items:type_name -> user_info.PrivatePost
-	0, // 1: user_info.PrivateChatService.SavePrivate:input_type -> user_info.PrivatePost
-	1, // 2: user_info.PrivateChatService.History:input_type -> user_info.ChatPage
-	3, // 3: user_info.PrivateChatService.MarkRead:input_type -> user_info.ChatRead
-	0, // 4: user_info.PrivateChatService.SavePrivate:output_type -> user_info.PrivatePost
-	2, // 5: user_info.PrivateChatService.History:output_type -> user_info.ChatHistory
-	4, // 6: user_info.PrivateChatService.MarkRead:output_type -> user_info.ChatReceipt
-	4, // [4:7] is the sub-list for method output_type
-	1, // [1:4] is the sub-list for method input_type
-	1, // [1:1] is the sub-list for extension type_name
-	1, // [1:1] is the sub-list for extension extendee
-	0, // [0:1] is the sub-list for field type_name
+	0, // 1: user_info.ConversationSummary.latest:type_name -> user_info.PrivatePost
+	7, // 2: user_info.ConversationList.items:type_name -> user_info.ConversationSummary
+	0, // 3: user_info.PrivateChatService.SavePrivate:input_type -> user_info.PrivatePost
+	1, // 4: user_info.PrivateChatService.History:input_type -> user_info.ChatPage
+	5, // 5: user_info.PrivateChatService.Conversations:input_type -> user_info.ConversationPage
+	6, // 6: user_info.PrivateChatService.Older:input_type -> user_info.OlderPage
+	3, // 7: user_info.PrivateChatService.MarkRead:input_type -> user_info.ChatRead
+	0, // 8: user_info.PrivateChatService.SavePrivate:output_type -> user_info.PrivatePost
+	2, // 9: user_info.PrivateChatService.History:output_type -> user_info.ChatHistory
+	8, // 10: user_info.PrivateChatService.Conversations:output_type -> user_info.ConversationList
+	2, // 11: user_info.PrivateChatService.Older:output_type -> user_info.ChatHistory
+	4, // 12: user_info.PrivateChatService.MarkRead:output_type -> user_info.ChatReceipt
+	8, // [8:13] is the sub-list for method output_type
+	3, // [3:8] is the sub-list for method input_type
+	3, // [3:3] is the sub-list for extension type_name
+	3, // [3:3] is the sub-list for extension extendee
+	0, // [0:3] is the sub-list for field type_name
 }
 
 func init() { file_proto_user_info_private_chat_proto_init() }
@@ -417,7 +685,7 @@ func file_proto_user_info_private_chat_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_user_info_private_chat_proto_rawDesc), len(file_proto_user_info_private_chat_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   5,
+			NumMessages:   9,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

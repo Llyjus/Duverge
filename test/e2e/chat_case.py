@@ -26,10 +26,21 @@ def run(tokens, ids, clients, room):
     record = post('/chat/history', dict(after=page['nextCursor']), b)['items'][0]
     check(record['messageId'] == live['message_id'] and record['sentAtUnixMillis'] == live['sent_at_unix_ms']
           and record['content'] == '你好' and not record['read'], 'history mismatch')
+    summary = post('/chat/conversations', {}, b)
+    check(summary['totalUnreadCount'] == 2 and summary['items'] == [dict(peerId=ids[0], unreadCount=2, latest=record)]
+          and not summary['hasMore'], 'conversation summary')
+    newest = post('/chat/history', dict(peerId=ids[0], before=0, limit=1), b)
+    check(newest['items'] == [record] and newest['hasMore'], 'newest private message')
+    older = post('/chat/history', dict(peerId=ids[0], before=newest['nextCursor']), b)
+    check(older['items'] == before and not older['hasMore'], 'older messages')
+    post('/chat/history', dict(peerId=ids[0], before=0, after=0), b, expected=400)
+    post('/chat/conversations', dict(playerId=ids[0]), b, expected=400)
     read = dict(peerId=ids[0], through=record['cursor'])
     check(post('/chat/read', read, b)['changed'] == 2 and post('/chat/read', read, b)['changed'] == 0,
           'read receipt retry')
     check(all(row['read'] for row in post('/chat/history', {}, a)['items']), 'sender receipt')
+    after_read = post('/chat/conversations', {}, b)
+    check(after_read['totalUnreadCount'] == after_read['items'][0]['unreadCount'] == 0, 'unread after read')
     creds = dict(accountId='offline'+secrets.token_hex(4), password=secrets.token_hex(12))
     check(post('/login', dict(type='register', **creds))['success'], 'register offline')
     login = dict(type='login', **creds)
@@ -43,4 +54,13 @@ def run(tokens, ids, clients, room):
     rows = post('/chat/history', {}, other)['items']
     check(len(rows) == 1 and rows[0]['content'] == '👍' and rows[0]['senderId'] == ids[0],
           'offline history')
+    first = post('/chat/conversations', dict(limit=1), a)
+    check(first['hasMore'] and first['items'] == [dict(peerId=peer, unreadCount=0, latest=rows[0])],
+          'new conversation or sender unread')
+    second = post('/chat/conversations', dict(before=first['nextCursor'], limit=1), a)
+    check(not second['hasMore'] and len(second['items']) == 1
+          and second['items'][0]['peerId'] == ids[1], 'duplicate peer on older page')
+    check(post('/chat/history', dict(peerId=ids[1], before=0), other)['items'] == [],
+          'unrelated private history')
+    print('PASS conversation previews, unread counts, backward pagination and privacy', flush=True)
     print('PASS private timestamps, room exclusion, cursor, read, offline and isolation', flush=True)
