@@ -73,3 +73,11 @@ func TestWalletAndLobbyBalance(t *testing.T) {
 		request(path, `{"gold":1000}`, 400)
 	}
 }
+
+func (assetServer) ListCosmetics(_ context.Context, r *pb.CosmeticRequest) (*pb.CosmeticResponse, error) {
+	res := &pb.CosmeticResponse{PlayerId: r.PlayerId}
+	if r.PlayerId == "234567890123" {
+		res.Items = []*pb.Cosmetic{{Kind: "card", CosmeticId: 2}}
+	}
+	return res, nil
+}

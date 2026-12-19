@@ -7,6 +7,7 @@ option java_multiple_files = true;
 option java_package = "com.example.userdata.grpc";
 
 service AssetService {
+  rpc ListCosmetics(CosmeticRequest) returns (CosmeticResponse) {}
   rpc ListInventory(InventoryRequest) returns (InventoryResponse) {}
   rpc GetBalance(BalanceRequest) returns (BalanceResponse) {}
 }
@@ -39,4 +40,18 @@ message InventoryItem {
 message InventoryResponse {
   string player_id = 1;
   repeated InventoryItem items = 2;
+}
+
+message CosmeticRequest {
+  string player_id = 1;
+}
+
+message Cosmetic {
+  string kind = 1;
+  int32 cosmetic_id = 2;
+}
+
+message CosmeticResponse {
+  string player_id = 1;
+  repeated Cosmetic items = 2;
 }

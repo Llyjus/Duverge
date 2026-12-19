@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import chat_case
+import cosmetic_case
 import match_e2e as api
 from match_e2e import check, compose, post, send, receive
 
@@ -31,6 +32,7 @@ def lobby(stack):
         receive(conn, 'response')
         clients.append(conn)
     a, b = tokens
+    cosmetic_case.run(tokens, ids)
     check(ids[0] != ids[1], 'public ID collision')
     check(post('/friends/apply', dict(targetId=ids[1]), a)['success'], 'apply')
     check(post('/friends/respond', dict(targetId=ids[0], accept=True), b)['success'], 'accept')

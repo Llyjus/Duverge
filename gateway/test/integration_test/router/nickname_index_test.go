@@ -50,7 +50,8 @@ func TestNicknameIndexFollowsProfileChanges(t *testing.T) {
 		check("a🌙", account, true)
 		check("hidden", account, false)
 	}
-	post("alice", `{"save":true,"nickname":"ignored","card":2}`, 200)
+	post("alice", `{"save":true,"nickname":"ignored","card":2}`, 503)
+	post("alice", `{"save":true,"nickname":"ignored","card":0}`, 200)
 	post("alice", `{"saveBio":true,"nickname":"   "}`, 400)
 	check("ignored", "alice", false)
 	check("nov", "alice", true)

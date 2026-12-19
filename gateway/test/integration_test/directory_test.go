@@ -34,7 +34,10 @@ func (directoryServer) GetPlayerProgress(_ context.Context, r *pb.PlayerProgress
 }
 
 func TestDirectoryVisibilityAndSearch(t *testing.T) {
-	addr := startGRPCServer(t, func(s *grpc.Server) { pb.RegisterUserDataServiceServer(s, directoryServer{}) })
+	addr := startGRPCServer(t, func(s *grpc.Server) {
+		pb.RegisterUserDataServiceServer(s, directoryServer{})
+		pb.RegisterAssetServiceServer(s, assetServer{})
+	})
 	c, err := userdata.NewClient(addr)
 	if err != nil {
 		t.Fatal(err)

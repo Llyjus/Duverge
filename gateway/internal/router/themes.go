@@ -2,6 +2,7 @@ package router
 
 import (
 	"encoding/json"
+	"gateway/internal/client/userdata"
 	"gateway/internal/middleware"
 	"github.com/redis/go-redis/v9"
 	"io"
@@ -11,8 +12,10 @@ import (
 	"unicode/utf16"
 )
 
-const themePrefix = "profile:theme:v1:"
-const portraitPrefix = "profile:portrait:v1:"
+// V1 allowed arbitrary selections. Only V2 selections passed the unlock check.
+// Keep legacy keys untouched for audit and preserve the separate biography.
+const themePrefix = "profile:theme:v2:"
+const portraitPrefix = "profile:portrait:v2:"
 const bioPrefix = "profile:bio:v1:"
 
 // Public profile fields only. The writer is always taken from the authenticated session.
@@ -50,7 +53,7 @@ func validProfileText(text string, limit int) bool {
 	return true
 }
 
-func themes(db *redis.Client) http.HandlerFunc {
+func themes(db *redis.Client, users *userdata.Client) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			w.WriteHeader(http.StatusMethodNotAllowed)
@@ -96,6 +99,18 @@ func themes(db *redis.Client) http.HandlerFunc {
 		if db == nil {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
+		}
+		// Check all requested changes before writing any profile field.
+		if input.Save && (input.Card != 0 || input.Home != 0) || input.SavePortrait && (input.Portrait != 0 || input.Frame != 0) {
+			owned, ok := ownedCosmetics(w, r, users)
+			if !ok {
+				return
+			}
+			if input.Save && (!owned.allows("card", input.Card) || !owned.allows("home", input.Home)) ||
+				input.SavePortrait && (!owned.allows("portrait", input.Portrait) || !owned.allows("frame", input.Frame)) {
+				http.Error(w, "Cosmetic locked", http.StatusForbidden)
+				return
+			}
 		}
 		writes := make(map[string]any)
 		if input.Save {

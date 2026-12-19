@@ -19,6 +19,7 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
+	AssetService_ListCosmetics_FullMethodName = "/user_info.AssetService/ListCosmetics"
 	AssetService_ListInventory_FullMethodName = "/user_info.AssetService/ListInventory"
 	AssetService_GetBalance_FullMethodName    = "/user_info.AssetService/GetBalance"
 )
@@ -27,6 +28,7 @@ const (
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 type AssetServiceClient interface {
+	ListCosmetics(ctx context.Context, in *CosmeticRequest, opts ...grpc.CallOption) (*CosmeticResponse, error)
 	ListInventory(ctx context.Context, in *InventoryRequest, opts ...grpc.CallOption) (*InventoryResponse, error)
 	GetBalance(ctx context.Context, in *BalanceRequest, opts ...grpc.CallOption) (*BalanceResponse, error)
 }
@@ -37,6 +39,16 @@ type assetServiceClient struct {
 
 func NewAssetServiceClient(cc grpc.ClientConnInterface) AssetServiceClient {
 	return &assetServiceClient{cc}
+}
+
+func (c *assetServiceClient) ListCosmetics(ctx context.Context, in *CosmeticRequest, opts ...grpc.CallOption) (*CosmeticResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CosmeticResponse)
+	err := c.cc.Invoke(ctx, AssetService_ListCosmetics_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (c *assetServiceClient) ListInventory(ctx context.Context, in *InventoryRequest, opts ...grpc.CallOption) (*InventoryResponse, error) {
@@ -63,6 +75,7 @@ func (c *assetServiceClient) GetBalance(ctx context.Context, in *BalanceRequest,
 // All implementations must embed UnimplementedAssetServiceServer
 // for forward compatibility.
 type AssetServiceServer interface {
+	ListCosmetics(context.Context, *CosmeticRequest) (*CosmeticResponse, error)
 	ListInventory(context.Context, *InventoryRequest) (*InventoryResponse, error)
 	GetBalance(context.Context, *BalanceRequest) (*BalanceResponse, error)
 	mustEmbedUnimplementedAssetServiceServer()
@@ -75,6 +88,9 @@ type AssetServiceServer interface {
 // pointer dereference when methods are called.
 type UnimplementedAssetServiceServer struct{}
 
+func (UnimplementedAssetServiceServer) ListCosmetics(context.Context, *CosmeticRequest) (*CosmeticResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListCosmetics not implemented")
+}
 func (UnimplementedAssetServiceServer) ListInventory(context.Context, *InventoryRequest) (*InventoryResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListInventory not implemented")
 }
@@ -100,6 +116,24 @@ func RegisterAssetServiceServer(s grpc.ServiceRegistrar, srv AssetServiceServer)
 		t.testEmbeddedByValue()
 	}
 	s.RegisterService(&AssetService_ServiceDesc, srv)
+}
+
+func _AssetService_ListCosmetics_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CosmeticRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AssetServiceServer).ListCosmetics(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AssetService_ListCosmetics_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AssetServiceServer).ListCosmetics(ctx, req.(*CosmeticRequest))
+	}
+	return interceptor(ctx, in, info, handler)
 }
 
 func _AssetService_ListInventory_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
@@ -145,6 +179,10 @@ var AssetService_ServiceDesc = grpc.ServiceDesc{
 	ServiceName: "user_info.AssetService",
 	HandlerType: (*AssetServiceServer)(nil),
 	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "ListCosmetics",
+			Handler:    _AssetService_ListCosmetics_Handler,
+		},
 		{
 			MethodName: "ListInventory",
 			Handler:    _AssetService_ListInventory_Handler,

@@ -40,3 +40,17 @@ func (c *Client) ListInventory(ctx context.Context, id string, offset, limit int
 	}
 	return res.Items, nil
 }
+
+func (c *Client) ListCosmetics(ctx context.Context, id string) ([]*gen.Cosmetic, error) {
+	req := &gen.CosmeticRequest{PlayerId: id}
+	res, err := retry.Do(ctx, c.retryPolicy, func(ctx context.Context) (*gen.CosmeticResponse, error) {
+		return gen.NewAssetServiceClient(c.conn).ListCosmetics(ctx, req)
+	})
+	if err != nil {
+		return nil, errors.MapDependencyError(err)
+	}
+	if res.GetPlayerId() != id {
+		return nil, fmt.Errorf("invalid cosmetic owner")
+	}
+	return res.Items, nil
+}

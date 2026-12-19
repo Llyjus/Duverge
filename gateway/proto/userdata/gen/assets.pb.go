@@ -321,6 +321,154 @@ func (x *InventoryResponse) GetItems() []*InventoryItem {
 	return nil
 }
 
+type CosmeticRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	PlayerId      string                 `protobuf:"bytes,1,opt,name=player_id,json=playerId,proto3" json:"player_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CosmeticRequest) Reset() {
+	*x = CosmeticRequest{}
+	mi := &file_proto_user_info_assets_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CosmeticRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CosmeticRequest) ProtoMessage() {}
+
+func (x *CosmeticRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_user_info_assets_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CosmeticRequest.ProtoReflect.Descriptor instead.
+func (*CosmeticRequest) Descriptor() ([]byte, []int) {
+	return file_proto_user_info_assets_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *CosmeticRequest) GetPlayerId() string {
+	if x != nil {
+		return x.PlayerId
+	}
+	return ""
+}
+
+type Cosmetic struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Kind          string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
+	CosmeticId    int32                  `protobuf:"varint,2,opt,name=cosmetic_id,json=cosmeticId,proto3" json:"cosmetic_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Cosmetic) Reset() {
+	*x = Cosmetic{}
+	mi := &file_proto_user_info_assets_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Cosmetic) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Cosmetic) ProtoMessage() {}
+
+func (x *Cosmetic) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_user_info_assets_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Cosmetic.ProtoReflect.Descriptor instead.
+func (*Cosmetic) Descriptor() ([]byte, []int) {
+	return file_proto_user_info_assets_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *Cosmetic) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *Cosmetic) GetCosmeticId() int32 {
+	if x != nil {
+		return x.CosmeticId
+	}
+	return 0
+}
+
+type CosmeticResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	PlayerId      string                 `protobuf:"bytes,1,opt,name=player_id,json=playerId,proto3" json:"player_id,omitempty"`
+	Items         []*Cosmetic            `protobuf:"bytes,2,rep,name=items,proto3" json:"items,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CosmeticResponse) Reset() {
+	*x = CosmeticResponse{}
+	mi := &file_proto_user_info_assets_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CosmeticResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CosmeticResponse) ProtoMessage() {}
+
+func (x *CosmeticResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_user_info_assets_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CosmeticResponse.ProtoReflect.Descriptor instead.
+func (*CosmeticResponse) Descriptor() ([]byte, []int) {
+	return file_proto_user_info_assets_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *CosmeticResponse) GetPlayerId() string {
+	if x != nil {
+		return x.PlayerId
+	}
+	return ""
+}
+
+func (x *CosmeticResponse) GetItems() []*Cosmetic {
+	if x != nil {
+		return x.Items
+	}
+	return nil
+}
+
 var File_proto_user_info_assets_proto protoreflect.FileDescriptor
 
 const file_proto_user_info_assets_proto_rawDesc = "" +
@@ -345,8 +493,18 @@ const file_proto_user_info_assets_proto_rawDesc = "" +
 	"\x06rarity\x18\x06 \x01(\x05R\x06rarity\"`\n" +
 	"\x11InventoryResponse\x12\x1b\n" +
 	"\tplayer_id\x18\x01 \x01(\tR\bplayerId\x12.\n" +
-	"\x05items\x18\x02 \x03(\v2\x18.user_info.InventoryItemR\x05items2\xa3\x01\n" +
-	"\fAssetService\x12L\n" +
+	"\x05items\x18\x02 \x03(\v2\x18.user_info.InventoryItemR\x05items\".\n" +
+	"\x0fCosmeticRequest\x12\x1b\n" +
+	"\tplayer_id\x18\x01 \x01(\tR\bplayerId\"?\n" +
+	"\bCosmetic\x12\x12\n" +
+	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x1f\n" +
+	"\vcosmetic_id\x18\x02 \x01(\x05R\n" +
+	"cosmeticId\"Z\n" +
+	"\x10CosmeticResponse\x12\x1b\n" +
+	"\tplayer_id\x18\x01 \x01(\tR\bplayerId\x12)\n" +
+	"\x05items\x18\x02 \x03(\v2\x13.user_info.CosmeticR\x05items2\xef\x01\n" +
+	"\fAssetService\x12J\n" +
+	"\rListCosmetics\x12\x1a.user_info.CosmeticRequest\x1a\x1b.user_info.CosmeticResponse\"\x00\x12L\n" +
 	"\rListInventory\x12\x1b.user_info.InventoryRequest\x1a\x1c.user_info.InventoryResponse\"\x00\x12E\n" +
 	"\n" +
 	"GetBalance\x12\x19.user_info.BalanceRequest\x1a\x1a.user_info.BalanceResponse\"\x00B9\n" +
@@ -364,25 +522,31 @@ func file_proto_user_info_assets_proto_rawDescGZIP() []byte {
 	return file_proto_user_info_assets_proto_rawDescData
 }
 
-var file_proto_user_info_assets_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
+var file_proto_user_info_assets_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
 var file_proto_user_info_assets_proto_goTypes = []any{
 	(*BalanceRequest)(nil),    // 0: user_info.BalanceRequest
 	(*BalanceResponse)(nil),   // 1: user_info.BalanceResponse
 	(*InventoryRequest)(nil),  // 2: user_info.InventoryRequest
 	(*InventoryItem)(nil),     // 3: user_info.InventoryItem
 	(*InventoryResponse)(nil), // 4: user_info.InventoryResponse
+	(*CosmeticRequest)(nil),   // 5: user_info.CosmeticRequest
+	(*Cosmetic)(nil),          // 6: user_info.Cosmetic
+	(*CosmeticResponse)(nil),  // 7: user_info.CosmeticResponse
 }
 var file_proto_user_info_assets_proto_depIdxs = []int32{
 	3, // 0: user_info.InventoryResponse.items:type_name -> user_info.InventoryItem
-	2, // 1: user_info.AssetService.ListInventory:input_type -> user_info.InventoryRequest
-	0, // 2: user_info.AssetService.GetBalance:input_type -> user_info.BalanceRequest
-	4, // 3: user_info.AssetService.ListInventory:output_type -> user_info.InventoryResponse
-	1, // 4: user_info.AssetService.GetBalance:output_type -> user_info.BalanceResponse
-	3, // [3:5] is the sub-list for method output_type
-	1, // [1:3] is the sub-list for method input_type
-	1, // [1:1] is the sub-list for extension type_name
-	1, // [1:1] is the sub-list for extension extendee
-	0, // [0:1] is the sub-list for field type_name
+	6, // 1: user_info.CosmeticResponse.items:type_name -> user_info.Cosmetic
+	5, // 2: user_info.AssetService.ListCosmetics:input_type -> user_info.CosmeticRequest
+	2, // 3: user_info.AssetService.ListInventory:input_type -> user_info.InventoryRequest
+	0, // 4: user_info.AssetService.GetBalance:input_type -> user_info.BalanceRequest
+	7, // 5: user_info.AssetService.ListCosmetics:output_type -> user_info.CosmeticResponse
+	4, // 6: user_info.AssetService.ListInventory:output_type -> user_info.InventoryResponse
+	1, // 7: user_info.AssetService.GetBalance:output_type -> user_info.BalanceResponse
+	5, // [5:8] is the sub-list for method output_type
+	2, // [2:5] is the sub-list for method input_type
+	2, // [2:2] is the sub-list for extension type_name
+	2, // [2:2] is the sub-list for extension extendee
+	0, // [0:2] is the sub-list for field type_name
 }
 
 func init() { file_proto_user_info_assets_proto_init() }
@@ -396,7 +560,7 @@ func file_proto_user_info_assets_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_user_info_assets_proto_rawDesc), len(file_proto_user_info_assets_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   5,
+			NumMessages:   8,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

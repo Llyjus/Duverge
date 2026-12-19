@@ -52,6 +52,7 @@ func NewHTTPRouter(userDataClient *userdata.Client,
 	for _, action := range []string{"read", "claim", "delete-read"} {
 		RegisterRoute(mux, "/mail/"+action, middleware.JWT(tokens, mailChange(userDataClient, sessions, action)), policy)
 	}
+	RegisterRoute(mux, "/inventory/cosmetics", middleware.JWT(tokens, cosmeticList(userDataClient)), policy)
 	RegisterRoute(mux, "/inventory/list", middleware.JWT(tokens, inventoryList(userDataClient)), policy)
 	RegisterRoute(mux, "/wallet/balance", middleware.JWT(tokens, walletBalance(userDataClient)), policy)
 	RegisterRoute(mux, "/friends/presence", middleware.JWT(tokens, friendList(userDataClient, redisClient, "presence")), policy)
@@ -69,7 +70,7 @@ func NewHTTPRouter(userDataClient *userdata.Client,
 
 	RegisterRoute(mux, "/login_session", middleware.JWTWithLegacyBodyToken(tokens, sessionLogin.NewHandler()), policy)
 
-	RegisterRoute(mux, "/profile/themes", middleware.JWT(tokens, themes(redisClient)), policy)
+	RegisterRoute(mux, "/profile/themes", middleware.JWT(tokens, themes(redisClient, userDataClient)), policy)
 	RegisterRoute(mux, "/profile/squads", middleware.JWT(tokens, squads(redisClient)), policy)
 
 	// createRoom
