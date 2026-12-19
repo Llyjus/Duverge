@@ -119,6 +119,9 @@ func (i *GameInstance) changeLife(user string, next life, at time.Time) error {
 				return err
 			}
 		} else {
+			if err := i.cancelRecoveredAuction(user, at); err != nil {
+				return err
+			}
 			s.RemoveMultiplier(exploration.FamineSource)
 		}
 		i.private.Exploration[user] = s

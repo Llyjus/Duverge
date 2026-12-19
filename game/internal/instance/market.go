@@ -76,6 +76,9 @@ func (i *GameInstance) credit(user string, b trade.Bundle, at time.Time) error {
 
 func (i *GameInstance) editMarket(user, kind string, a trade.Action, at time.Time) error {
 	m := &i.private.Market
+	if kind == "auctionCreate" || kind == "auctionBid" || kind == "auctionCancel" {
+		return i.editAuction(user, kind, a, at)
+	}
 	if kind == "tradeCreate" {
 		if !i.canChat(user, a.Target) || !a.Give.Valid(false) || !a.Want.Valid(true) {
 			return ErrInvalidState
@@ -138,6 +141,11 @@ func (i *GameInstance) finishOffer(e eventqueue.Event, status string, at time.Ti
 }
 func (i *GameInstance) refundOffer(e eventqueue.Event, status string, at time.Time) error {
 	o := i.private.Market.Offers[e.ID]
+	if o.Bidder != "" {
+		if err := i.credit(o.Bidder, foodLot(o.Price), at); err != nil {
+			return err
+		}
+	}
 	if err := i.credit(o.Owner, o.Give, at); err != nil {
 		return err
 	}
@@ -155,11 +163,15 @@ func (i *GameInstance) marketDue() time.Time {
 }
 func (i *GameInstance) advanceMarket(at time.Time) error {
 	m := &i.private.Market
-	for _, e := range m.Queue.Advance(at) {
-		if err := i.refundOffer(e, "expired", at); err != nil {
+	for _, e := range m.Queue.Clone().Events {
+		if e.Deadline.IsZero() || e.Deadline.After(at) {
+			continue
+		}
+		if err := i.expireOffer(e, at); err != nil {
 			return err
 		}
 	}
+	m.Queue.Advance(at)
 	due := i.marketDue()
 	if t, ok := i.tasks.Get(marketTask); ok {
 		if t.Due.Equal(due) {
@@ -181,11 +193,27 @@ func (i *GameInstance) releaseMarket(user string, eliminated bool, at time.Time)
 	}
 	for _, e := range m.Queue.Clone().Events {
 		o := m.Offers[e.ID]
+		if o.Bidder == user {
+			if err := i.withdrawBid(e, at); err != nil {
+				return err
+			}
+		}
 		if e.Owner == user || eliminated && o.Target == user {
 			if err := i.refundOffer(e, "cancelled", at); err != nil {
 				return err
 			}
 		}
+	}
+	if eliminated {
+		for _, e := range m.Queue.DropParticipant(user) {
+			if err := i.refundOffer(e, "cancelled", at); err != nil {
+				return err
+			}
+		}
+	}
+	// Let the scheduler settle other battles at this same deadline first.
+	if due := i.marketDue(); !due.IsZero() && !due.After(at) {
+		return nil
 	}
 	return i.advanceMarket(at)
 }
@@ -206,7 +234,13 @@ func (i *GameInstance) restoreMarket(expected map[string]bool) error {
 		if o.Owner != e.Owner || !o.Give.Valid(false) || !o.Want.Valid(true) {
 			return ErrInvalidState
 		}
-		if e.Kind != eventqueue.Directed || e.Participants[0] != o.Owner || e.Participants[1] != o.Target || !i.activePair(o.Owner, o.Target) {
+		if e.Kind == eventqueue.Auction {
+			if !i.validateAuction(e, o) {
+				return ErrInvalidState
+			}
+			continue
+		}
+		if o.Price != 0 || o.Bidder != "" || e.Kind != eventqueue.Directed || e.Participants[0] != o.Owner || e.Participants[1] != o.Target || !i.activePair(o.Owner, o.Target) {
 			return ErrInvalidState
 		}
 		if _, ok := i.private.Contacts.Find(o.Owner, o.Target); !ok {

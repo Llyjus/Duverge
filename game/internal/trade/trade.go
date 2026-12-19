@@ -6,6 +6,7 @@ import (
 	"game/internal/eventqueue"
 	"maps"
 	"slices"
+	"time"
 )
 
 type Bundle struct {
@@ -17,12 +18,17 @@ func (b Bundle) Valid(allowEmpty bool) bool {
 }
 
 type Action struct {
+	Price  int64  `json:"price,omitempty"`
 	ID     string `json:"id,omitempty"`
 	Target string `json:"target,omitempty"`
 	Give   Bundle `json:"give"`
 	Want   Bundle `json:"want"`
 }
 type Offer struct {
+	Bidder        string
+	Price         int64
+	Round         uint64
+	BidAt         time.Time
 	Owner, Target string
 	Give, Want    Bundle
 }
