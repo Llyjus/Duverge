@@ -1,0 +1,21 @@
+syntax = "proto3";
+
+package user_info;
+
+option go_package = "gateway/proto/userdata/gen";
+option java_multiple_files = true;
+option java_package = "com.example.userdata.grpc";
+
+service AssetService {
+  rpc GetBalance(BalanceRequest) returns (BalanceResponse) {}
+}
+
+message BalanceRequest {
+  string player_id = 1;
+}
+
+message BalanceResponse {
+  string player_id = 1;
+  int64 gold = 2;
+  int64 ore = 3;
+}

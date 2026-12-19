@@ -74,7 +74,7 @@ func TestLobbyMeLoginAndRefresh(t *testing.T) {
 		post("/lobby/me", `{"playerId":"999999999999"}`, token, 400)
 		post("/lobby/me", `{}{}`, token, 400)
 		p := post("/lobby/me", "{}", token, 200)
-		if len(p) != 8 || p["playerId"] != "123456789012" || p["level"] != 4.0 || p["experience"] != 12.0 ||
+		if len(p) != 10 || p["gold"] != nil || p["ore"] != nil || p["playerId"] != "123456789012" || p["level"] != 4.0 || p["experience"] != 12.0 ||
 			p["rankedPoints"] != 3000.0 || p["soloLeaguePoints"] != 15.0 || p["duoLeaguePoints"] != 21.0 ||
 			p["rankedPosition"] != nil || p["experienceToNextLevel"] != nil {
 			t.Fatalf("profile mismatch: %v", p)

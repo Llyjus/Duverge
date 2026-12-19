@@ -11,6 +11,8 @@ import (
 )
 
 type lobbyProfile struct {
+	Gold                  *int64 `json:"gold"`
+	Ore                   *int64 `json:"ore"`
 	PlayerID              string `json:"playerId"`
 	Level                 int32  `json:"level"`
 	Experience            int32  `json:"experience"`
@@ -67,11 +69,37 @@ func lobbyMe(users *userdata.Client) http.HandlerFunc {
 			playerError(w, err)
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Cache-Control", "no-store")
-		_ = json.NewEncoder(w).Encode(lobbyProfile{
+		profile := lobbyProfile{
 			PlayerID: id, Level: p.Level, Experience: p.Experience, ExperienceToNextLevel: p.ExperienceToNextLevel,
 			RankedPoints: p.RankedPoints, RankedPosition: p.RankedPosition, SoloLeaguePoints: p.SoloLeaguePoints, DuoLeaguePoints: p.DuoLeaguePoints,
-		})
+		}
+		// Keep the lobby available during wallet outages. Unknown balances are never shown as zero.
+		if balance, err := users.GetBalance(r.Context(), id); err == nil {
+			profile.Gold = &balance.Gold
+			profile.Ore = &balance.Ore
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		_ = json.NewEncoder(w).Encode(profile)
+	}
+}
+
+func walletBalance(users *userdata.Client) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var input struct{}
+		if !decodePost(w, r, &input) {
+			return
+		}
+		id, ok := currentPlayer(w, r, users)
+		if !ok {
+			return
+		}
+		balance, err := users.GetBalance(r.Context(), id)
+		if err != nil {
+			playerError(w, err)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]int64{"gold": balance.Gold, "ore": balance.Ore})
 	}
 }
