@@ -4,6 +4,7 @@ import (
 	"game/internal/instance"
 	"game/internal/production"
 	"game/internal/technology"
+	"game/internal/trade"
 	pb "game/proto/gateway/gen"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -47,6 +48,12 @@ func (h *GameHandler) player(s *GatewayStream, m *pb.GatewayMessage) error {
 		if err == nil {
 			if a.ActionType == "contactChat" {
 				err = h.contactChat(s, i, a)
+			} else if trade.IsAction(a.ActionType) {
+				var command trade.Action
+				command, err = trade.ParseAction(a.ActionType, a.Payload)
+				if err == nil {
+					update, err = i.TradeAction(s.gatewayID, a.UserId, a.Sequence, a.ActionType, command)
+				}
 			} else if a.ActionType == "spectate" || a.ActionType == "stopSpectating" {
 				update, err = i.Spectate(s.gatewayID, a.UserId, a.Sequence, a.ActionType, a.Payload)
 			} else if a.ActionType == "attackBase" {

@@ -194,6 +194,31 @@ def play(stack, recovery=False, memory_crash=False, recruitment=False):
                 check(not notice['success'] and notice['data']['error_code'] == 'FORBIDDEN', notice)
                 break
         print('PASS no pre-contact private chat or in-game room broadcast', flush=True)
+        for action, payload in [('tradeCreate', dict(target=names[1], give=dict(military=['1']))),
+                                ('auctionCreate', dict(give=dict(military=['1']))),
+                                ('systemSell', dict(give=dict(military=['1'])))]:
+            send(clients[0], 'game', type='playerAction', instance_id=match, room_id=room,
+                 action_type=action, sequence=2, payload=payload)
+            pending = {'actionResponse'}
+            if action == 'systemSell':
+                pending.update(['tradeResult', 'privateStateUpdate'])
+            while pending:
+                data = read_frame(clients[0])['data']
+                kind = data['type']
+                if kind not in pending:
+                    continue
+                if kind == 'actionResponse':
+                    check(data['accepted'] == (action == 'systemSell'), data)
+                elif kind == 'tradeResult':
+                    result = data['state']['results'][-1]
+                    check(result['price'] == 10 and result['status'] == 'sold', result)
+                else:
+                    view = data['state']['view']
+                    if view['population']['military'] != 0:
+                        continue
+                    check(view['resources']['food'] == 160, view)
+                pending.remove(kind)
+        print('PASS blocked pre-contact offers and non-famine auctions, military sale credited 10 food', flush=True)
         print('PASS four authenticated users, frozen teams, no early vision or spectating', flush=True)
         return
     chat = dict(room_id=room, type='text', content='hello')

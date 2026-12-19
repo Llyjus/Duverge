@@ -23,6 +23,12 @@ func TestPhase7B3ContactRouting(t *testing.T) {
 	testPersonalRouting(t, "contactUpdate")
 }
 
+func TestTradeRouting(t *testing.T) {
+	for _, topic := range []string{"tradeUpdate", "tradeResult"} {
+		t.Run(topic, func(t *testing.T) { testPersonalRouting(t, topic) })
+	}
+}
+
 func testPersonalRouting(t *testing.T, topic string) {
 	m := connection.NewConnectionManager()
 	c := &gameclient.Client{}
@@ -32,12 +38,17 @@ func testPersonalRouting(t *testing.T, topic string) {
 	legacy := openViewSocket(t, m, "legacy", false)
 	update := func(user string, rev int) *pb.Broadcast {
 		extra := ""
-		if topic == "contactUpdate" {
+		switch topic {
+		case "tradeUpdate":
+			extra = `,"offers":[]`
+		case "tradeResult":
+			extra = `,"results":[{"id":"1"}]`
+		case "contactUpdate":
 			extra = `,"contacts":[{"user_id":"c","cause":"ability","discovered_by_me":true,"teammate":false,"x":0,"y":-1,"at_unix_ms":12}]`
 		}
 		return &pb.Broadcast{InstanceId: "m", Topic: topic, TargetUserIds: []string{user}, Payload: []byte(fmt.Sprintf(`{"viewer_id":%q,"revision":%d%s}`, user, rev, extra))}
 	}
-	if topic == "contactUpdate" {
+	if topic == "contactUpdate" || topic == "tradeUpdate" || topic == "tradeResult" {
 		c.OnBroadcast(update("a", 10))
 		a.empty(t)
 		a.session.AuthStatus = true
@@ -100,4 +111,18 @@ func testPersonalRouting(t *testing.T, topic string) {
 		t.Fatal("join")
 	}
 	a.empty(t)
+}
+
+func TestTradeIndependentRevisions(t *testing.T) {
+	m := connection.NewConnectionManager()
+	c := &gameclient.Client{}
+	tcpgame.Bind(m, nil, c)
+	a := openViewSocket(t, m, "a", true)
+	a.session.AuthStatus = true
+	for _, tc := range []struct{ topic, field string }{{"tradeUpdate", "offers"}, {"tradeResult", "results"}} {
+		c.OnBroadcast(&pb.Broadcast{InstanceId: "m", Topic: tc.topic, TargetUserIds: []string{"a"}, Payload: []byte(fmt.Sprintf(`{"viewer_id":"a","revision":1,"%s":[{"id":"1"}]}`, tc.field))})
+		if !bytes.Contains(a.read(t), []byte(tc.topic)) {
+			t.Fatal(tc.topic)
+		}
+	}
 }

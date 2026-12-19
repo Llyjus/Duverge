@@ -31,6 +31,8 @@ type Session struct {
 	survivalRevision           uint64
 	productionRevision         uint64
 	contactsRevision           uint64
+	tradeRevision              uint64
+	tradeResultRevision        uint64
 	spectatorRevision          uint64
 	claimRevision              uint64
 	mapRevision                uint64
@@ -104,6 +106,8 @@ func (s *Session) QueueJoin(body []byte, instance string, private bool) {
 	s.survivalRevision = 0
 	s.productionRevision = 0
 	s.contactsRevision = 0
+	s.tradeRevision = 0
+	s.tradeResultRevision = 0
 	s.spectatorRevision = 0
 	s.claimRevision = 0
 	s.viewRevisions = nil
@@ -194,6 +198,14 @@ func (s *Session) QueueProduction(instance string, revision uint64, frames [][]b
 
 func (s *Session) QueueContacts(instance string, revision uint64, frames [][]byte) {
 	s.queuePersonal(instance, revision, frames, &s.contactsRevision)
+}
+
+func (s *Session) QueueTrade(instance string, revision uint64, frames [][]byte) {
+	s.queuePersonal(instance, revision, frames, &s.tradeRevision)
+}
+
+func (s *Session) QueueTradeResult(instance string, revision uint64, frames [][]byte) {
+	s.queuePersonal(instance, revision, frames, &s.tradeResultRevision)
 }
 
 func (s *Session) QueueSpectator(instance string, revision uint64, frames [][]byte) {

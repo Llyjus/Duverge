@@ -73,7 +73,7 @@ func (i *GameInstance) checkSiege(a, b string) error {
 		return ErrInvalidState
 	}
 	for _, c := range i.gameplay[a].Roster() {
-		if c.Template.Profession == character.Military && c.Status == character.Idle && !i.battleLocked(c.ID) {
+		if c.Template.Profession == character.Military && c.Status == character.Idle && !i.battleLocked(c.ID) && !i.offered(c.ID) {
 			return nil
 		}
 	}

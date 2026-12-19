@@ -6,6 +6,7 @@ import (
 	"game/internal/character"
 	"game/internal/player"
 	"game/internal/recruitment"
+	"game/internal/trade"
 	"game/internal/visibility"
 	"strings"
 	"time"
@@ -63,6 +64,12 @@ func (i *GameInstance) viewLocked(viewer, target string, now time.Time) View {
 	i.foodFields(target, allowed, fields)
 	if viewer == target {
 		i.battleFields(viewer, fields)
+		if offers := i.offerViews(viewer); len(offers) > 0 {
+			fields["offers"] = offers
+		}
+		if results := i.private.Market.History[viewer]; len(results) > 0 {
+			fields["trade_results"] = append([]trade.Result(nil), results...)
+		}
 		if contacts := i.contactViews(viewer); len(contacts) > 0 {
 			fields["contacts"] = contacts
 		}
@@ -179,6 +186,7 @@ func (i *GameInstance) publish(d *dispatch) {
 	}
 	sent := map[pair]fingerprint{}
 	spectators := map[string][2]uint64{}
+	sentMarkets := map[[2]string]marketFingerprint{}
 	sentContacts := map[string][2]uint64{}
 	sentMaps := map[string]sentMap{}
 	sentProduction := map[string]productionKey{}
@@ -204,6 +212,7 @@ func (i *GameInstance) publish(d *dispatch) {
 		for _, viewer := range viewers {
 			i.publishSpectator(d, viewer, spectators)
 			i.publishContacts(d, viewer, sentContacts)
+			i.publishMarket(d, viewer, sentMarkets)
 			i.mu.RLock()
 			dead := i.gameplay[viewer].Status() == player.Eliminated
 			i.mu.RUnlock()

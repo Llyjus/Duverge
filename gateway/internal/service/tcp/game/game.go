@@ -47,7 +47,7 @@ func Bind(manager *connection.ConnectionManager, store *redis.Client, client *ga
 		case "gameSettlement":
 			deliverSettlement(manager, b)
 			return
-		case "explorationUpdate", "survivalUpdate", "productionUpdate", "contactUpdate", "spectatorUpdate", "resourceClaimed":
+		case "explorationUpdate", "survivalUpdate", "productionUpdate", "contactUpdate", "tradeUpdate", "tradeResult", "spectatorUpdate", "resourceClaimed":
 			deliverPersonal(manager, b)
 			return
 		case "mapSnapshot", "mapUpdate", "fogUpdate":

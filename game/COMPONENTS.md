@@ -313,7 +313,7 @@ checkpoint 模式恢复科技记录并校验玩家、等级、材料、佐合物
 HasContact 表示本局内的双向接触，IsTeammate 表示双打固定队伍。两者独立。实际侦查基地、看到正在工作的作物或矿点、在已侦查区域开始生产、资源争夺均可建立首次接触。EstablishContact 为受信任的特殊能力预留。仅发现地块和队友共享地图不会传递接触关系。首次接触保留发现者、对方、原因、位置和时间，迷雾、撤工或战斗不会清除。没有额外外交状态。
 
 ### 7B-2 交互权限
-存活且已接触的双方可私聊、定向交易，正在交战也不改变接触关系。队友始终禁止互攻和资源争夺。淘汰保留历史并关闭交互权限。CanTrade、TradeRecipients 和 CanTradeWithRule 为 7C 提供校验，TradeException 只允许受信任规则为特定交易豁免接触，不能开放聊天或越过存活校验。尚未实现交易转账。
+存活且已接触的双方可私聊、定向交易，正在交战也不改变接触关系。队友始终禁止互攻和资源争夺。淘汰保留历史并关闭交互权限。CanTrade、TradeRecipients 和 CanTradeWithRule 为 7C 提供校验，TradeException 只允许受信任规则为特定交易豁免接触，不能开放聊天或越过存活校验。转账规则见 7C。
 
 局内沿用 TCP chat 的 private 消息，data 使用 to、type、content。Gateway 检查登录会话与当前对局，Game 校验双方身份与接触后仅向接收方的 Gateway 投递。聊天不消耗玩法操作序号。进行中关闭房间广播以避免绕过接触，等待房间仍可群聊。
 
@@ -336,3 +336,8 @@ checkpoint 恢复会检查成员、重复关系、位置和原因。旧版双打
 
 ### 7C-4 系统回收和军事角色转移
 原矿、精矿、一级至三级核心、魔石分别回收 5、10、100、200、400、500 粮食，军事人口每人 10。系统回收即时执行，不返招募点。锁定期间角色保留在卖方，成交前计算双方已累计粮耗，成交后以买方的新编号加入，保留模板及固有被动，清除原持有人的临时修正。定向交易可按数量请求军事角色，由接受方选择支付的角色。
+
+### 7C-5 交易协议
+通过 Gateway 的 game.playerAction 使用已有操作序号，失败不消耗序号。tradeCreate 发送 target、give 和可选 want。资源 resources 为七项非负整数数组，依次为粮食、原矿、精矿、一级核心、二级核心、三级核心、魔石。give.military 使用本人局内角色序号字符串数组，want.count 表示要求的军事人口数量。tradeAccept 发送 id，需要支付军事角色时附 give.military。tradeReject、tradeCancel、auctionCancel 只传 id。auctionCreate 和 systemSell 只传 give，auctionBid 传 id 和整数 price。
+
+启用 private_updates 后接收 tradeUpdate.offers 与 tradeResult.results（位于 state 中），按 revision 替换各自快照。等待中的事件没有 deadline_unix_ms，拍卖不透露交易双方身份，未出价时最低报价为 1，leading 仅标记本人领先。最近 16 条结果随重连恢复。本人和获准的观战视角还可从私人视图的 offers 与 trade_results 获取快照。

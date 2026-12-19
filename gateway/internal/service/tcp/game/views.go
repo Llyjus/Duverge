@@ -109,6 +109,15 @@ func deliverPersonal(manager *connection.ConnectionManager, b *pb.Broadcast) {
 			return
 		}
 		s.QueueSpectator(b.InstanceId, h.Revision, viewFrames(b, h))
+	case "tradeUpdate", "tradeResult":
+		if !s.AuthStatus || !validTradeUpdate(b.Topic, b.Payload) {
+			return
+		}
+		if b.Topic == "tradeUpdate" {
+			s.QueueTrade(b.InstanceId, h.Revision, viewFrames(b, h))
+		} else {
+			s.QueueTradeResult(b.InstanceId, h.Revision, viewFrames(b, h))
+		}
 	case "contactUpdate":
 		if !s.AuthStatus || !validContactUpdate(b.Payload, user) {
 			return
