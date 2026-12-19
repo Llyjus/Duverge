@@ -103,6 +103,13 @@ func (i *GameInstance) changeLife(user string, next life, at time.Time) error {
 		}
 	}
 	if (old.Shortages != 0) != hungry {
+		if score := i.score(user); score != nil {
+			if hungry {
+				score.HungryAt = at
+			} else {
+				score.endFamine(at)
+			}
+		}
 		s := i.private.Exploration[user].Clone()
 		if hungry {
 			if err := i.withdrawBattles(user); err != nil {

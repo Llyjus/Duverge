@@ -91,6 +91,9 @@ func (i *GameInstance) finishExploration(user string, due time.Time) error {
 	if err := i.setProducer(user, p, character.Working, due); err != nil {
 		return err
 	}
+	if score := i.score(user); score != nil {
+		score.Scouts++
+	}
 	return i.scoutWater(user, p, due)
 }
 

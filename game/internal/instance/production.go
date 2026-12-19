@@ -138,6 +138,9 @@ func (i *GameInstance) collect(user string, at time.Time, undo mineUndo) error {
 		if amount == 0 {
 			continue
 		}
+		if score := i.score(user); score != nil {
+			score.Production[cells[n]-1] += amount
+		}
 		if cells[n] == economy.Food {
 			if err := w.creditFood(amount); err != nil {
 				return err

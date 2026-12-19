@@ -2,6 +2,7 @@ package grpc
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -97,6 +98,11 @@ func (h *CompletionStreams) NotifyGameCompleted(ctx context.Context, completion 
 	if session == nil {
 		return false, ErrNoGatewayStream
 	}
+	if completion.Settlement != "" {
+		if err := h.broadcastSettlement(completion); err != nil {
+			return false, err
+		}
+	}
 	response := make(chan completionAckResult, 1)
 	session.pendingMu.Lock()
 	if _, exists := session.pending[completion.CompletionID]; exists {
@@ -166,3 +172,29 @@ func (s *GatewayStream) Send(message *gamev1.GameMessage) error {
 }
 
 func (s *GatewayStream) close() { s.closeOnce.Do(func() { close(s.done) }) }
+
+// Deliver to every connected gateway before Room releases membership.
+// A retry uses the frozen payload and the same completion ID.
+func (h *CompletionStreams) broadcastSettlement(c instance.Completion) error {
+	var result instance.Settlement
+	if json.Unmarshal([]byte(c.Settlement), &result) != nil || result.ID != c.CompletionID {
+		return errors.New("invalid settlement")
+	}
+	users := make([]string, 0, 4)
+	for _, p := range result.Players {
+		users = append(users, p.User)
+	}
+	h.mu.Lock()
+	streams := make([]*GatewayStream, 0, len(h.streams))
+	for _, s := range h.streams {
+		streams = append(streams, s)
+	}
+	h.mu.Unlock()
+	b := &gamev1.Broadcast{InstanceId: c.InstanceID, TargetUserIds: users, Topic: "gameSettlement", Payload: []byte(c.Settlement)}
+	for _, s := range streams {
+		if err := s.Send(&gamev1.GameMessage{ProtocolVersion: 1, SentAt: timestamppb.Now(), Body: &gamev1.GameMessage_Broadcast{Broadcast: b}}); err != nil {
+			return err
+		}
+	}
+	return nil
+}

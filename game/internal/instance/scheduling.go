@@ -160,7 +160,7 @@ func (i *GameInstance) TaskResult(id string) (TaskResult, bool) {
 const batchLimit = 64
 
 // A zero wake time with complete=false waits for the next command.
-// Only a deadline or restored completion may trigger automatic delivery.
+// A decisive siege, legacy deadline or restored completion triggers delivery.
 func (i *GameInstance) step(replayPending bool) (wake time.Time, complete bool, err error) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
@@ -170,7 +170,7 @@ func (i *GameInstance) stepLocked(replayPending bool, now time.Time) (time.Time,
 	// Before the deadline the explicit caller owns completion retries. Neither
 	// the startup timer nor an old task wake should race that caller. A restored
 	// outbox has no caller, so it must be delivered immediately.
-	if i.state == StateFinishing && !replayPending && (i.deadline.IsZero() || now.Before(i.deadline)) {
+	if i.state == StateFinishing && i.completion.Settlement == "" && !replayPending && (i.deadline.IsZero() || now.Before(i.deadline)) {
 		return i.deadline, false, nil
 	}
 	if i.state != StateRunning || (!i.deadline.IsZero() && !now.Before(i.deadline)) {
@@ -240,6 +240,9 @@ func (i *GameInstance) stepLocked(replayPending bool, now time.Time) (time.Time,
 				return i.deadline, false, err
 			}
 			changed = true
+			if i.winnerTeam() != 0 {
+				break
+			}
 			continue
 		}
 		if strings.HasPrefix(task.ID, consumptionPrefix) {
@@ -326,5 +329,5 @@ func (i *GameInstance) stepLocked(replayPending bool, now time.Time) (time.Time,
 		rollback()
 		return i.deadline, false, err
 	}
-	return now, false, nil
+	return now, i.state == StateFinishing, nil
 }

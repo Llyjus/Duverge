@@ -219,6 +219,7 @@ func (i *GameInstance) resolveBattle(id string, at time.Time) error {
 			return err
 		}
 	}
+	i.recordFight(r)
 	state.Recent = append(slices.Clip(state.Recent), r)
 	if len(state.Recent) > battleHistory {
 		state.Recent = state.Recent[1:]

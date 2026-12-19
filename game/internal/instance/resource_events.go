@@ -141,6 +141,9 @@ func (i *GameInstance) claim(user string, p tile.Position) error {
 		s.Claims = map[string]uint64{}
 	}
 	s.Claims[user]++
+	if score := i.score(user); score != nil {
+		score.Claims++
+	}
 	if i.dispatch != nil {
 		if session, ok := i.dispatch.ready[user]; ok {
 			s.notices = append(s.notices, claimNotice{user, session, s.Claims[user], id})

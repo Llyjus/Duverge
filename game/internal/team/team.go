@@ -64,3 +64,26 @@ func (l Lineup) Partner(u string) string {
 	}
 	return ""
 }
+
+// Winner returns zero until a single team holds every surviving base.
+func (l Lineup) Winner(eliminated []string) int {
+	gone := map[string]bool{}
+	for _, u := range eliminated {
+		if gone[u] || l.Team(u) == 0 {
+			return 0
+		}
+		gone[u] = true
+	}
+	winner := 0
+	for _, u := range l.Users {
+		if gone[u] {
+			continue
+		}
+		t := l.Team(u)
+		if winner != 0 && winner != t {
+			return 0
+		}
+		winner = t
+	}
+	return winner
+}

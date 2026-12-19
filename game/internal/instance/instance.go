@@ -41,6 +41,7 @@ var (
 )
 
 type Completion struct {
+	Settlement   string `json:",omitempty"`
 	CompletionID string
 	InstanceID   string
 	RoomID       string
@@ -166,7 +167,7 @@ func (i *GameInstance) Complete() (Completion, bool, error) {
 	if i.state == StateFinished {
 		return i.completion, false, nil
 	}
-	if i.state != StateRunning {
+	if i.state != StateRunning || i.private.Lineup.Mode != "" {
 		return Completion{}, false, ErrInvalidState
 	}
 	if i.roomID == "" {

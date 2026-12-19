@@ -23,6 +23,7 @@ type Wallet struct {
 	Recruitment recruitment.Account
 }
 type privateState struct {
+	Scores          [4]tally
 	Watching        map[string]string
 	Eliminations    []Elimination
 	Lineup          team.Lineup
@@ -178,7 +179,14 @@ func (i *GameInstance) commitPrivate() error {
 	}
 	i.checkContacts()
 	i.private.Revision++
+	oldState, oldCompletion, updated := i.state, i.completion, i.updatedAt
+	if winner := i.winnerTeam(); winner != 0 {
+		if err := i.freeze(winner); err != nil {
+			return err
+		}
+	}
 	if err := i.persistLocked(); err != nil {
+		i.state, i.completion, i.updatedAt = oldState, oldCompletion, updated
 		return err
 	}
 	select {
@@ -252,6 +260,9 @@ func (i *GameInstance) Recruit(gateway, user string, seq uint64, data []byte) (U
 			return err
 		}
 		s := i.gameplay[user]
+		if score := i.score(user); score != nil {
+			score.Recruited += r.Quantity
+		}
 		if err := s.AddBatch(r.Profession, r.Cost, r.Quantity); err != nil {
 			return err
 		}
@@ -351,6 +362,9 @@ func (i *GameInstance) stopPlayer(user string, at time.Time) error {
 	_ = i.tasks.Cancel(waterPrefix + user)
 	delete(i.private.Exploration, user)
 	if s := i.gameplay[user]; s.Status() == player.Eliminated && s.BaseHP() == 0 {
+		if score := i.score(user); score != nil {
+			score.endFamine(at)
+		}
 		if err := s.ClearEliminated(); err != nil {
 			return err
 		}

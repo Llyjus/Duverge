@@ -24,3 +24,14 @@ func TestLineup(t *testing.T) {
 		}
 	}
 }
+func TestOnlyLastTeamWins(t *testing.T) {
+	for _, mode := range []string{"solo", "duo"} {
+		l, _ := team.New(mode, []string{"a", "b", "c", "d"})
+		if l.Winner([]string{"b", "c"}) != 0 || l.Winner([]string{"b", "b", "c"}) != 0 || l.Winner([]string{"b", "c", "d"}) != 1 {
+			t.Fatal(mode)
+		}
+		if (l.Winner([]string{"c", "d"}) == 1) != (mode == "duo") {
+			t.Fatal(mode)
+		}
+	}
+}

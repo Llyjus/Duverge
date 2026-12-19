@@ -18,7 +18,7 @@ import (
 func scoutBase6C(t *testing.T, i *instance.GameInstance, u, v string) tile.Position {
 	t.Helper()
 	p, _ := i.BasePosition(v)
-	productionOK(t, i.SetRiverCrossing(u, "bridge", true))
+	productionOK(t, i.SetRiverCrossing(u, "bridge-"+v, true))
 	for !i.CanUseTile(u, p) {
 		frontier := i.ExplorationFrontier(u)
 		if len(frontier) == 0 {

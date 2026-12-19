@@ -133,6 +133,9 @@ func (i *GameInstance) editKnowledge(user string, scouted *tile.Position, hidden
 		i.knowledge[user] = personalMap{prev.Revision + 1, next}
 		if _, active := i.private.Exploration[user]; active {
 			if scouted != nil {
+				if score := i.score(user); score != nil {
+					score.Scouts++
+				}
 				if err := i.claim(user, *scouted); err != nil {
 					return err
 				}

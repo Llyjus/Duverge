@@ -244,3 +244,8 @@ V1 增加 Private，保存规则、钱包、授权和私有版本，周期进度
 ### 6D-2 淘汰与观战
 基地摧毁后清除角色、取水、生产、争夺、资源和招募余额。私人状态同步 eliminations（含淘汰者、攻击者和时间）与 alive_count。
 通过 Gateway 开启 private_updates，沿用 playerAction 与连续 sequence。淘汰后发送 spectate，payload 为 {"target_id":"玩家ID"}。solo 可切换任一存活玩家，duo 仅限存活队友，无需先接触。spectatorUpdate 的 viewer_id 始终为实际收件人，watching_id 标识视角，view、map、production、survival、exploration 均使用被观看者本人的权限和坐标。stopSpectating 传 {}，退出或目标淘汰后 watching_id 为空，客户端清除旧快照。重连恢复当前选择。
+
+### 6D-3 正式结算
+四人 solo 或 duo 不设置对局倒计时。只有基地摧毁使存活阵营减少到一个时，Game 冻结比赛并写入待确认的结果。单打以淘汰倒序排名，双打按队伍排名，先淘汰的队员共享队伍名次。结算时通过各 Gateway 向已加入的会话发送 gameSettlement，随后沿用 Room 的确认与重试流程。重试复用 completion_id。断线期间不保证收到终局通知，当前不保存个人历史战绩。
+players 按开局名单排列。每人包含 rank、team_id、招募人数、军事损耗、侦查格次、生产、拾取次数、饥荒毫秒数、攻守次数、摧毁基地数、争夺次数与胜场、掠夺资源。production 与 loot 数组均按粮食、源矿、晶矿、一级核心、二级核心、三级核心、魔石排列。结果不包含基地血量。
+使用 python3 scripts/match_e2e.py --duo 验证四个真实会话逆序入局、队伍归属、接触前的地图权限及存活时禁止观战。

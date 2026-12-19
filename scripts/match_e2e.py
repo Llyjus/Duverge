@@ -89,7 +89,7 @@ def receive(conn, kind):
 
 
 def play(stack, recovery=False, memory_crash=False, recruitment=False):
-    names = ['player' + secrets.token_hex(5) for _ in range(2)]
+    names = ['player' + secrets.token_hex(5) for _ in range(4 if args.duo else 2)]
     tokens, clients = [], []
     for name in names:
         creds = dict(accountId=name, password=secrets.token_hex(12))
@@ -101,6 +101,35 @@ def play(stack, recovery=False, memory_crash=False, recruitment=False):
         receive(conn, 'response')
         clients.append(conn)
     room = post('/room/user', dict(type='createRoom'), tokens[0])['roomId']
+    if args.duo:
+        for token in tokens[1:]:
+            check(post('/room/room', dict(type='joinRoom', roomId=room), token)['result'], 'join')
+        for token in tokens:
+            check(post('/room/userPreparation', dict(type='setPreparation', roomId=room,
+                       targetStatus=True), token)['status'], 'ready')
+        match = post('/room/room', dict(type='startGame', roomId=room,
+                     game_mode='duo'), tokens[0])['gameInstanceId']
+        check(json.loads(redis_get('game_match:' + match))['DeadlineMS'] == 0, 'timed duo')
+        for j in (3, 1, 2, 0):
+            conn = clients[j]
+            send(conn, 'game', type='playerJoin', room_id=room, private_updates=True)
+            check(receive(conn, 'joinResponse')['accepted'], 'join denied')
+            while True:
+                data = read_frame(conn)['data']
+                if data['type'] == 'privateStateUpdate':
+                    view = data['state']['view']
+                    check(view['teammate_id'] == names[j ^ 1] and view['game_mode'] == 'duo'
+                          and not view['map_shared'] and view['team_id'] == 1 + j // 2, view)
+                    break
+        send(clients[0], 'game', type='playerAction', instance_id=match, room_id=room,
+             action_type='spectate', sequence=1, payload=dict(target_id=names[1]))
+        while True:
+            data = read_frame(clients[0])['data']
+            if data['type'] == 'actionResponse':
+                check(not data['accepted'], 'active spectator')
+                break
+        print('PASS four authenticated users, frozen teams, no early vision or spectating', flush=True)
+        return
     chat = dict(room_id=room, type='text', content='hello')
     send(clients[1], 'chat', type='room', data=chat)
     check(receive(clients[1], 'error') == 'FORBIDDEN', 'outsider accepted')
@@ -632,6 +661,7 @@ def recovery_cases(room, names, tokens, clients, memory_crash):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--duo', action='store_true', help='verify four-player team admission')
     modes.add_argument('--food-debt', action='store_true', help='observe private upkeep and arrears through six cycles')
     modes.add_argument('--resource-events', action='store_true', help='watch both clients through the first real fog reset')
     modes.add_argument('--production', action='store_true', help='exercise private worker assignments')

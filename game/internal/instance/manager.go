@@ -86,7 +86,7 @@ func (m *Manager) CreateMatch(id, roomID, mode string, users []string) (*GameIns
 		return nil, err
 	}
 	if m.finish != nil && instance.roomID != "" {
-		if m.duration > 0 {
+		if m.duration > 0 && lineup.Mode == "" {
 			instance.deadline = time.Now().Add(m.duration)
 		}
 		instance.db = m.db

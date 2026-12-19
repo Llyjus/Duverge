@@ -26,6 +26,7 @@ type Session struct {
 	gameMu                     sync.Mutex
 	gameInstance               string
 	gameRevision               uint64
+	settledInstances           map[string]bool
 	explorationRevision        uint64
 	survivalRevision           uint64
 	productionRevision         uint64
@@ -107,6 +108,20 @@ func (s *Session) QueueJoin(body []byte, instance string, private bool) {
 	if private {
 		s.viewRevisions = make(map[string]uint64)
 	}
+	s.enqueueGame(body)
+}
+
+// QueueSettlement remembers completed games across joins on the same socket.
+func (s *Session) QueueSettlement(instance string, body []byte) {
+	s.gameMu.Lock()
+	defer s.gameMu.Unlock()
+	if instance == "" || instance != s.gameInstance || s.settledInstances[instance] {
+		return
+	}
+	if s.settledInstances == nil {
+		s.settledInstances = make(map[string]bool)
+	}
+	s.settledInstances[instance] = true
 	s.enqueueGame(body)
 }
 
