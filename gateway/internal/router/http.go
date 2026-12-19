@@ -43,6 +43,8 @@ func NewHTTPRouter(userDataClient *userdata.Client,
 
 	RegisterRoute(mux, "/login_session", middleware.JWTWithLegacyBodyToken(tokens, sessionLogin.NewHandler()), policy)
 
+	RegisterRoute(mux, "/profile/themes", middleware.JWT(tokens, themes(redisClient)), policy)
+
 	// createRoom
 	RegisterRoute(mux, "/room/user", middleware.JWTWithLegacyBodyToken(tokens, user.NewHandler(roomClient, sessions)), policy)
 
