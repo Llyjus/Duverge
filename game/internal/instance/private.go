@@ -12,6 +12,7 @@ import (
 	"game/internal/team"
 	"game/internal/technology"
 	"game/internal/tile"
+	"game/internal/trade"
 	"game/internal/visibility"
 	"maps"
 	"math"
@@ -25,6 +26,7 @@ type Wallet struct {
 	Recruitment recruitment.Account
 }
 type privateState struct {
+	Market          trade.Market
 	Contacts        diplomacy.Contacts          `json:",omitempty"`
 	Technologies    map[string]technology.State `json:",omitempty"` // Copy on write. Missing entries start at Lv.0.
 	Scores          [4]tally
@@ -50,6 +52,7 @@ func newPrivate(r config.Rules) privateState {
 	return privateState{Consumption: map[string]upkeep{}, Production: map[string]productionState{}, Life: map[string]life{}, Exploration: make(map[string]exploration.State), Rules: r, Wallets: map[string]Wallet{}, Grants: visibility.Grants{}}
 }
 func (p privateState) clone() privateState {
+	p.Market = p.Market.Clone()
 	p.Watching = maps.Clone(p.Watching)
 	p.Consumption = maps.Clone(p.Consumption)
 	p.Production = maps.Clone(p.Production)
@@ -67,7 +70,7 @@ const incomePrefix = "game/recruitment/"
 const expiryPrefix = "game/visibility/"
 
 func reserved(id string) bool {
-	return strings.HasPrefix(id, shieldPrefix) || id == protectionTask || strings.HasPrefix(id, battlePrefix) || strings.HasPrefix(id, consumptionPrefix) || strings.HasPrefix(id, productionPrefix) || id == resourceTask || strings.HasPrefix(id, waterPrefix) || strings.HasPrefix(id, explorationPrefix) || strings.HasPrefix(id, incomePrefix) || strings.HasPrefix(id, expiryPrefix)
+	return id == marketTask || strings.HasPrefix(id, shieldPrefix) || id == protectionTask || strings.HasPrefix(id, battlePrefix) || strings.HasPrefix(id, consumptionPrefix) || strings.HasPrefix(id, productionPrefix) || id == resourceTask || strings.HasPrefix(id, waterPrefix) || strings.HasPrefix(id, explorationPrefix) || strings.HasPrefix(id, incomePrefix) || strings.HasPrefix(id, expiryPrefix)
 }
 
 func (i *GameInstance) initWallet(user string, now time.Time) error {
@@ -323,6 +326,9 @@ func (i *GameInstance) Revoke(viewer, target string, source visibility.Source) e
 	})
 }
 func (i *GameInstance) stopPlayer(user string, at time.Time) error {
+	if err := i.releaseMarket(user, true, at); err != nil {
+		return err
+	}
 	if i.ally(user) != "" {
 		k := i.knowledge[user]
 		k.Revision++
@@ -444,6 +450,9 @@ func (i *GameInstance) restorePrivate(saved *privateState, defaults config.Rules
 		return err
 	}
 	if err := i.restoreSieges(expected); err != nil {
+		return err
+	}
+	if err := i.restoreMarket(expected); err != nil {
 		return err
 	}
 	if err := i.restoreBattles(expected); err != nil {

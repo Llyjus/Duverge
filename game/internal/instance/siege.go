@@ -124,6 +124,11 @@ func (i *GameInstance) settleSiege(r *BattleResult) error {
 		return err
 	}
 	destroyed := defender.BaseHP() == 0
+	if damage > 0 || destroyed {
+		if err := i.releaseMarket(b, destroyed, r.At); err != nil {
+			return err
+		}
+	}
 	from, to := i.private.Wallets[b], i.private.Wallets[a]
 	r.Loot = settlement.Loot(from.Resources, damage, destroyed)
 	for j, q := range r.Loot {

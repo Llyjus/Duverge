@@ -162,6 +162,9 @@ func (i *GameInstance) flushResources(now time.Time) error {
 	}
 	for {
 		due := !i.private.Events.Due.After(now)
+		if d := i.marketDue(); !d.IsZero() && !d.After(now) {
+			due = true
+		}
 		for u := range i.players {
 			if t, ok := i.tasks.Get(shieldPrefix + u); ok && !now.Before(t.Due) {
 				due = true

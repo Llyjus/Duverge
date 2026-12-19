@@ -218,6 +218,14 @@ func (i *GameInstance) stepLocked(replayPending bool, now time.Time) (time.Time,
 			break
 		}
 		task := due[0]
+		if task.ID == marketTask {
+			if err := i.advanceMarket(task.Due); err != nil {
+				rollback()
+				return i.deadline, false, err
+			}
+			changed = true
+			continue
+		}
 		if strings.HasPrefix(task.ID, shieldPrefix) {
 			if err := i.baseChanged(task.OwnerID); err != nil {
 				rollback()
