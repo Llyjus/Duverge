@@ -44,7 +44,9 @@ func (h *GameHandler) player(s *GatewayStream, m *pb.GatewayMessage) error {
 		id = a.InstanceId
 		i, err := h.instances.GetInstance(id)
 		if err == nil {
-			if a.ActionType == "attackBase" {
+			if a.ActionType == "spectate" || a.ActionType == "stopSpectating" {
+				update, err = i.Spectate(s.gatewayID, a.UserId, a.Sequence, a.ActionType, a.Payload)
+			} else if a.ActionType == "attackBase" {
 				update, err = i.AttackBase(s.gatewayID, a.UserId, a.Sequence, a.Payload)
 			} else if a.ActionType == "deployBattle" || a.ActionType == "confirmBattle" || a.ActionType == "abandonBattle" {
 				update, err = i.BattleAction(s.gatewayID, a.UserId, a.Sequence, a.ActionType, a.Payload)

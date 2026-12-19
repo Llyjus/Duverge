@@ -10,7 +10,7 @@ import (
 type viewHeader struct {
 	Revision uint64 `json:"revision"`
 	Viewer   string `json:"viewer_id"`
-	Target   string `json:"target_id"`
+	Target   string `json:"target_id,omitempty"`
 }
 
 // The server has already filtered the fields. Reject malformed or ambiguous
@@ -104,9 +104,30 @@ func deliverPersonal(manager *connection.ConnectionManager, b *pb.Broadcast) {
 		s.QueueExploration(b.InstanceId, h.Revision, viewFrames(b, h))
 	case "resourceClaimed":
 		s.QueueClaim(b.InstanceId, h.Revision, viewFrames(b, h))
+	case "spectatorUpdate":
+		if !s.AuthStatus || !validSpectatorUpdate(b.Payload) {
+			return
+		}
+		s.QueueSpectator(b.InstanceId, h.Revision, viewFrames(b, h))
 	case "productionUpdate":
 		s.QueueProduction(b.InstanceId, h.Revision, viewFrames(b, h))
 	case "survivalUpdate":
 		s.QueueSurvival(b.InstanceId, h.Revision, viewFrames(b, h))
 	}
+}
+
+// A stop clears the spectator panel and must never carry a private snapshot.
+func validSpectatorUpdate(payload []byte) bool {
+	var update struct {
+		Watching *string         `json:"watching_id"`
+		Target   json.RawMessage `json:"target_id"`
+	}
+	if json.Unmarshal(payload, &update) != nil || update.Watching == nil || update.Target != nil {
+		return false
+	}
+	if *update.Watching != "" {
+		return true
+	}
+	var fields map[string]json.RawMessage
+	return json.Unmarshal(payload, &fields) == nil && len(fields) == 3
 }

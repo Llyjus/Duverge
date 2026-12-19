@@ -23,6 +23,8 @@ type Wallet struct {
 	Recruitment recruitment.Account
 }
 type privateState struct {
+	Watching        map[string]string
+	Eliminations    []Elimination
 	Lineup          team.Lineup
 	Linked          [2]bool
 	Controls        map[int]siteControl
@@ -43,6 +45,7 @@ func newPrivate(r config.Rules) privateState {
 	return privateState{Consumption: map[string]upkeep{}, Production: map[string]productionState{}, Life: map[string]life{}, Exploration: make(map[string]exploration.State), Rules: r, Wallets: map[string]Wallet{}, Grants: visibility.Grants{}}
 }
 func (p privateState) clone() privateState {
+	p.Watching = maps.Clone(p.Watching)
 	p.Consumption = maps.Clone(p.Consumption)
 	p.Production = maps.Clone(p.Production)
 	p.Events = p.Events.clone()
@@ -144,6 +147,7 @@ func (i *GameInstance) transact(user string, now time.Time, edit func(time.Time)
 	}
 	old, queue := i.private.clone(), i.tasks.Snapshot()
 	p, s := i.players[user], i.gameplay[user]
+	water := i.board.WaterWorkers
 	rosters := maps.Clone(i.gameplay)
 	revision := i.revision
 	known := maps.Clone(i.knowledge)
@@ -162,6 +166,7 @@ func (i *GameInstance) transact(user string, now time.Time, edit func(time.Time)
 		i.private = old
 		i.tasks, _ = scheduler.Restore(queue)
 		i.players[user], i.gameplay = p, rosters
+		i.board.WaterWorkers = water
 		i.knowledge = known
 		i.revision = revision
 	}
@@ -309,6 +314,11 @@ func (i *GameInstance) stopPlayer(user string, at time.Time) error {
 		k.Revision++
 		i.knowledge[user] = k
 	}
+	for viewer, target := range i.private.Watching {
+		if user == target || user == viewer {
+			delete(i.private.Watching, viewer)
+		}
+	}
 	_ = i.tasks.Cancel(shieldPrefix + user)
 	if err := i.releaseControls(user, at); err != nil {
 		return err
@@ -340,6 +350,18 @@ func (i *GameInstance) stopPlayer(user string, at time.Time) error {
 	_ = i.tasks.Cancel(explorationPrefix + user)
 	_ = i.tasks.Cancel(waterPrefix + user)
 	delete(i.private.Exploration, user)
+	if s := i.gameplay[user]; s.Status() == player.Eliminated && s.BaseHP() == 0 {
+		if err := s.ClearEliminated(); err != nil {
+			return err
+		}
+		i.gameplay[user] = s
+		i.private.Life[user] = life{}
+		i.private.Wallets[user] = Wallet{}
+		if _, ok := i.board.WaterWorkers[user]; ok {
+			i.board.WaterWorkers = maps.Clone(i.board.WaterWorkers)
+			delete(i.board.WaterWorkers, user)
+		}
+	}
 	_ = i.tasks.Cancel(incomePrefix + user)
 	for key, g := range i.private.Grants {
 		if g.Viewer == user || g.Target == user {
@@ -366,6 +388,11 @@ func (i *GameInstance) restorePrivate(saved *privateState, defaults config.Rules
 	p := i.private
 	if p.Rules.InitialFood < 0 || p.Rules.Interval < time.Millisecond || p.Rules.Amount < 0 || p.Wallets == nil || p.Grants == nil || len(p.Wallets) != len(i.players) || p.Revision == math.MaxUint64 {
 		return ErrInvalidState
+	}
+	for u, v := range p.Watching {
+		if !i.canWatch(u, v) {
+			return ErrInvalidState
+		}
 	}
 	if err := i.validateLineup(); err != nil {
 		return err

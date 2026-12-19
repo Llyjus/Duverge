@@ -34,3 +34,11 @@ func (s *State) RepairBase(amount int) error {
 	s.hp += min(amount, s.maxHP-s.hp)
 	return nil
 }
+
+// ClearEliminated retires the entire roster after releasing world bindings.
+func (s *State) ClearEliminated() error {
+	if s.status != Eliminated {
+		return ErrInvalid
+	}
+	return s.replace(nil)
+}

@@ -240,3 +240,7 @@ V1 增加 Private，保存规则、钱包、授权和私有版本，周期进度
 ### 6D-1 对局与接触
 房主 startGame 可指定 game_mode 为 solo（四人混战）或 duo（按入房顺序前两人对后两人）。四人未指定时默认 solo。Room 锁定名单，Gateway 只转发。Game 在连接前分配基地和时钟，重连不会重新分组。
 队友任一方实际侦查到对方基地，或在本人已侦查范围内看到对方在工作的资源点，即双向建立联系。map_shared 生效后，共享视野以 shared 标记并换算到本人的相对坐标。使用、扩展和拾取仍需亲自侦查。队友不能交战，私人经济和血量独立。
+
+### 6D-2 淘汰与观战
+基地摧毁后清除角色、取水、生产、争夺、资源和招募余额。私人状态同步 eliminations（含淘汰者、攻击者和时间）与 alive_count。
+通过 Gateway 开启 private_updates，沿用 playerAction 与连续 sequence。淘汰后发送 spectate，payload 为 {"target_id":"玩家ID"}。solo 可切换任一存活玩家，duo 仅限存活队友，无需先接触。spectatorUpdate 的 viewer_id 始终为实际收件人，watching_id 标识视角，view、map、production、survival、exploration 均使用被观看者本人的权限和坐标。stopSpectating 传 {}，退出或目标淘汰后 watching_id 为空，客户端清除旧快照。重连恢复当前选择。

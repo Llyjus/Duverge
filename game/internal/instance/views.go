@@ -101,6 +101,11 @@ func (i *GameInstance) viewLocked(viewer, target string, now time.Time) View {
 			}
 		}
 		fields["base_hp"] = s.BaseHP()
+		if len(i.private.Eliminations) > 0 {
+			fields["eliminations"] = append([]Elimination(nil), i.private.Eliminations...)
+			fields["alive_count"] = len(i.players) - len(i.private.Eliminations)
+			fields["status"] = s.Status()
+		}
 		fields["base_max_hp"] = s.MaxBaseHP()
 		fields["base_defense"] = s.BaseDefense()
 	}
@@ -164,6 +169,7 @@ func (i *GameInstance) publish(d *dispatch) {
 		sum     [32]byte
 	}
 	sent := map[pair]fingerprint{}
+	spectators := map[string][2]uint64{}
 	sentMaps := map[string]sentMap{}
 	sentProduction := map[string]productionKey{}
 	sentSurvival := map[string]survivalKey{}
@@ -186,6 +192,13 @@ func (i *GameInstance) publish(d *dispatch) {
 		i.mu.RUnlock()
 		i.publishClaims(d)
 		for _, viewer := range viewers {
+			i.publishSpectator(d, viewer, spectators)
+			i.mu.RLock()
+			dead := i.gameplay[viewer].Status() == player.Eliminated
+			i.mu.RUnlock()
+			if dead {
+				continue
+			}
 			i.publishMap(d, viewer, sentMaps)
 			i.publishExploration(d, viewer, sentExploration)
 			i.publishSurvival(d, viewer, sentSurvival)

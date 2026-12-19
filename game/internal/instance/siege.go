@@ -148,6 +148,7 @@ func (i *GameInstance) settleSiege(r *BattleResult) error {
 		return err
 	}
 	if destroyed {
+		i.private.Eliminations = append(i.private.Eliminations[:len(i.private.Eliminations):len(i.private.Eliminations)], Elimination{b, a, r.At.UnixMilli()})
 		if err := i.stopPlayer(b, r.At); err != nil {
 			return err
 		}

@@ -189,6 +189,7 @@ func (i *GameInstance) stepLocked(replayPending bool, now time.Time) (time.Time,
 	before := i.tasks.Snapshot()
 	undo := mineUndo{}
 	original := i.private.clone()
+	water := i.board.WaterWorkers
 	rosters := maps.Clone(i.gameplay)
 	known := maps.Clone(i.knowledge)
 	changed := false
@@ -197,6 +198,7 @@ func (i *GameInstance) stepLocked(replayPending bool, now time.Time) (time.Time,
 		undo.restore(i)
 		i.restoreOccupants(original.Events.Sites)
 		i.gameplay = rosters
+		i.board.WaterWorkers = water
 		i.knowledge = known
 		i.private = original
 		i.tasks, _ = scheduler.Restore(before)

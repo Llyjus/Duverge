@@ -3,6 +3,7 @@ package instance
 import (
 	"encoding/json"
 	"game/internal/fog"
+	"game/internal/player"
 	"game/internal/tile"
 	"time"
 )
@@ -29,7 +30,7 @@ func (i *GameInstance) MapView(user string) (MapView, bool) {
 	i.mu.RLock()
 	defer i.mu.RUnlock()
 	known, ok := i.knowledge[user]
-	if !ok {
+	if !ok || i.gameplay[user].BaseHP() == 0 {
 		return MapView{}, false
 	}
 	return i.teamMap(user, known), true
@@ -105,7 +106,7 @@ func (i *GameInstance) publishMap(d *dispatch, user string, sent map[string]sent
 		prev = sentMap{}
 	}
 	known := i.knowledge[user]
-	if !ok || i.teamMapRevision(user) == prev.view.Revision || !i.acceptsInput() {
+	if i.gameplay[user].Status() == player.Eliminated || !ok || i.teamMapRevision(user) == prev.view.Revision || !i.acceptsInput() {
 		i.mu.RUnlock()
 		return
 	}
@@ -122,7 +123,7 @@ func (i *GameInstance) publishMap(d *dispatch, user string, sent map[string]sent
 	}
 	i.mu.RLock()
 	current, active := d.ready[user]
-	valid := active && current == session && i.teamMapRevision(user) == now.Revision && i.acceptsInput()
+	valid := i.gameplay[user].Status() != player.Eliminated && active && current == session && i.teamMapRevision(user) == now.Revision && i.acceptsInput()
 	i.mu.RUnlock()
 	if valid {
 		d.send(Delivery{gateway, i.id, user, topic, raw})

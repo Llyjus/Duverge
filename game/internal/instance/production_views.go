@@ -124,11 +124,7 @@ func (i *GameInstance) publishProduction(d *dispatch, user string, sent map[stri
 		return
 	}
 	rev, gateway := i.private.Revision, i.players[user].Gateway
-	prod := i.productionClock(productionPrefix+user, i.productionFor(user).Interval)
-	food := i.productionClock(consumptionPrefix+user, i.private.Consumption[user].Interval)
-	v := map[string]any{"viewer_id": user, "production": prod, "consumption": food}
-	i.foodFields(user, visibility.All, v)
-	i.workerFields(user, user, visibility.All, v)
+	v, prod, food := i.productionFields(user)
 	i.mu.RUnlock()
 	// Exclude the ticking countdown and unrelated private revisions from deduplication.
 	raw, err := json.Marshal(v)
@@ -140,10 +136,7 @@ func (i *GameInstance) publishProduction(d *dispatch, user string, sent map[stri
 		return
 	}
 	now := time.Now().UnixMilli()
-	for _, clock := range []map[string]any{prod, food} {
-		due, _ := clock["due_unix_ms"].(int64)
-		clock["remaining_ms"] = max(0, due-now)
-	}
+	remainingTimes(prod, food, now)
 	v["revision"] = rev
 	body, err := json.Marshal(v)
 	if err != nil {
@@ -155,5 +148,20 @@ func (i *GameInstance) publishProduction(d *dispatch, user string, sent map[stri
 	if valid {
 		d.send(Delivery{gateway, i.id, user, "productionUpdate", body})
 		sent[user] = key
+	}
+}
+
+func (i *GameInstance) productionFields(user string) (map[string]any, map[string]any, map[string]any) {
+	prod := i.productionClock(productionPrefix+user, i.productionFor(user).Interval)
+	food := i.productionClock(consumptionPrefix+user, i.private.Consumption[user].Interval)
+	v := map[string]any{"viewer_id": user, "production": prod, "consumption": food}
+	i.foodFields(user, visibility.All, v)
+	i.workerFields(user, user, visibility.All, v)
+	return v, prod, food
+}
+func remainingTimes(prod, food map[string]any, now int64) {
+	for _, clock := range []map[string]any{prod, food} {
+		due, _ := clock["due_unix_ms"].(int64)
+		clock["remaining_ms"] = max(0, due-now)
 	}
 }

@@ -29,6 +29,7 @@ type Session struct {
 	explorationRevision        uint64
 	survivalRevision           uint64
 	productionRevision         uint64
+	spectatorRevision          uint64
 	claimRevision              uint64
 	mapRevision                uint64
 	viewRevisions              map[string]uint64 // nil until the client opts in on join
@@ -100,6 +101,7 @@ func (s *Session) QueueJoin(body []byte, instance string, private bool) {
 	s.explorationRevision = 0
 	s.survivalRevision = 0
 	s.productionRevision = 0
+	s.spectatorRevision = 0
 	s.claimRevision = 0
 	s.viewRevisions = nil
 	if private {
@@ -171,6 +173,10 @@ func (s *Session) QueueSurvival(instance string, revision uint64, frames [][]byt
 
 func (s *Session) QueueProduction(instance string, revision uint64, frames [][]byte) {
 	s.queuePersonal(instance, revision, frames, &s.productionRevision)
+}
+
+func (s *Session) QueueSpectator(instance string, revision uint64, frames [][]byte) {
+	s.queuePersonal(instance, revision, frames, &s.spectatorRevision)
 }
 
 func (s *Session) queuePersonal(instance string, revision uint64, frames [][]byte, latest *uint64) {
