@@ -102,13 +102,19 @@ def play(stack, recovery=False, memory_crash=False, recruitment=False):
         clients.append(conn)
     room = post('/room/user', dict(type='createRoom'), tokens[0])['roomId']
     if args.duo:
-        for token in tokens[1:]:
-            check(post('/room/room', dict(type='joinRoom', roomId=room), token)['result'], 'join')
+        def change(index, action, **opts):
+            check(post('/room/room', dict(type=action, roomId=room, **opts), tokens[index])['result'], action)
+        change(0, 'setMode', game_mode='duo')
+        for index in (1, 2, 3):
+            change(index, 'joinRoom', team_id=index % 2 + 1)
+        change(1, 'requestSwap', target_id=names[2])
+        change(2, 'acceptSwap', target_id=names[1])
+        info = post('/room/room', dict(type='getRoomInfo', roomId=room), tokens[0])
+        check(info['teams'] == {name: j // 2 + 1 for j, name in enumerate(names)}, info)
         for token in tokens:
             check(post('/room/userPreparation', dict(type='setPreparation', roomId=room,
                        targetStatus=True), token)['status'], 'ready')
-        match = post('/room/room', dict(type='startGame', roomId=room,
-                     game_mode='duo'), tokens[0])['gameInstanceId']
+        match = post('/room/room', dict(type='startGame', roomId=room), tokens[0])['gameInstanceId']
         check(json.loads(redis_get('game_match:' + match))['DeadlineMS'] == 0, 'timed duo')
         for j in (3, 1, 2, 0):
             conn = clients[j]

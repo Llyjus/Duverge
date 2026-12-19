@@ -90,6 +90,15 @@ func StartGameWithMode(client *redis.Client, roomID, userId, instanceID, mode st
 
 		// Freeze the roster in the same watched transaction as the start.
 		result := StartResult{Result: true, RoomID: roomID, HostID: userId, GameInstanceID: instanceID, RequestedMode: mode, GameMode: mode}
+		if room.Mode != "" {
+			if mode != "" && mode != room.Mode {
+				return ErrInvalidMode
+			}
+			if room.Mode == entity.Duo || len(room.UserIDs) == 4 {
+				mode = room.Mode
+				result.GameMode = mode
+			}
+		}
 		if mode != "" || len(room.UserIDs) >= 4 {
 			if len(room.UserIDs) != 4 {
 				return ErrInvalidRoster
@@ -113,8 +122,13 @@ func StartGameWithMode(client *redis.Client, roomID, userId, instanceID, mode st
 			if mode == "" {
 				result.GameMode = "solo"
 			}
-			result.UserIDs = room.UserIDs
+			result.UserIDs, err = room.Roster()
+			if err != nil {
+				return ErrInvalidRoster
+			}
 		}
+		room.Swaps = nil
+		room.Invites = nil
 		room.Status = entity.RoomStatusInGame
 		room.GameInstanceID = instanceID
 		response, err := json.Marshal(result)

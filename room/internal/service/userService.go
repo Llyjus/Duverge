@@ -118,10 +118,13 @@ func AddUserToRoom(
 	userId string,
 	messageIDs ...string,
 ) error {
+	return AddUserToTeam(client, roomId, userId, 0, messageIDs...)
+}
+func AddUserToTeam(client *redis.Client, roomId, userId string, team int32, messageIDs ...string) error {
 	var err error
 
 	for i := 0; i < 3; i++ {
-		err = operation.JoinRoom(client, roomId, userId, messageIDs...)
+		err = operation.JoinTeam(client, roomId, userId, team, messageIDs...)
 
 		if err == nil {
 			return nil

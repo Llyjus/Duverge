@@ -227,6 +227,9 @@ func endGame(client *redis.Client, roomID string, messageIDs []string, gameInsta
 		}
 
 		room.UserIDs = remainingUsers
+		for u := range disconnectedUsers {
+			room.ForgetMember(u)
+		}
 		room.DisconnectedUserIDs = nil
 		room.Status = entity.RoomStatusWaiting
 		room.GameInstanceID = ""

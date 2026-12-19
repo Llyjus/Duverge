@@ -141,6 +141,7 @@ func DeleteUser(
 	for i, id := range room.UserIDs {
 		if id == userId {
 			room.UserIDs = append(room.UserIDs[:i], room.UserIDs[i+1:]...)
+			room.ForgetMember(userId)
 			break
 		}
 	}

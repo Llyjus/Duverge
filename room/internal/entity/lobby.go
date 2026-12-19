@@ -60,12 +60,17 @@ func (r *Room) Configure(o Options) error {
 		return ErrLobby
 	}
 	r.Kind, r.Mode, r.MaximumSize = o.Kind, o.Mode, limit
+	r.Swaps = nil
+	r.Invites = nil
 	r.Prepared = nil
 	r.Teams = nil
 	if o.Mode == Duo {
 		r.Teams = map[string]int32{}
 		for j, u := range r.UserIDs {
 			team := int32(j%2 + 1)
+			if o.Kind == League {
+				team = 1
+			}
 			if j == 0 && o.Team != 0 {
 				team = o.Team
 			}
@@ -86,5 +91,8 @@ func (r *Room) Action(user, action, mode, target string, team int32) error {
 		}
 		return r.Configure(Options{Kind: r.Kind, Mode: mode})
 	}
-	return ErrLobby
+	if mode != "" {
+		return ErrLobby
+	}
+	return r.teamAction(user, action, target, team)
 }

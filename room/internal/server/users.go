@@ -49,8 +49,11 @@ func (s *RoomServer) JoinRoom(
 ) (*pb.JoinRoomResponse, error) {
 
 	_, err := s.idempotencyService.Run(ctx, req.GetMessageId(), func(messageID, ownerToken string) error {
-		return service.AddUserToRoom(s.client, req.GetRoomId(), req.GetUserId(), messageID, ownerToken, "true")
+		return service.AddUserToTeam(s.client, req.RoomId, req.UserId, req.TeamId, messageID, ownerToken, "true")
 	})
+	if err == entity.ErrLobby {
+		return nil, status.Error(codes.FailedPrecondition, err.Error())
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -90,7 +93,7 @@ func (s *RoomServer) GetRoomInfo(
 		return &pb.GetRoomInfoResponse{RoomId: req.RoomId}, nil
 	}
 	r.Defaults()
-	return &pb.GetRoomInfoResponse{RoomId: req.RoomId, UserIds: r.UserIDs, RoomType: r.Kind, GameMode: r.Mode, MaximumSize: int32(r.MaximumSize), Status: r.Status, HostId: r.HosterID, Prepared: r.Prepared, Teams: r.Teams, GameInstanceId: r.GameInstanceID}, nil
+	return &pb.GetRoomInfoResponse{RoomId: req.RoomId, UserIds: r.UserIDs, RoomType: r.Kind, GameMode: r.Mode, MaximumSize: int32(r.MaximumSize), Status: r.Status, HostId: r.HosterID, Prepared: r.Prepared, Swaps: r.Swaps, Invites: r.Invites, Teams: r.Teams, GameInstanceId: r.GameInstanceID}, nil
 }
 
 func (s *RoomServer) SetPreparation(

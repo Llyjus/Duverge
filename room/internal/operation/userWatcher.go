@@ -65,6 +65,9 @@ func ExitRoom(
 			return errors.New("user is not in room")
 		}
 
+		if room.Status != entity.RoomStatusWaiting || !containsID(room.UserIDs, userId) || userStatus.RoomID != "" && userStatus.RoomID != roomID {
+			return entity.ErrLobby
+		}
 		// Delete user
 		if err := DeleteUser(&room, userId); err != nil {
 			return err
@@ -111,6 +114,9 @@ func JoinRoom(
 	userId string,
 	messageIDs ...string,
 ) error {
+	return JoinTeam(client, roomID, userId, 0, messageIDs...)
+}
+func JoinTeam(client *redis.Client, roomID, userId string, team int32, messageIDs ...string) error {
 	ctx := context.Background()
 	userStatusKey := "user_status:" + userId
 	roomKey := "room:" + roomID
@@ -169,7 +175,9 @@ func JoinRoom(
 		}
 
 		// Add user to room
-		room.UserIDs = append(room.UserIDs, userId)
+		if err := room.AddMember(userId, team); err != nil {
+			return err
+		}
 
 		// Change user status
 		userStatus.Status = entity.UserStatusInRoom
@@ -266,6 +274,9 @@ func SetPreparation(
 			return errors.New("game has already started")
 		}
 
+		if !containsID(room.UserIDs, userId) || userStatus.RoomID != "" && userStatus.RoomID != roomID {
+			return entity.ErrLobby
+		}
 		// Set preparation status
 		changed := false
 		if targetIfPrepared {

@@ -6,6 +6,7 @@ import (
 	"gateway/internal/middleware"
 	"gateway/internal/service/html/httpidempotency"
 	"gateway/internal/service/html/port"
+	roomhttp "gateway/internal/service/html/room"
 	serverresponse "gateway/internal/service/html/serverResponse"
 	coreidempotency "gateway/internal/service/httpidempotency"
 	gen "gateway/proto/room/gen"
@@ -53,7 +54,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeText(w, http.StatusBadRequest, "Invalid room type")
 		return
 	}
-	if (req.GameMode != "" && req.GameMode != "solo" && req.GameMode != "duo") || req.TeamID < 0 || req.TeamID > 2 {
+	if (req.GameMode != "" && req.GameMode != "solo" && req.GameMode != "duo") || req.TeamID < 0 || req.TeamID > 2 || (req.TeamID != 0 && req.GameMode != "duo") {
 		writeText(w, http.StatusBadRequest, "Invalid room options")
 		return
 	}
@@ -69,7 +70,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		func(messageID string) (coreidempotency.Response, error) {
 			roomID, callErr := createRoom(h.rooms, r.Context(), userID, messageID, req.createOptions)
 			if callErr != nil {
-				return coreidempotency.Response{}, callErr
+				return roomhttp.MutationError(callErr)
 			}
 			if roomID == "" {
 				return textResponse(http.StatusUnauthorized, "Failed to create room"), nil
