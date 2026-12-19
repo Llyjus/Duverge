@@ -46,6 +46,7 @@ func (a *Account) Spend(n int64) error {
 const MaxBatch = 100
 
 type Request struct {
+	TemplateID string               `json:"template_id"`
 	Profession character.Profession `json:"profession"`
 	Cost       int                  `json:"cost"`
 	Quantity   int                  `json:"quantity"`
@@ -62,7 +63,7 @@ func Parse(data []byte) (Request, error) {
 	if token, err := dec.Token(); err != nil || token != json.Delim('{') {
 		return r, ErrInvalid
 	}
-	fields := map[string]any{"profession": &r.Profession, "cost": &r.Cost, "quantity": &r.Quantity}
+	fields := map[string]any{"template_id": &r.TemplateID, "profession": &r.Profession, "cost": &r.Cost, "quantity": &r.Quantity}
 	for dec.More() {
 		token, err := dec.Token()
 		key, ok := token.(string)
@@ -71,7 +72,14 @@ func Parse(data []byte) (Request, error) {
 		}
 		delete(fields, key)
 	}
-	if _, err := dec.Token(); err != nil || len(fields) != 0 || dec.Decode(new(any)) != io.EOF || !r.Profession.Valid() || r.Cost < 1 || r.Cost > character.MaxCost || r.Quantity < 1 || r.Quantity > MaxBatch {
+	if _, err := dec.Token(); err != nil || dec.Decode(new(any)) != io.EOF || r.Quantity < 1 || r.Quantity > MaxBatch {
+		return Request{}, ErrInvalid
+	}
+	if fields["template_id"] == nil {
+		if len(fields) != 2 || r.TemplateID == "" {
+			return Request{}, ErrInvalid
+		}
+	} else if len(fields) != 1 || !r.Profession.Valid() || r.Cost < 1 || r.Cost > character.MaxCost {
 		return Request{}, ErrInvalid
 	}
 	return r, nil

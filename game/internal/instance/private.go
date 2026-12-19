@@ -262,14 +262,21 @@ func (i *GameInstance) Recruit(gateway, user string, seq uint64, data []byte) (U
 		}
 		i.revision++
 		w := i.private.Wallets[user]
-		if err := w.Recruitment.Spend(int64(r.Cost * r.Quantity)); err != nil {
+		s := i.gameplay[user]
+		t, ok := s.Loadout().ByID(r.TemplateID)
+		if r.TemplateID == "" {
+			t, ok = s.Loadout().Lookup(r.Profession, r.Cost)
+		}
+		if !ok {
+			return recruitment.ErrInvalid
+		}
+		if err := w.Recruitment.Spend(int64(t.Cost * r.Quantity)); err != nil {
 			return err
 		}
-		s := i.gameplay[user]
 		if score := i.score(user); score != nil {
 			score.Recruited += r.Quantity
 		}
-		if err := s.AddBatch(r.Profession, r.Cost, r.Quantity); err != nil {
+		if err := s.AddBatchByID(t.ID, r.Quantity); err != nil {
 			return err
 		}
 		route.Sequence = seq

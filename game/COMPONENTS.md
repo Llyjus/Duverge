@@ -64,7 +64,7 @@ _, err = match.JoinWithLoadout(gateway, room, user, preset)
 return err
 ```
 
-- draft 指定主角色 HeroID 和 15 个 Slot。军事、生产、探索各有 1 至 5 费槽位，模板的职业和费用必须与槽位相符。目录和预设在边界复制模板与 PassiveIDs。重入和 Reconnect 保留已锁定阵容、角色 ID、任务与动作序号。
+- draft 指定主角色 HeroID 和 15 个 Slot。军事、生产、探索各有 5 个槽位，同职业可重复费用，不可重复模板，不要求携带一费，模板的职业和费用必须与槽位相符。目录和预设在边界复制模板与 PassiveIDs。重入和 Reconnect 保留已锁定阵容、角色 ID、任务与动作序号。
 - 玩家从 Initializing 进入 Active，基地生命值为 10。每个职业从锁定阵容取一个一费角色。仅 Active 能编辑名册，允许转为 Eliminated 或 Finished，Eliminated 只能转为 Finished。状态转换由后续规则显式触发。
 - match.Gameplay(user) 返回内部只读用途的状态副本。Attributes().Population 统计三职人数，Total() 求和。每个普通角色占一人，空闲与工作状态都计入，主角不占人口。Attributes().Power 按职业汇总基础值 Base 和生效值 Effective。每个角色的生效值为基础值加当前修正，SetCharacterModifier 覆盖修正量。负生效值和整数溢出会被拒绝。
 - power.One 为 1000，1.8 点存为 1800。示例模板由 character.DefaultTemplates 提供，军事基础值依次为 1、1、2、2、4，生产为 1、1.8、2.8、3.8、5，探索暂用 1、2、3、4、5。费用仅用于定位槽位和后续招募，能力直接读取模板。
@@ -97,10 +97,10 @@ return err
 `PlayerAction.action_type` 使用 `recruit`，payload 为至多 256 字节的 JSON。例如下面的动作花费 4 点，从玩家已锁定的生产二费槽位创建两个独立角色。
 
 ```json
-{"profession":"production","cost":2,"quantity":2}
+{"template_id":"production-2","quantity":2}
 ```
 
-职业可选 military、production 或 exploration，费用为 1 至 5，数量为 1 至 100。单批限额用于控制一次请求的工作量。模板、基础能力和被动均由服务端读取。批次一次提交并重算人口与能力，相同被动沿用 GlobalPassives 去重规则。招募和移动共用连续动作序号。成功后公共版本随序号递增，公共 gameStateUpdate 仍仅含原位置快照及元数据。失败不扣点、不消耗序号、不新增角色。无客户端解雇动作。
+优先用 template_id 选择已锁定的普通角色。旧客户端仅在职业与费用唯一对应一个模板时兼容。职业可选 military、production 或 exploration，费用为 1 至 5，数量为 1 至 100。单批限额用于控制一次请求的工作量。模板、基础能力和被动均由服务端读取。批次一次提交并重算人口与能力，相同被动沿用 GlobalPassives 去重规则。招募和移动共用连续动作序号。成功后公共版本随序号递增，公共 gameStateUpdate 仍仅含原位置快照及元数据。失败不扣点、不消耗序号、不新增角色。无客户端解雇动作。
 
 ### 权限与消息
 

@@ -23,7 +23,7 @@ func TestMilitaryTransferAtomicity(t *testing.T) {
 	}
 	good := before.Roster[0]
 	good.OwnerID, good.ID = "b", "b:1"
-	for _, id := range []string{"a:1", "b:0", "b:01", "b:1", "b:2", "b:3", "b:-1", "b:18446744073709551616"} {
+	for _, id := range []string{"a:1", "b:0", "b:01", "b:1", "b:-1", "b:18446744073709551616"} {
 		bad := good
 		bad.ID = id
 		if err := s.ImportMilitary([]character.Instance{good, bad}); err == nil || !reflect.DeepEqual(before, s.Snapshot()) {

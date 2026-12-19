@@ -15,6 +15,16 @@ func validOwner(id string) bool {
 	return id != "" && utf8.ValidString(id)
 }
 
+func starters(l loadout.Locked) []character.Profession {
+	var out []character.Profession
+	for _, p := range character.Professions() {
+		if _, ok := l.Lookup(p, 1); ok {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 func New(owner string, l loadout.Locked) (State, error) {
 	if !validOwner(owner) || !l.Hero().Hero {
 		return State{}, ErrInvalid
@@ -23,7 +33,7 @@ func New(owner string, l loadout.Locked) (State, error) {
 	if err := s.Transition(Active); err != nil {
 		return State{}, err
 	}
-	for _, p := range character.Professions() {
+	for _, p := range starters(l) {
 		if _, err := s.Add(p, 1); err != nil {
 			return State{}, err
 		}
@@ -100,25 +110,29 @@ func Restore(cp Snapshot) (State, error) {
 	if cp.MaxHP == 0 {
 		cp.MaxHP = InitialHP
 	}
-	if !validOwner(cp.OwnerID) || (cp.Status != Active && cp.Status != Eliminated && cp.Status != Finished) || cp.BaseHP < 0 || (cp.BaseHP == 0 && cp.Status == Active) || cp.Defense < 0 || cp.MaxHP < 1 || cp.BaseHP > cp.MaxHP || cp.Serial < 3 {
+	if !validOwner(cp.OwnerID) || (cp.Status != Active && cp.Status != Eliminated && cp.Status != Finished) || cp.BaseHP < 0 || (cp.BaseHP == 0 && cp.Status == Active) || cp.Defense < 0 || cp.MaxHP < 1 || cp.BaseHP > cp.MaxHP {
 		return State{}, ErrInvalid
 	}
 	l, err := loadout.FromTemplates(cp.Templates)
 	if err != nil {
 		return State{}, err
 	}
+	initial := uint64(len(starters(l)))
+	if cp.Serial < initial {
+		return State{}, ErrInvalid
+	}
 	s := State{owner: cp.OwnerID, status: cp.Status, hp: cp.BaseHP, maxHP: cp.MaxHP, defense: cp.Defense, preset: l, serial: cp.Serial}
 	seen := map[string]bool{}
 	sources := map[string]bool{}
 	for _, c := range cp.Roster {
 		n, valid := instanceSerial(c)
-		t, ok := l.Lookup(c.Template.Profession, c.Template.Cost)
+		t, ok := l.ByID(c.Template.ID)
 		if src, imported := cp.Imported[c.ID]; imported {
-			if n <= 3 || !validSource(src, s.owner) || src.Modifier != 0 || sources[src.ID] {
+			if n <= initial || !validSource(src, s.owner) || src.Modifier != 0 || sources[src.ID] {
 				return State{}, ErrInvalid
 			}
 			sources[src.ID] = true
-			t = src.Template
+			t, ok = src.Template, true
 		}
 		if !ok || !t.Equal(c.Template) || c.OwnerID != s.owner || !valid || n > s.serial || seen[c.ID] {
 			return State{}, ErrInvalid
@@ -137,16 +151,28 @@ func Restore(cp Snapshot) (State, error) {
 
 // AddBatch creates a distinct copy per slot and recalculates totals once.
 func (s *State) AddBatch(p character.Profession, cost, n int) error {
+	t, ok := s.preset.Lookup(p, cost)
+	if !ok {
+		return ErrInvalid
+	}
+	return s.addBatch(t, n)
+}
+
+func (s *State) AddBatchByID(id string, n int) error {
+	t, ok := s.preset.ByID(id)
+	if !ok {
+		return ErrInvalid
+	}
+	return s.addBatch(t, n)
+}
+
+func (s *State) addBatch(t character.Template, n int) error {
 	if s.status != Active || n <= 0 || n > 100 || uint64(n) > math.MaxUint64-s.serial {
 		return ErrInvalid
 	}
 	roster := slices.Grow(slices.Clip(s.roster), n)
 	for j := 1; j <= n; j++ {
-		t, ok := s.preset.Lookup(p, cost)
-		if !ok {
-			return ErrInvalid
-		}
-		roster = append(roster, character.Instance{ID: idFor(s.owner, s.serial+uint64(j)), OwnerID: s.owner, Template: t, Status: character.Idle})
+		roster = append(roster, character.Instance{ID: idFor(s.owner, s.serial+uint64(j)), OwnerID: s.owner, Template: t.Clone(), Status: character.Idle})
 	}
 	if err := s.replace(roster); err != nil {
 		return err

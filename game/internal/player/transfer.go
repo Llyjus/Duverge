@@ -14,8 +14,8 @@ func instanceSerial(c character.Instance) (uint64, bool) {
 }
 
 func validSource(c character.Instance, buyer string) bool {
-	n, valid := instanceSerial(c)
-	return valid && (n > 3 || n == 1 && c.Template.Cost == 1) && c.OwnerID != buyer && c.Status == character.Idle && c.Template.Profession == character.Military && c.Validate() == nil
+	_, valid := instanceSerial(c)
+	return valid && c.OwnerID != buyer && c.Status == character.Idle && c.Template.Profession == character.Military && c.Validate() == nil
 }
 
 func cloneImports(src map[string]character.Instance) map[string]character.Instance {
