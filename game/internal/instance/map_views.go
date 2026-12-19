@@ -3,6 +3,8 @@ package instance
 import (
 	"encoding/json"
 	"game/internal/fog"
+	"game/internal/tile"
+	"time"
 )
 
 // A snapshot replaces the entire local map. A patch replaces each listed
@@ -30,7 +32,29 @@ func (i *GameInstance) MapView(user string) (MapView, bool) {
 	if !ok {
 		return MapView{}, false
 	}
-	return MapView{Viewer: user, Revision: known.Revision, Tiles: known.Fog.Tiles(i.board)}, true
+	return i.mapViewLocked(user, known), true
+}
+
+// Keep live control out of fog history and derive ownership for this viewer only.
+func (i *GameInstance) mapViewLocked(user string, known personalMap) MapView {
+	tiles := known.Fog.Tiles(i.board)
+	now := time.Now()
+	for j := range tiles {
+		v := &tiles[j]
+		if v.Knowledge != fog.Scouted || (!v.InfiniteCrop && v.OriginOre == 0 && v.CrystalOre == 0) {
+			continue
+		}
+		p, ok := known.Fog.Absolute(tile.Position{X: v.X, Y: v.Y})
+		if !ok {
+			continue
+		}
+		state, revision, owner, until := i.controlAt(i.cell(p), now)
+		v.Control, v.TileRevision, v.MineOwner = state, revision, owner == user
+		if !until.IsZero() {
+			v.ProtectedUntil = until.UnixMilli()
+		}
+	}
+	return MapView{Viewer: user, Revision: known.Revision, Tiles: tiles}
 }
 
 func mapPatch(prev, now MapView) (string, MapView) {
@@ -79,7 +103,7 @@ func (i *GameInstance) publishMap(d *dispatch, user string, sent map[string]sent
 		return
 	}
 	gateway := i.players[user].Gateway
-	now := MapView{Viewer: user, Revision: known.Revision, Tiles: known.Fog.Tiles(i.board)}
+	now := i.mapViewLocked(user, known)
 	i.mu.RUnlock()
 	topic, patch := mapPatch(prev.view, now)
 	if topic == "" {

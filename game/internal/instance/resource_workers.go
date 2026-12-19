@@ -12,6 +12,7 @@ type siteAction uint8
 
 const (
 	siteAssign siteAction = iota
+	siteContest
 	siteRecall
 	siteTransfer
 	siteReplace
@@ -20,6 +21,7 @@ const (
 
 type siteEdit struct {
 	sequence uint64
+	revision uint64
 	kind     siteAction
 	id       string
 	from, to tile.Position
@@ -54,7 +56,7 @@ func (i *GameInstance) editSiteLocked(user string, edit siteEdit) error {
 	}
 	from, to, id := edit.from, edit.to, edit.id
 	switch edit.kind {
-	case siteAssign, siteReplace:
+	case siteAssign, siteReplace, siteContest:
 		if id == "" {
 			return ErrInvalidState
 		}
@@ -82,6 +84,10 @@ func (i *GameInstance) editSiteLocked(user string, edit siteEdit) error {
 			if !ok || t.Terrain == tile.Water || !i.knowledge[user].Fog.CanUse(i.board, p) {
 				return false
 			}
+			c := i.private.Controls[i.cell(p)]
+			if c.Battle != "" || now.Before(c.Until) && c.ProtectedBy != user {
+				return false
+			}
 			old[i.cell(p)] = t.Occupant
 			return true
 		}
@@ -90,6 +96,21 @@ func (i *GameInstance) editSiteLocked(user string, edit siteEdit) error {
 		}
 		if edit.kind == siteRecall || edit.kind == siteTransfer || edit.kind == siteSwap {
 			if !check(from) {
+				return ErrInvalidState
+			}
+		}
+		if edit.sequence != 0 {
+			route := i.players[user]
+			route.Sequence = edit.sequence
+			i.players[user] = route
+			i.revision++
+		}
+		if edit.kind == siteAssign || edit.kind == siteContest {
+			n := i.cell(to)
+			if edit.kind == siteContest || sites[n].OwnerID != "" {
+				return i.openContest(n, user, id, edit.revision, edit.kind == siteAssign, now)
+			}
+			if edit.revision != 0 && edit.revision != max(1, i.private.Controls[n].Revision) {
 				return ErrInvalidState
 			}
 		}
@@ -109,6 +130,9 @@ func (i *GameInstance) editSiteLocked(user string, edit siteEdit) error {
 			return w.CharacterID, nil
 		}
 		assign := func(p tile.Position, workerID string) error {
+			if i.reservedProducer(workerID) {
+				return ErrInvalidState
+			}
 			for _, c := range state.Roster() {
 				if c.ID != workerID {
 					continue
@@ -167,11 +191,12 @@ func (i *GameInstance) editSiteLocked(user string, edit siteEdit) error {
 			}
 			i.beginSite(user, i.cell(to), now)
 		}
-		if edit.sequence != 0 {
-			route := i.players[user]
-			route.Sequence = edit.sequence
-			i.players[user] = route
-			i.revision++
+		for n, prior := range old {
+			if (prior.CharacterID == "") != (sites[n].CharacterID == "") {
+				if err := i.staffingChange(n, now, edit.kind == siteAssign && edit.revision != 0); err != nil {
+					return err
+				}
+			}
 		}
 		return nil
 	})
@@ -183,7 +208,7 @@ func (i *GameInstance) editSiteLocked(user string, edit siteEdit) error {
 	return err
 }
 func (i *GameInstance) boundWorker(user, id string) bool {
-	if id == i.private.Life[user].WorkerID {
+	if i.reservedProducer(id) || id == i.private.Life[user].WorkerID {
 		return true
 	}
 	for _, w := range i.private.Events.Sites {
@@ -215,6 +240,12 @@ func (i *GameInstance) resetWorkers(user string, prev, next *fog.Fog, region []t
 	for _, p := range region {
 		if prev.Knowledge(p) != fog.Scouted || next.Knowledge(p) == fog.Scouted {
 			continue
+		}
+		n := i.cell(p)
+		if c := i.private.Controls[n]; c.Battle != "" && (c.Challenger == user || i.private.Events.Sites[n].OwnerID == user) {
+			if err := i.cancelSite(n); err != nil {
+				return err
+			}
 		}
 		if err := i.setProducer(user, p, character.Trapped, at); err != nil {
 			return err

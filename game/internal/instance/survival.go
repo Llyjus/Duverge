@@ -190,7 +190,7 @@ func (i *GameInstance) AssignWater(gateway, user string, seq uint64, data []byte
 	workers := maps.Clone(i.board.WaterWorkers)
 	err = i.transact(user, time.Now(), func(now time.Time) error {
 		l := i.private.Life[user]
-		if !l.Found || !i.knowledge[user].Fog.CanUse(i.board, l.Source) {
+		if i.reservedProducer(id) || !l.Found || !i.knowledge[user].Fog.CanUse(i.board, l.Source) {
 			return ErrInvalidState
 		}
 		if err := l.Assign(id); err != nil {

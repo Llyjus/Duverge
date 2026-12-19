@@ -39,7 +39,7 @@ func (i *GameInstance) foodFields(user string, allowed visibility.Mask, fields m
 	var l production.Ledger
 	reserves := map[int]int64{}
 	for n, w := range i.private.Events.Sites {
-		if w.OwnerID != user || !i.knowledge[user].Fog.CanUse(i.board, i.position(n)) {
+		if w.OwnerID != user || !i.siteWorking(user, n) {
 			continue
 		}
 		id, base, left := resourceAt(i.board.Tiles[n], prod.Rates)

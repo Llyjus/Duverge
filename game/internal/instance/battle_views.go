@@ -21,9 +21,14 @@ func (i *GameInstance) battleFields(user string, fields map[string]any) {
 			ids[k] = strings.TrimPrefix(cid, user+":")
 		}
 		power, _ := i.army(side, id)
-		windows = append(windows, map[string]any{"battle_id": id, "kind": m.Kind, "opponent": m.Sides[1-j].User,
+		window := map[string]any{"battle_id": id, "kind": m.Kind, "opponent": m.Sides[1-j].User,
 			"due_unix_ms": m.Due.UnixMilli(), "character_ids": ids, "power": power,
-			"confirmed": side.Confirmed, "attacker": j == 0 && m.Kind == "siege"})
+			"confirmed": side.Confirmed, "attacker": j == 0 && m.Kind == "siege"}
+		if n, ok := i.contestCell(id); ok {
+			p, _ := i.knowledge[user].Fog.Relative(i.position(n))
+			window["x"], window["y"] = p.X, p.Y
+		}
+		windows = append(windows, window)
 	}
 	for _, r := range state.Recent {
 		j := slices.Index(r.Users[:], user)

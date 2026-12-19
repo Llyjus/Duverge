@@ -44,6 +44,13 @@ func (i *GameInstance) workerFields(viewer, target string, mask visibility.Mask,
 			byID[w.CharacterID] = n
 		}
 	}
+	if own {
+		for n, c := range i.private.Controls {
+			if c.Challenger == target {
+				byID[c.Worker] = n
+			}
+		}
+	}
 	workers := []map[string]any{}
 	for _, c := range i.gameplay[target].Roster() {
 		if c.Template.Profession != character.Production {
@@ -78,6 +85,9 @@ func (i *GameInstance) workerFields(viewer, target string, mask visibility.Mask,
 			}
 			row["character_id"] = strings.TrimPrefix(c.ID, target+":")
 			row["status"] = c.Status
+			if assigned && i.private.Controls[n].Battle != "" {
+				row["status"] = "contested"
+			}
 			row["permanent"] = pump
 			if own {
 				row["eligible"] = assigned && s.Cycle.Sites[n] && c.Status == character.Working

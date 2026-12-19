@@ -4,6 +4,7 @@ import (
 	"game/internal/character"
 	"game/internal/fog"
 	"game/internal/player"
+	"game/internal/scheduler"
 	"game/internal/tile"
 	"maps"
 	"math"
@@ -28,7 +29,7 @@ func (u mineUndo) restore(i *GameInstance) {
 	}
 }
 
-func (i *GameInstance) changeMine(n int, next tile.Deposit, undo mineUndo) error {
+func (i *GameInstance) changeMine(n int, next tile.Deposit, undo mineUndo, at time.Time) error {
 	t := &i.board.Tiles[n]
 	if !canDeplete(t.Mine, next) {
 		return ErrInvalidState
@@ -63,6 +64,13 @@ func (i *GameInstance) changeMine(n int, next tile.Deposit, undo mineUndo) error
 		i.knowledge[user] = k
 	}
 	if empty {
+		if i.private.Controls[n].Battle != "" {
+			return ErrInvalidState
+		}
+		delete(i.private.Controls, n)
+		if err := i.scheduleProtection(at); err != nil {
+			return err
+		}
 		if w, ok := i.private.Events.Sites[n]; ok {
 			state := i.gameplay[w.OwnerID]
 			if state.Status() == player.Active {
@@ -114,13 +122,15 @@ func (i *GameInstance) SetMineRemaining(p tile.Position, next tile.Deposit) erro
 		return nil
 	}
 	old, rosters, known := i.private.clone(), maps.Clone(i.gameplay), maps.Clone(i.knowledge)
+	queue := i.tasks.Snapshot()
 	undo := mineUndo{}
-	err := i.changeMine(i.cell(p), next, undo)
+	err := i.changeMine(i.cell(p), next, undo, time.Now())
 	if err == nil {
 		err = i.commitPrivate()
 	}
 	if err != nil {
 		undo.restore(i)
+		i.tasks, _ = scheduler.Restore(queue)
 		i.private, i.gameplay, i.knowledge = old, rosters, known
 	}
 	return err

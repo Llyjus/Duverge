@@ -318,7 +318,8 @@ def recruitment_cases(room, names, tokens, clients):
                 check(any(t['x'] == t['y'] == 0 and t['building'] == 'base' for t in tiles), 'base')
                 check(any(abs(t['x']) + abs(t['y']) == 1 and t['infinite_crop'] for t in tiles), 'crop')
                 check(all(set(t) <= {'x','y','building','terrain','knowledge','infinite_crop',
-                                     'origin_ore','crystal_ore','water_kind','occupied'} for t in tiles), 'hidden map fields')
+                                     'origin_ore','crystal_ore','water_kind','occupied',
+                                     'control','tile_revision','protected_until_unix_ms','controlled_by_me'} for t in tiles), 'hidden map fields')
                 maps[index].append(state)
             elif kind in ('privateStateUpdate', 'playerViewUpdate'):
                 check(state['viewer_id'] == names[index], 'wrong recipient')
@@ -411,7 +412,8 @@ def recruitment_cases(room, names, tokens, clients):
                 until(0, lambda k, d: k == 'productionUpdate' and workers_match(active))
 
         expect_workers(None)
-        action('assignProduction', 2, character_id='2')
+        check(crop['control'] == 'unclaimed', crop)
+        action('assignProduction', 2, character_id='2', tile_revision=crop['tile_revision'])
         expect_workers('2')
         action('assignProduction', 3, accepted=False, character_id='4')
         action('replaceProduction', 3, character_id='4')
@@ -424,7 +426,8 @@ def recruitment_cases(room, names, tokens, clients):
             previous = len(maps[index])
             until(index, lambda k, d: production[index] and len(maps[index]) > previous)
         check(workers_match('4'), 'lost replacement on reconnect')
-        check(any(t.get('occupied') and all(t[k] == site[k] for k in site)
+        check(any(t.get('occupied') and t.get('controlled_by_me') and t.get('control') == 'controlled'
+                  and t['tile_revision'] > crop['tile_revision'] and all(t[k] == site[k] for k in site)
                   for t in maps[0][-1]['tiles']), 'missing occupied crop')
         action('recallProduction', 4)
         expect_workers(None)

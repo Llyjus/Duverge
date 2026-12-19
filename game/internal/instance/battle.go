@@ -43,27 +43,9 @@ func (i *GameInstance) StartBattle(kind, a, b string, window time.Duration) (str
 	}
 	var id string
 	err := i.privateEdit(a, func(now time.Time) error {
-		if i.gameplay[b].Status() != player.Active || a == b {
-			return ErrInvalidState
-		}
-		if err := i.settleLife(b, now); err != nil {
-			return err
-		}
-		state := &i.private.Battles
-		if state.Serial == math.MaxUint64 || !i.canDeploy(a, kind, true) {
-			return ErrInvalidState
-		}
-		state.Serial++
-		id = strconv.FormatUint(state.Serial, 10)
-		m, err := battle.New(id, kind, a, b, now.UTC().Add(window))
-		if err != nil {
-			return err
-		}
-		if state.Active == nil {
-			state.Active = map[string]battle.Match{}
-		}
-		state.Active[id] = m
-		return i.tasks.Register(scheduler.Task{ID: battlePrefix + id, Type: "battle", OwnerType: scheduler.Battle, OwnerID: id, Interval: window}, now)
+		var err error
+		id, err = i.startBattleLocked(kind, a, b, window, now)
+		return err
 	})
 	if err != nil {
 		return "", err
@@ -224,6 +206,11 @@ func (i *GameInstance) resolveBattle(id string, at time.Time) error {
 		}
 		i.private.Consumption[u] = food
 	}
+	if n, ok := i.contestCell(id); ok {
+		if err := i.settleSite(n, r); err != nil {
+			return err
+		}
+	}
 	delete(state.Active, id)
 	state.Recent = append(slices.Clip(state.Recent), r)
 	if len(state.Recent) > battleHistory {
@@ -256,6 +243,9 @@ func (i *GameInstance) CancelBattle(id string) error {
 		if _, ok := i.private.Battles.Active[id]; !ok {
 			return ErrInvalidState
 		}
+		if n, ok := i.contestCell(id); ok {
+			return i.cancelSite(n)
+		}
 		delete(i.private.Battles.Active, id)
 		return i.tasks.Cancel(battlePrefix + id)
 	})
@@ -269,4 +259,28 @@ func winner(users [2]string, power [2]character.Points) string {
 		return users[1]
 	}
 	return ""
+}
+
+func (i *GameInstance) startBattleLocked(kind, a, b string, window time.Duration, now time.Time) (string, error) {
+	if i.gameplay[b].Status() != player.Active || a == b {
+		return "", ErrInvalidState
+	}
+	if err := i.settleLife(b, now); err != nil {
+		return "", err
+	}
+	state := &i.private.Battles
+	if state.Serial == math.MaxUint64 || !i.canDeploy(a, kind, true) {
+		return "", ErrInvalidState
+	}
+	state.Serial++
+	id := strconv.FormatUint(state.Serial, 10)
+	m, err := battle.New(id, kind, a, b, now.UTC().Add(window))
+	if err != nil {
+		return "", err
+	}
+	if state.Active == nil {
+		state.Active = map[string]battle.Match{}
+	}
+	state.Active[id] = m
+	return id, i.tasks.Register(scheduler.Task{ID: battlePrefix + id, Type: "battle", OwnerType: scheduler.Battle, OwnerID: id, Interval: window}, now)
 }

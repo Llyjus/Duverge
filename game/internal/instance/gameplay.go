@@ -41,7 +41,7 @@ func (i *GameInstance) editPlayer(user string, edit func(*player.State) error) e
 		}
 		i.gameplay[user] = next
 		if next.Status() != player.Active {
-			i.stopPlayer(user)
+			return i.stopPlayer(user, at)
 		}
 		return nil
 	})

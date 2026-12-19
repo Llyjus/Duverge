@@ -22,16 +22,18 @@ type Wallet struct {
 	Recruitment recruitment.Account
 }
 type privateState struct {
-	Battles     battleState
-	Consumption map[string]upkeep
-	Production  map[string]productionState
-	Events      eventState
-	Life        map[string]life
-	Exploration map[string]exploration.State
-	Rules       config.Rules
-	Wallets     map[string]Wallet
-	Grants      visibility.Grants
-	Revision    uint64
+	Controls        map[int]siteControl
+	CollisionWindow time.Duration
+	Battles         battleState
+	Consumption     map[string]upkeep
+	Production      map[string]productionState
+	Events          eventState
+	Life            map[string]life
+	Exploration     map[string]exploration.State
+	Rules           config.Rules
+	Wallets         map[string]Wallet
+	Grants          visibility.Grants
+	Revision        uint64
 }
 
 func newPrivate(r config.Rules) privateState {
@@ -41,6 +43,7 @@ func (p privateState) clone() privateState {
 	p.Consumption = maps.Clone(p.Consumption)
 	p.Production = maps.Clone(p.Production)
 	p.Events = p.Events.clone()
+	p.Controls = maps.Clone(p.Controls)
 	p.Battles.Active = maps.Clone(p.Battles.Active)
 	p.Life = maps.Clone(p.Life)
 	p.Exploration = maps.Clone(p.Exploration) // States are copied before mutation.
@@ -53,7 +56,7 @@ const incomePrefix = "game/recruitment/"
 const expiryPrefix = "game/visibility/"
 
 func reserved(id string) bool {
-	return strings.HasPrefix(id, battlePrefix) || strings.HasPrefix(id, consumptionPrefix) || strings.HasPrefix(id, productionPrefix) || id == resourceTask || strings.HasPrefix(id, waterPrefix) || strings.HasPrefix(id, explorationPrefix) || strings.HasPrefix(id, incomePrefix) || strings.HasPrefix(id, expiryPrefix)
+	return id == protectionTask || strings.HasPrefix(id, battlePrefix) || strings.HasPrefix(id, consumptionPrefix) || strings.HasPrefix(id, productionPrefix) || id == resourceTask || strings.HasPrefix(id, waterPrefix) || strings.HasPrefix(id, explorationPrefix) || strings.HasPrefix(id, incomePrefix) || strings.HasPrefix(id, expiryPrefix)
 }
 
 func (i *GameInstance) initWallet(user string, now time.Time) error {
@@ -140,9 +143,7 @@ func (i *GameInstance) transact(user string, now time.Time, edit func(time.Time)
 	err := i.settleLife(user, now)
 	if err == nil {
 		err = edit(now)
-		if err == nil {
-			err = i.occupancyChanged(old.Events.Sites)
-		}
+
 	}
 	if err == nil && s.Attributes().Population.Exploration != i.explorers(user) {
 		err = i.syncExploration(user, now)
@@ -151,11 +152,7 @@ func (i *GameInstance) transact(user string, now time.Time, edit func(time.Time)
 		err = i.commitPrivate()
 	}
 	if err != nil {
-		for n, w := range old.Events.Sites {
-			if w.OwnerID == user {
-				i.board.Tiles[n].Occupant = w
-			}
-		}
+		i.restoreOccupants(old.Events.Sites)
 		i.private = old
 		i.tasks, _ = scheduler.Restore(queue)
 		i.players[user], i.gameplay = p, rosters
@@ -298,7 +295,10 @@ func (i *GameInstance) Revoke(viewer, target string, source visibility.Source) e
 		return nil
 	})
 }
-func (i *GameInstance) stopPlayer(user string) {
+func (i *GameInstance) stopPlayer(user string, at time.Time) error {
+	if err := i.releaseControls(user, at); err != nil {
+		return err
+	}
 	for id, m := range i.private.Battles.Active {
 		if m.Index(user) >= 0 {
 			delete(i.private.Battles.Active, id)
@@ -313,6 +313,9 @@ func (i *GameInstance) stopPlayer(user string) {
 		if w.OwnerID == user {
 			i.board.Tiles[n].Occupant = tile.Worker{}
 			delete(i.private.Events.Sites, n)
+			if err := i.staffingChange(n, at, false); err != nil {
+				return err
+			}
 		}
 	}
 	_ = i.tasks.Cancel(explorationPrefix + user)
@@ -324,6 +327,7 @@ func (i *GameInstance) stopPlayer(user string) {
 			i.removeGrant(key)
 		}
 	}
+	return nil
 }
 
 func (i *GameInstance) restorePrivate(saved *privateState, defaults config.Rules, now time.Time) error {
@@ -358,6 +362,9 @@ func (i *GameInstance) restorePrivate(saved *privateState, defaults config.Rules
 		return err
 	}
 	if err := i.restoreLife(now, expected, p.Consumption == nil); err != nil {
+		return err
+	}
+	if err := i.restoreControls(expected); err != nil {
 		return err
 	}
 	if err := i.restoreBattles(expected); err != nil {

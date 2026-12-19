@@ -26,16 +26,20 @@ const (
 )
 
 type TileView struct {
-	Occupied     bool           `json:"occupied,omitempty"`
-	WaterKind    tile.WaterKind `json:"water_kind,omitempty"`
-	X            int            `json:"x"`
-	Y            int            `json:"y"`
-	Knowledge    Knowledge      `json:"knowledge"`
-	Terrain      tile.Terrain   `json:"terrain"`
-	Building     tile.Building  `json:"building"`
-	InfiniteCrop bool           `json:"infinite_crop"`
-	OriginOre    int64          `json:"origin_ore"`
-	CrystalOre   int64          `json:"crystal_ore"`
+	Control        string         `json:"control,omitempty"`
+	TileRevision   uint64         `json:"tile_revision,omitempty"`
+	ProtectedUntil int64          `json:"protected_until_unix_ms,omitempty"`
+	MineOwner      bool           `json:"controlled_by_me,omitempty"`
+	Occupied       bool           `json:"occupied,omitempty"`
+	WaterKind      tile.WaterKind `json:"water_kind,omitempty"`
+	X              int            `json:"x"`
+	Y              int            `json:"y"`
+	Knowledge      Knowledge      `json:"knowledge"`
+	Terrain        tile.Terrain   `json:"terrain"`
+	Building       tile.Building  `json:"building"`
+	InfiniteCrop   bool           `json:"infinite_crop"`
+	OriginOre      int64          `json:"origin_ore"`
+	CrystalOre     int64          `json:"crystal_ore"`
 }
 
 type bitset []uint64

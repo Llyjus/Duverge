@@ -10,19 +10,20 @@ import (
 
 type Action struct {
 	ID       string
+	Revision uint64
 	From, To tile.Position
 }
 
 func IsAction(kind string) bool {
 	switch kind {
-	case "assignProduction", "replaceProduction", "recallProduction", "transferProduction", "swapProduction":
+	case "assignProduction", "contestResource", "replaceProduction", "recallProduction", "transferProduction", "swapProduction":
 		return true
 	}
 	return false
 }
 
-// Require every named key exactly once, including zero-valued coordinates.
-func object(d *json.Decoder, fields map[string]func() bool) bool {
+// Require each key exactly once unless explicitly marked optional.
+func object(d *json.Decoder, fields map[string]func() bool, optional ...string) bool {
 	if x, e := d.Token(); e != nil || x != json.Delim('{') {
 		return false
 	}
@@ -38,6 +39,9 @@ func object(d *json.Decoder, fields map[string]func() bool) bool {
 		delete(fields, key)
 	}
 	x, e := d.Token()
+	for _, key := range optional {
+		delete(fields, key)
+	}
 	return len(fields) == 0 && e == nil && x == json.Delim('}')
 }
 func ParseAction(kind string, raw []byte) (Action, error) {
@@ -64,7 +68,7 @@ func ParseAction(kind string, raw []byte) (Action, error) {
 	}
 	fields := point(&a.To)
 	switch kind {
-	case "assignProduction", "replaceProduction":
+	case "assignProduction", "contestResource", "replaceProduction":
 		fields["character_id"] = func() bool {
 			if d.Decode(&a.ID) != nil {
 				return false
@@ -77,7 +81,18 @@ func ParseAction(kind string, raw []byte) (Action, error) {
 	default:
 		fields = map[string]func() bool{"from": func() bool { return object(d, point(&a.From)) }, "to": func() bool { return object(d, point(&a.To)) }}
 	}
-	if !object(d, fields) {
+	if kind == "assignProduction" || kind == "contestResource" {
+		fields["tile_revision"] = func() bool {
+			token, err := d.Token()
+			n, ok := token.(json.Number)
+			if err != nil || !ok {
+				return false
+			}
+			a.Revision, err = strconv.ParseUint(n.String(), 10, 64)
+			return err == nil && a.Revision > 0
+		}
+	}
+	if !object(d, fields, "tile_revision") {
 		return Action{}, ErrInvalid
 	}
 	if _, e := d.Token(); e != io.EOF {

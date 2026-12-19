@@ -721,9 +721,22 @@ With `private_updates: true`, consume `productionUpdate` as a full owner snapsho
 
 Run `python3 scripts/match_e2e.py --production` for a two-client Docker check.
 
+### Resource contests
+
+Use the existing Gateway `playerAction` envelope and the shared sequence. On scouted farms and mines, read `control`, `tile_revision`, `controlled_by_me` (defaults to false) and `protected_until_unix_ms` when present. Clear these fields when a tile leaves live vision.
+
+| Action | Example payload | When to send |
+| --- | --- | --- |
+| `assignProduction` | `{"character_id":"2","x":1,"y":0,"tile_revision":1}` | Assign to an unclaimed site or your own protected vacancy |
+| `contestResource` | `{"character_id":"2","x":1,"y":0,"tile_revision":2}` | Challenge an opponent working an unprotected site |
+
+Two assignments based on the same vacancy can start a two-player contest within 500 ms if both players already scouted the site. Legacy assignments without a revision cannot trigger this shortcut. Challenges require an idle producer. Both producers remain reserved until resolution. A third player cannot join. The battle window includes relative `x` and `y`. Use the battle decisions below.
+
+Production on the contested tile stops immediately. The winner automatically staffs the tile. A tie releases both workers and leaves the tile unclaimed. Protection starts at victory and ends 60 seconds after the winner's next scheduled production boundary. If the win starts a new clock, protection lasts 60 seconds from victory. Recalling a worker or changing the interval does not move the deadline.
+
 ### Battle decisions
 
-Only server rules can open a two-player contest or siege. With `private_updates: true`, the owner's `privateStateUpdate.view.battles` lists active decisions. Each contains `battle_id`, `kind`, `opponent`, `attacker` (siege only role flag), `due_unix_ms`, your `character_ids`, `power` in thousandths and `confirmed`. Treat absent battle lists as empty when replacing a snapshot. Decisions use the shared player action sequence.
+The server opens a two-player battle after validating its trigger. With `private_updates: true`, the owner's `privateStateUpdate.view.battles` lists active decisions. Each contains `battle_id`, `kind`, `opponent`, `attacker` (siege only role flag), `due_unix_ms`, your `character_ids`, `power` in thousandths and `confirmed`. Treat absent battle lists as empty when replacing a snapshot. Decisions use the shared player action sequence.
 
 | Action | Example payload | Effect |
 | --- | --- | --- |

@@ -153,7 +153,7 @@ func (i *GameInstance) collect(user string, at time.Time, undo mineUndo) error {
 		} else {
 			next.CrystalOre -= amount
 		}
-		if err := i.changeMine(n, next, undo); err != nil {
+		if err := i.changeMine(n, next, undo, at); err != nil {
 			return err
 		}
 	}
@@ -384,5 +384,5 @@ func (i *GameInstance) interruptProduction(user string, n int) {
 
 func (i *GameInstance) siteWorking(user string, n int) bool {
 	w, ok := i.private.Events.Sites[n]
-	return ok && w.OwnerID == user && i.knowledge[user].Fog.CanUse(i.board, i.position(n))
+	return ok && i.private.Controls[n].Battle == "" && w.OwnerID == user && i.knowledge[user].Fog.CanUse(i.board, i.position(n))
 }

@@ -1,7 +1,6 @@
 package instance
 
 import (
-	"game/internal/fog"
 	"game/internal/player"
 	"game/internal/production"
 	"game/internal/tile"
@@ -25,8 +24,11 @@ func (i *GameInstance) ProductionAction(gateway, user string, seq uint64, kind s
 	if !validFrom || !validTo {
 		return Update{}, ErrInvalidState
 	}
-	e := siteEdit{from: from, to: to, sequence: seq}
+	e := siteEdit{from: from, to: to, sequence: seq, revision: a.Revision}
 	switch kind {
+	case "contestResource":
+		e.kind = siteContest
+		e.id = user + ":" + a.ID
 	case "assignProduction":
 		e.kind = siteAssign
 		e.id = user + ":" + a.ID
@@ -46,25 +48,12 @@ func (i *GameInstance) ProductionAction(gateway, user string, seq uint64, kind s
 	return i.snapshotPlayers(), nil
 }
 
-// A worker change affects the public tile only when its occupied bit flips.
-func (i *GameInstance) occupancyChanged(before map[int]tile.Worker) error {
-	after := i.private.Events.Sites
-	for u, k := range i.knowledge {
-		changed := func(a, b map[int]tile.Worker) bool {
-			for n := range a {
-				if _, ok := b[n]; !ok && k.Fog.Knowledge(i.position(n)) == fog.Scouted {
-					return true
-				}
-			}
-			return false
-		}
-		if changed(before, after) || changed(after, before) {
-			if k.Revision == math.MaxUint64 {
-				return ErrInvalidState
-			}
-			k.Revision++
-			i.knowledge[u] = k
-		}
+// Restore both sides, including transfers committed during a scheduler batch.
+func (i *GameInstance) restoreOccupants(before map[int]tile.Worker) {
+	for n := range i.private.Events.Sites {
+		i.board.Tiles[n].Occupant = before[n]
 	}
-	return nil
+	for n, w := range before {
+		i.board.Tiles[n].Occupant = w
+	}
 }

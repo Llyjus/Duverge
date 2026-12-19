@@ -195,6 +195,7 @@ func (i *GameInstance) stepLocked(replayPending bool, now time.Time) (time.Time,
 	previous := make(map[string]TaskResult)
 	rollback := func() {
 		undo.restore(i)
+		i.restoreOccupants(original.Events.Sites)
 		i.gameplay = rosters
 		i.knowledge = known
 		i.private = original
@@ -215,6 +216,14 @@ func (i *GameInstance) stepLocked(replayPending bool, now time.Time) (time.Time,
 			break
 		}
 		task := due[0]
+		if task.ID == protectionTask {
+			if err := i.expireProtection(task.Due); err != nil {
+				rollback()
+				return i.deadline, false, err
+			}
+			changed = true
+			continue
+		}
 		if id, ok := strings.CutPrefix(task.ID, battlePrefix); ok {
 			if err := i.resolveBattle(id, task.Due); err != nil {
 				rollback()
