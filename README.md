@@ -54,7 +54,24 @@ Each match has its own scheduler. Recruitment, production and upkeep intervals v
 
 ### Scouting, fog and hidden rewards
 
-Seeded generation selects Glacial Reverie, Hans Desert, Raucous Jungle, Paddy Waterlands or Frontier Isle. Terrain includes plains, hills and water. Each player tracks unknown, discovered (historical) and scouted (live, usable) cells. Expand from scouted cells in four cardinal directions. A broken route preserves knowledge. River crossing requires permission.
+Seeded generation picks one of twelve equally likely themes. Special drops are planned and currently disabled.
+
+| Theme | Chinese name | Planned drops |
+|---|---|---|
+| Glacial Reverie | 冰河旅梦 | Ice crystals, ancient fossils |
+| Hans Desert | 汉斯沙漠 | Gold, ancient tablets |
+| Raucous Jungle | 喧闹丛林 | Rare seeds, elven relics |
+| Paddy Waterlands | 稻中水乡 | Spirit rice, jade lotus |
+| Frontier Isle | 极境孤岛 | Coral, exotic beast eggs |
+| Emberfall Range | 烬火山脉 | Dragon scales, flame crystals |
+| Starfall Abyss | 沉星海渊 | Pearls, shipwreck treasure |
+| Twilight Court | 暮光王庭 | Equipment blueprints, historical records |
+| Hollow Labyrinth | 幽邃迷窟 | Gems, mysterious minerals |
+| Celestial Reach | 云上天境 | Flying creatures, sky crystals |
+| Everstill Necropolis | 永寂陵园 | Soul fragments, cursed relics |
+| Prismatic Grove | 幻彩菌林 | Mutant spores, rare herbs |
+
+Terrain includes plains, hills and water. Each player tracks unknown, discovered (historical) and scouted (live, usable) cells. Expand from scouted cells in four cardinal directions. A broken route preserves knowledge. River crossing requires permission.
 
 With explorers, a cell takes `20 / (exploration population + 1)` seconds before modifiers. Target a cell or direction, or default to a random unknown neighbor. Retargeting retains progress. With no explorers or targets the clock pauses without banking moves.
 

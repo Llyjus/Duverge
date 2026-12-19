@@ -6,15 +6,24 @@ import "math/rand/v2"
 type ID string
 
 const (
-	GlacialReverie  ID = "Glacial Reverie"
-	HansDesert      ID = "Hans Desert"
-	RaucousJungle   ID = "Raucous Jungle"
-	PaddyWaterlands ID = "Paddy Waterlands"
-	FrontierIsle    ID = "Frontier Isle"
+	GlacialReverie      ID = "Glacial Reverie"
+	HansDesert          ID = "Hans Desert"
+	RaucousJungle       ID = "Raucous Jungle"
+	PaddyWaterlands     ID = "Paddy Waterlands"
+	FrontierIsle        ID = "Frontier Isle"
+	EmberfallRange      ID = "Emberfall Range"
+	StarfallAbyss       ID = "Starfall Abyss"
+	TwilightCourt       ID = "Twilight Court"
+	HollowLabyrinth     ID = "Hollow Labyrinth"
+	CelestialReach      ID = "Celestial Reach"
+	EverstillNecropolis ID = "Everstill Necropolis"
+	PrismaticGrove      ID = "Prismatic Grove"
 )
 
-func All() [5]ID {
-	return [...]ID{GlacialReverie, HansDesert, RaucousJungle, PaddyWaterlands, FrontierIsle}
+func All() [12]ID {
+	return [...]ID{GlacialReverie, HansDesert, RaucousJungle, PaddyWaterlands, FrontierIsle,
+		EmberfallRange, StarfallAbyss, TwilightCourt, HollowLabyrinth, CelestialReach, EverstillNecropolis, PrismaticGrove,
+	}
 }
 func Pick(seed int64) ID {
 	ids := All()
@@ -32,6 +41,20 @@ func (id ID) Chinese() string {
 		return "稻中水乡"
 	case FrontierIsle:
 		return "极境孤岛"
+	case EmberfallRange:
+		return "烬火山脉"
+	case StarfallAbyss:
+		return "沉星海渊"
+	case TwilightCourt:
+		return "暮光王庭"
+	case HollowLabyrinth:
+		return "幽邃迷窟"
+	case CelestialReach:
+		return "云上天境"
+	case EverstillNecropolis:
+		return "永寂陵园"
+	case PrismaticGrove:
+		return "幻彩菌林"
 	}
 	return ""
 }

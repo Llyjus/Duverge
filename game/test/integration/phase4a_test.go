@@ -53,7 +53,7 @@ func TestPhase4ASeeds(t *testing.T) {
 			t.Fatal(seed, "restore")
 		}
 	}
-	if len(themes) != 5 {
+	if len(themes) != len(maptheme.All()) {
 		t.Fatal(themes)
 	}
 }
