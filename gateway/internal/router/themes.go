@@ -11,6 +11,10 @@ import (
 	"unicode/utf16"
 )
 
+const themePrefix = "profile:theme:v1:"
+const portraitPrefix = "profile:portrait:v1:"
+const bioPrefix = "profile:bio:v1:"
+
 // Public profile fields only. The writer is always taken from the authenticated session.
 type themeIDs struct {
 	Card int `json:"card"`
@@ -81,9 +85,6 @@ func themes(db *redis.Client) http.HandlerFunc {
 			return
 		}
 		// Separate keys preserve newer fields when an older client changes just its theme.
-		const themePrefix = "profile:theme:v1:"
-		const portraitPrefix = "profile:portrait:v1:"
-		const bioPrefix = "profile:bio:v1:"
 		keys := make([]string, 0, 3*(1+len(input.IDs)))
 		for _, id := range append([]string{user}, input.IDs...) {
 			if strings.TrimSpace(id) == "" || len(id) > 128 {
@@ -106,7 +107,11 @@ func themes(db *redis.Client) http.HandlerFunc {
 		if input.SaveBio {
 			writes[bioPrefix+user], _ = json.Marshal(input.publicBio)
 		}
-		if len(writes) > 0 && db.MSet(r.Context(), writes).Err() != nil {
+		nickname := ""
+		if input.SaveBio {
+			nickname = input.Nickname
+		}
+		if len(writes) > 0 && saveProfile(r.Context(), db, user, writes, nickname) != nil {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
@@ -115,19 +120,24 @@ func themes(db *redis.Client) http.HandlerFunc {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
-		result := make([]publicProfile, len(keys)/3)
-		decode := func(i int, dst any) bool {
-			text, ok := values[i].(string)
-			return ok && json.Unmarshal([]byte(text), dst) == nil
-		}
-		for i := range result {
-			row := &result[i]
-			decode(3*i, &row.themeIDs)
-			row.HasPortrait = decode(3*i+1, &row.portraitIDs)
-			row.HasBio = decode(3*i+2, &row.publicBio)
-		}
+		result := decodeProfiles(values)
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
 		_ = json.NewEncoder(w).Encode(map[string]any{"self": result[0], "items": result[1:]})
 	}
+}
+
+func decodeProfiles(values []any) []publicProfile {
+	result := make([]publicProfile, len(values)/3)
+	decode := func(i int, dst any) bool {
+		text, ok := values[i].(string)
+		return ok && json.Unmarshal([]byte(text), dst) == nil
+	}
+	for i := range result {
+		row := &result[i]
+		decode(3*i, &row.themeIDs)
+		row.HasPortrait = decode(3*i+1, &row.portraitIDs)
+		row.HasBio = decode(3*i+2, &row.publicBio)
+	}
+	return result
 }
