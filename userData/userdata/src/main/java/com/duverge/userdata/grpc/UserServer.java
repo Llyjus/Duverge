@@ -4,19 +4,24 @@ import org.springframework.grpc.server.service.GrpcService;
 
 import com.duverge.userdata.error.DatabaseCapacityUnavailableException;
 import com.duverge.userdata.error.DuplicateMessageIdException;
-import com.duverge.userdata.error.MessageIdStateException;
 import com.duverge.userdata.error.MessageIdProcessingException;
+import com.duverge.userdata.error.MessageIdStateException;
 import com.duverge.userdata.error.PasswordHashUnavailableException;
+import com.duverge.userdata.service.MatchHistoryService;
 import com.duverge.userdata.service.MatchResultService;
+import com.duverge.userdata.service.PlayerProgressService;
 import com.duverge.userdata.service.ProgressRules;
+import com.duverge.userdata.service.UserService;
 import com.example.userdata.grpc.MatchResultRequest;
 import com.example.userdata.grpc.MatchResultResponse;
-import com.duverge.userdata.service.PlayerProgressService;
-import com.duverge.userdata.service.UserService;
-import com.example.userdata.grpc.PlayerProgressRequest;
-import com.example.userdata.grpc.PlayerProgressResponse;
 import com.example.userdata.grpc.PlayerIdRequest;
 import com.example.userdata.grpc.PlayerIdResponse;
+import com.example.userdata.grpc.PlayerProgressRequest;
+import com.example.userdata.grpc.PlayerProgressResponse;
+import com.example.userdata.grpc.PublicStanding;
+import com.example.userdata.grpc.RecentMatch;
+import com.example.userdata.grpc.RecentMatchesRequest;
+import com.example.userdata.grpc.RecentMatchesResponse;
 import com.example.userdata.grpc.UserDataServiceGrpc;
 import com.example.userdata.grpc.UserLoginRequest;
 import com.example.userdata.grpc.UserLoginResponse;
@@ -37,14 +42,44 @@ public class UserServer extends UserDataServiceGrpc.UserDataServiceImplBase {
 
     private final MatchResultService matchResults;
     private final ProgressRules progressRules;
+    private final MatchHistoryService history;
 
     public UserServer(UserService userService, MeterRegistry meterRegistry, PlayerProgressService progressService,
-            MatchResultService matchResults, ProgressRules progressRules) {
+            MatchResultService matchResults, ProgressRules progressRules, MatchHistoryService history) {
+        this.history = history;
         this.progressRules = progressRules;
         this.matchResults = matchResults;
         this.progressService = progressService;
         this.userService = userService;
         this.meterRegistry = meterRegistry;
+    }
+
+    @Override
+    public void recentMatches(RecentMatchesRequest request, StreamObserver<RecentMatchesResponse> observer) {
+        if (!request.getPlayerId().matches("[1-9][0-9]{11}") || request.getOffset() < 0
+                || request.getOffset() > 1000000 || request.getLimit() < 1 || request.getLimit() > 20) {
+            observer.onError(Status.INVALID_ARGUMENT.withDescription("Invalid history query").asRuntimeException());
+            return;
+        }
+        try {
+            var response = RecentMatchesResponse.newBuilder().setPlayerId(request.getPlayerId());
+            var rows = recordLatency("recentMatches", () -> history.recent(
+                    request.getPlayerId(), request.getOffset(), request.getLimit()));
+            for (var row : rows) {
+                var match = RecentMatch.newBuilder().setRoomType(row.roomType()).setGameMode(row.gameMode())
+                        .setEndedAtUnix(row.endedAtUnix()).setRank(row.rank()).setTeamId(row.teamId())
+                        .setWinnerTeamId(row.winnerTeamId());
+                for (var player : row.players()) {
+                    match.addPlayers(PublicStanding.newBuilder().setPlayerId(player.playerId())
+                            .setTeamId(player.teamId()).setRank(player.rank()));
+                }
+                response.addMatches(match);
+            }
+            observer.onNext(response.build());
+            observer.onCompleted();
+        } catch (DatabaseCapacityUnavailableException e) {
+            observer.onError(Status.RESOURCE_EXHAUSTED.withDescription("Database busy").asRuntimeException());
+        }
     }
 
     @Override
@@ -92,6 +127,7 @@ public class UserServer extends UserDataServiceGrpc.UserDataServiceImplBase {
                     .setLevel(row.getLevel())
                     .setExperience(row.getExperience())
                     .setRankedPoints(row.getRankedPoints())
+                    .setRankedPosition(history.rankedPosition(request.getPlayerId()))
                     .setSoloLeaguePoints(row.getSoloLeaguePoints())
                     .setDuoLeaguePoints(row.getDuoLeaguePoints());
             progressRules.nextLevel(row.getLevel()).ifPresent(response::setExperienceToNextLevel);

@@ -7,6 +7,7 @@ option java_multiple_files = true;
 option java_package = "com.example.userdata.grpc";
 
 service UserDataService {
+  rpc RecentMatches(RecentMatchesRequest) returns (RecentMatchesResponse) {}
   rpc RecordMatchResult(MatchResultRequest) returns (MatchResultResponse) {}
   rpc GetPlayerProgress(PlayerProgressRequest) returns (PlayerProgressResponse) {}
   // Internal identity lookup. Never return account_id in public profile JSON.
@@ -85,4 +86,31 @@ message MatchResultRequest {
 
 message MatchResultResponse {
   string completion_id = 1;
+}
+
+message RecentMatchesRequest {
+  string player_id = 1;
+  int32 offset = 2;
+  int32 limit = 3;
+}
+
+message PublicStanding {
+  string player_id = 1;
+  int32 team_id = 2;
+  int32 rank = 3;
+}
+
+message RecentMatch {
+  string room_type = 1;
+  string game_mode = 2;
+  int64 ended_at_unix = 3;
+  int32 rank = 4;
+  int32 team_id = 5;
+  int32 winner_team_id = 6;
+  repeated PublicStanding players = 7;
+}
+
+message RecentMatchesResponse {
+  string player_id = 1;
+  repeated RecentMatch matches = 2;
 }

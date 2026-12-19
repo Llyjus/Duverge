@@ -19,6 +19,7 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
+	UserDataService_RecentMatches_FullMethodName     = "/user_info.UserDataService/RecentMatches"
 	UserDataService_RecordMatchResult_FullMethodName = "/user_info.UserDataService/RecordMatchResult"
 	UserDataService_GetPlayerProgress_FullMethodName = "/user_info.UserDataService/GetPlayerProgress"
 	UserDataService_ResolvePlayerId_FullMethodName   = "/user_info.UserDataService/ResolvePlayerId"
@@ -30,6 +31,7 @@ const (
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 type UserDataServiceClient interface {
+	RecentMatches(ctx context.Context, in *RecentMatchesRequest, opts ...grpc.CallOption) (*RecentMatchesResponse, error)
 	RecordMatchResult(ctx context.Context, in *MatchResultRequest, opts ...grpc.CallOption) (*MatchResultResponse, error)
 	GetPlayerProgress(ctx context.Context, in *PlayerProgressRequest, opts ...grpc.CallOption) (*PlayerProgressResponse, error)
 	// Internal identity lookup. Never return account_id in public profile JSON.
@@ -44,6 +46,16 @@ type userDataServiceClient struct {
 
 func NewUserDataServiceClient(cc grpc.ClientConnInterface) UserDataServiceClient {
 	return &userDataServiceClient{cc}
+}
+
+func (c *userDataServiceClient) RecentMatches(ctx context.Context, in *RecentMatchesRequest, opts ...grpc.CallOption) (*RecentMatchesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RecentMatchesResponse)
+	err := c.cc.Invoke(ctx, UserDataService_RecentMatches_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (c *userDataServiceClient) RecordMatchResult(ctx context.Context, in *MatchResultRequest, opts ...grpc.CallOption) (*MatchResultResponse, error) {
@@ -100,6 +112,7 @@ func (c *userDataServiceClient) UserLogin(ctx context.Context, in *UserLoginRequ
 // All implementations must embed UnimplementedUserDataServiceServer
 // for forward compatibility.
 type UserDataServiceServer interface {
+	RecentMatches(context.Context, *RecentMatchesRequest) (*RecentMatchesResponse, error)
 	RecordMatchResult(context.Context, *MatchResultRequest) (*MatchResultResponse, error)
 	GetPlayerProgress(context.Context, *PlayerProgressRequest) (*PlayerProgressResponse, error)
 	// Internal identity lookup. Never return account_id in public profile JSON.
@@ -116,6 +129,9 @@ type UserDataServiceServer interface {
 // pointer dereference when methods are called.
 type UnimplementedUserDataServiceServer struct{}
 
+func (UnimplementedUserDataServiceServer) RecentMatches(context.Context, *RecentMatchesRequest) (*RecentMatchesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RecentMatches not implemented")
+}
 func (UnimplementedUserDataServiceServer) RecordMatchResult(context.Context, *MatchResultRequest) (*MatchResultResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method RecordMatchResult not implemented")
 }
@@ -150,6 +166,24 @@ func RegisterUserDataServiceServer(s grpc.ServiceRegistrar, srv UserDataServiceS
 		t.testEmbeddedByValue()
 	}
 	s.RegisterService(&UserDataService_ServiceDesc, srv)
+}
+
+func _UserDataService_RecentMatches_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RecentMatchesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(UserDataServiceServer).RecentMatches(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: UserDataService_RecentMatches_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(UserDataServiceServer).RecentMatches(ctx, req.(*RecentMatchesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
 }
 
 func _UserDataService_RecordMatchResult_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
@@ -249,6 +283,10 @@ var UserDataService_ServiceDesc = grpc.ServiceDesc{
 	ServiceName: "user_info.UserDataService",
 	HandlerType: (*UserDataServiceServer)(nil),
 	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "RecentMatches",
+			Handler:    _UserDataService_RecentMatches_Handler,
+		},
 		{
 			MethodName: "RecordMatchResult",
 			Handler:    _UserDataService_RecordMatchResult_Handler,

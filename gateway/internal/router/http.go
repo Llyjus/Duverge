@@ -45,6 +45,8 @@ func NewHTTPRouter(userDataClient *userdata.Client,
 	RegisterRoute(mux, "/auth/refresh", authhttp.NewRefreshHandler(refreshTokens), policy)
 	RegisterRoute(mux, "/auth/logout", authhttp.NewLogoutHandler(refreshTokens, connections), policy)
 
+	RegisterRoute(mux, "/rank/position", middleware.JWT(tokens, playerStats(userDataClient, false)), policy)
+	RegisterRoute(mux, "/matches/recent", middleware.JWT(tokens, playerStats(userDataClient, true)), policy)
 	RegisterRoute(mux, "/players/profile", middleware.JWT(tokens, playerDirectory(userDataClient, redisClient, false)), policy)
 	RegisterRoute(mux, "/players/search", middleware.JWT(tokens, playerDirectory(userDataClient, redisClient, true)), policy)
 	RegisterRoute(mux, "/lobby/me", middleware.JWT(tokens, lobbyMe(userDataClient)), policy)
