@@ -101,6 +101,7 @@ func main() {
 
 	manager := connection.NewConnectionManager()
 	manager.Identities = userDataClient
+	manager.PersistPrivate = userDataClient.PersistPrivate
 	var gameStream *gameclient.Client
 	var cancelGame context.CancelFunc
 	var gameDone chan struct{}

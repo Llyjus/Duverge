@@ -9,6 +9,7 @@ from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
 
+import chat_case
 import match_e2e as api
 from match_e2e import check, compose, post, send, receive
 
@@ -66,6 +67,8 @@ def lobby(stack):
         check(json.load(response)['result'], 'invite admission')
     print('PASS public ID invitation and membership', flush=True)
 
+
+    chat_case.run(tokens, ids, clients, room)
 
     def change(index, action, **opts):
         reply = post('/room/room', dict(type=action, roomId=room, **opts), tokens[index])

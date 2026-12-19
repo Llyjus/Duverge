@@ -37,6 +37,12 @@ func (p *presence) read(value any, user string) bool {
 }
 
 func privateChat(ctx context.Context, db *redis.Client, manager *connection.ConnectionManager, sender *connection.Session, msg protocol.PrivateChatMessage) error {
+	// Client timestamps and IDs never determine ordering or ownership.
+	msg.SentAt = time.Now().UnixMilli()
+	msg.MessageID = uuid.NewString()
+	if len(msg.Content) > 8192 || strings.TrimSpace(msg.Content) == "" || sender.UserID == msg.To && msg.IDKind == "" {
+		return protocol.ErrInvalidMessage
+	}
 	if msg.Type != "text" && msg.Type != "emoji" && msg.Type != "room_invite" {
 		return protocol.ErrInvalidMessage
 	}
@@ -91,20 +97,35 @@ func privateChat(ctx context.Context, db *redis.Client, manager *connection.Conn
 	if !ok || current != sender || values[0] != "session:"+sender.ConnectionID || values[1] != hint {
 		return protocol.ErrForbidden
 	}
+	save := func() error {
+		if manager.PersistPrivate == nil {
+			return protocol.ErrForbidden
+		}
+		return manager.PersistPrivate(ctx, msg.MessageID, sender.UserID, msg.To, msg.Type, msg.Content, msg.SentAt)
+	}
 	var target presence
 	if !target.read(values[2], msg.To) {
+		// Offline users can collect one-to-one messages on the next history pull.
+		// Never bypass an active match or a malformed presence record.
+		if !invite && initial.Status != "in_game" && values[3] == nil &&
+			(values[2] == nil || (target.Connection == "disconnected" && (target.User == "" || target.User == msg.To) && (target.Status == "in_lobby" || target.Status == "in_room"))) {
+			return save()
+		}
 		return protocol.ErrForbidden
 	}
 
 	if initial.Status != "in_game" && target.Status != "in_game" {
 		session, ok := manager.Get(msg.To)
 		if !ok {
+			if !invite {
+				return save()
+			}
 			return protocol.ErrNotFound
 		}
 		if values[3] != "session:"+session.ConnectionID {
 			return protocol.ErrForbidden
 		}
-		body, err := protocol.MarshalChatPost(protocol.ChatPost{MessageID: uuid.NewString(), SenderID: from, IDKind: msg.IDKind, Type: msg.Type, Content: msg.Content})
+		body, err := protocol.MarshalChatPost(protocol.ChatPost{MessageID: msg.MessageID, SentAt: msg.SentAt, SenderID: from, IDKind: msg.IDKind, Type: msg.Type, Content: msg.Content})
 		if err != nil {
 			return err
 		}
@@ -116,9 +137,14 @@ func privateChat(ctx context.Context, db *redis.Client, manager *connection.Conn
 			if initial.Room != parts[2] {
 				return protocol.ErrForbidden
 			}
-			return sendInvitation(ctx, db, sender.UserID, session, parts[1], parts[2], keys, values, body)
+			return sendInvitation(ctx, db, sender.UserID, session, parts[1], parts[2], keys, values, body, save)
 		}
-		return session.WriteMessage(body)
+		if err := save(); err != nil {
+			return err
+		}
+		// A disconnected socket can catch up from durable history.
+		_ = session.WriteMessage(body)
+		return nil
 	}
 	if invite || msg.IDKind != "" || initial.Status != "in_game" || target.Status != "in_game" || initial.Room != target.Room ||
 		manager.ContactChat == nil || msg.To == sender.UserID {
@@ -151,7 +177,7 @@ func isInvitation(kind, content string) bool {
 	return kind == "room_invite" || strings.HasPrefix(strings.TrimSpace(content), "Duverge:room:")
 }
 
-func sendInvitation(ctx context.Context, db *redis.Client, sender string, target *connection.Session, kind, code string, keys []string, snapshot []any, body []byte) error {
+func sendInvitation(ctx context.Context, db *redis.Client, sender string, target *connection.Session, kind, code string, keys []string, snapshot []any, body []byte, save func() error) error {
 	const ttl = 30 * time.Second
 	roomKey := "room:" + code
 	key := "invite:v1:" + code + ":" + target.UserID
@@ -194,7 +220,10 @@ func sendInvitation(ctx context.Context, db *redis.Client, sender string, target
 	if err != nil {
 		return err
 	}
-	if err = target.WriteMessage(body); err != nil {
+	if err = save(); err == nil {
+		err = target.WriteMessage(body)
+	}
+	if err != nil {
 		// A failed socket write must not leave an undelivered invitation usable.
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
 		defer cancel()

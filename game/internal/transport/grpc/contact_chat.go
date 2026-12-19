@@ -16,6 +16,8 @@ import (
 // It must neither spend a gameplay sequence nor broadcast a public snapshot.
 func (h *GameHandler) contactChat(s *GatewayStream, i *instance.GameInstance, a *pb.PlayerAction) error {
 	var msg struct {
+		ID      string `json:"message_id,omitempty"`
+		SentAt  int64  `json:"sent_at_unix_ms,omitempty"`
 		To      string `json:"to"`
 		Type    string `json:"type"`
 		Content string `json:"content"`
@@ -38,7 +40,15 @@ func (h *GameHandler) contactChat(s *GatewayStream, i *instance.GameInstance, a 
 	if target == nil {
 		return instance.ErrInvalidState
 	}
-	body, err := json.Marshal(map[string]string{"from": a.UserId, "to": msg.To, "type": msg.Type, "content": msg.Content})
+	if a.ActionType == "checkContact" {
+		return nil
+	}
+	post := map[string]any{"from": a.UserId, "to": msg.To, "type": msg.Type, "content": msg.Content}
+	if msg.ID != "" && msg.SentAt > 0 {
+		post["message_id"] = msg.ID
+		post["sent_at_unix_ms"] = msg.SentAt
+	}
+	body, err := json.Marshal(post)
 	if err != nil {
 		return err
 	}

@@ -36,6 +36,12 @@ func TestPrivateInvitation(t *testing.T) {
 	defer db.Close()
 	manager := connection.NewConnectionManager()
 	manager.Identities = chatIDs{}
+	manager.PersistPrivate = func(_ context.Context, id, from, to, kind, content string, at int64) error {
+		if id == "" || at <= 0 || from != "internal-a" || to != "internal-b" {
+			return protocol.ErrInvalidMessage
+		}
+		return nil
+	}
 	conn, peer := net.Pipe()
 	defer conn.Close()
 	defer peer.Close()

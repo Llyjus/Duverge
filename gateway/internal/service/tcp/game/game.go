@@ -91,7 +91,7 @@ func Bind(manager *connection.ConnectionManager, store *redis.Client, client *ga
 		case "playerReconnect":
 		// JWT identity and current membership are checked by Gateway.
 		case "playerAction":
-			if in.Action == "contactChat" {
+			if in.Action == "contactChat" || in.Action == "checkContact" {
 				return protocol.ErrForbidden
 			}
 			if !s.Joined(in.Instance) {

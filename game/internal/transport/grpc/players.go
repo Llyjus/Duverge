@@ -48,7 +48,7 @@ func (h *GameHandler) player(s *GatewayStream, m *pb.GatewayMessage) error {
 		if err == nil {
 			if a.ActionType == "pickHero" || a.ActionType == "confirmHero" || a.ActionType == "submitLoadout" {
 				update, err = i.DraftAction(s.gatewayID, a.UserId, a.Sequence, a.ActionType, a.Payload)
-			} else if a.ActionType == "contactChat" {
+			} else if a.ActionType == "contactChat" || a.ActionType == "checkContact" {
 				err = h.contactChat(s, i, a)
 			} else if trade.IsAction(a.ActionType) {
 				var command trade.Action

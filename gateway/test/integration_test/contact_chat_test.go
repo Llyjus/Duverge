@@ -34,12 +34,13 @@ func (p *contactPeer) Connect(stream pb.GameService_ConnectServer) error {
 			continue
 		}
 		p.actions <- action
-		accepted := string(action.Payload) == `{"to":"b","type":"emoji","content":"👍"}`
+		var msg protocol.PrivateChatMessage
+		accepted := json.Unmarshal(action.Payload, &msg) == nil && msg.To == "b" && msg.Type == "emoji" && msg.Content == "👍" && msg.SentAt > 0 && msg.MessageID != ""
 		reply := &pb.ActionResponse{UserId: "a", InstanceId: "m", Accepted: accepted}
 		if err = stream.Send(&pb.GameMessage{RequestId: req.RequestId, Body: &pb.GameMessage_ActionResponse{ActionResponse: reply}}); err != nil {
 			return err
 		}
-		if accepted {
+		if accepted && action.ActionType == "contactChat" {
 			b := &pb.Broadcast{InstanceId: "m", TargetUserIds: []string{"b"}, Topic: "contactChat", Payload: []byte(`{"from":"a","to":"b","type":"emoji","content":"👍"}`)}
 			if err = stream.Send(&pb.GameMessage{Body: &pb.GameMessage_Broadcast{Broadcast: b}}); err != nil {
 				return err
@@ -49,7 +50,7 @@ func (p *contactPeer) Connect(stream pb.GameService_ConnectServer) error {
 }
 
 func TestContactChatStream(t *testing.T) {
-	peer := &contactPeer{actions: make(chan *pb.PlayerAction, 2)}
+	peer := &contactPeer{actions: make(chan *pb.PlayerAction, 3)}
 	addr := startGRPCListener(t, func(g *grpc.Server) { pb.RegisterGameServiceServer(g, peer) })
 	client, err := gameclient.NewClient(addr, "gw", &startRoom{}, nil)
 	if err != nil {
@@ -62,6 +63,11 @@ func TestContactChatStream(t *testing.T) {
 	db := redis.NewClient(&redis.Options{Addr: cache.Addr()})
 	defer db.Close()
 	m := connection.NewConnectionManager()
+	var saved []string
+	m.PersistPrivate = func(_ context.Context, id, from, to, kind, content string, at int64) error {
+		saved = append(saved, content)
+		return nil
+	}
 	tcpgame.Bind(m, db, client)
 	go client.Run(ctx)
 	a, b := openViewSocket(t, m, "a", false), openViewSocket(t, m, "b", false)
@@ -82,9 +88,12 @@ func TestContactChatStream(t *testing.T) {
 	if err = send(`{"type":"private","data":{"from":"fake","to":"b","type":"emoji","content":"👍"}}`); err != nil {
 		t.Fatal(err)
 	}
-	for range 2 {
+	if len(saved) != 1 || saved[0] != "👍" {
+		t.Fatal(saved)
+	}
+	for _, kind := range []string{"checkContact", "checkContact", "contactChat"} {
 		action := <-peer.actions
-		if action.ActionType != "contactChat" || action.UserId != "a" || action.Sequence != 0 || action.InstanceId != "m" {
+		if action.ActionType != kind || action.UserId != "a" || action.Sequence != 0 || action.InstanceId != "m" {
 			t.Fatal(action)
 		}
 	}

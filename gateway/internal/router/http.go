@@ -45,6 +45,8 @@ func NewHTTPRouter(userDataClient *userdata.Client,
 	RegisterRoute(mux, "/auth/refresh", authhttp.NewRefreshHandler(refreshTokens), policy)
 	RegisterRoute(mux, "/auth/logout", authhttp.NewLogoutHandler(refreshTokens, connections), policy)
 
+	RegisterRoute(mux, "/chat/history", middleware.JWT(tokens, chatHistory(userDataClient)), policy)
+	RegisterRoute(mux, "/chat/read", middleware.JWT(tokens, chatRead(userDataClient)), policy)
 	RegisterRoute(mux, "/characters/catalog", middleware.JWT(tokens, http.HandlerFunc(characterCatalog)), policy)
 	RegisterRoute(mux, "/mail/list", middleware.JWT(tokens, mailList(userDataClient)), policy)
 	for _, action := range []string{"read", "claim", "delete-read"} {

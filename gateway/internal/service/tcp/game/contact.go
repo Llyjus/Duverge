@@ -20,27 +20,42 @@ func bindContactChat(manager *connection.ConnectionManager, client *gameclient.C
 		if !validContact(msg) {
 			return protocol.ErrInvalidMessage
 		}
+		if manager.PersistPrivate == nil {
+			return protocol.ErrForbidden
+		}
 		payload, err := json.Marshal(msg)
 		if err != nil || len(payload) > 60<<10 {
 			return protocol.ErrInvalidMessage
 		}
-		action := &pb.PlayerAction{UserId: s.UserID, InstanceId: instance, ActionType: "contactChat", Payload: payload}
-		// Cancellation can race with the stream callback. Never block its reader.
-		accepted := make(chan bool, 1)
-		if err := client.Player(ctx, nil, action, func(reply *pb.GameMessage) {
-			accepted <- reply.GetActionResponse().GetAccepted()
-		}); err != nil {
+		request := func(kind string) error {
+			action := &pb.PlayerAction{UserId: s.UserID, InstanceId: instance, ActionType: kind, Payload: payload}
+			// Cancellation can race with the stream callback. Never block its reader.
+			accepted := make(chan bool, 1)
+			if err := client.Player(ctx, nil, action, func(reply *pb.GameMessage) {
+				accepted <- reply.GetActionResponse().GetAccepted()
+			}); err != nil {
+				return err
+			}
+			select {
+			case ok := <-accepted:
+				if !ok {
+					return protocol.ErrForbidden
+				}
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		// Validate contact before writing history. Game checks the route again
+		// on dispatch, but a lost connection cannot erase an accepted post.
+		if err := request("checkContact"); err != nil {
 			return err
 		}
-		select {
-		case ok := <-accepted:
-			if !ok {
-				return protocol.ErrForbidden
-			}
-			return nil
-		case <-ctx.Done():
-			return ctx.Err()
+		if err := manager.PersistPrivate(ctx, msg.MessageID, s.UserID, msg.To, msg.Type, msg.Content, msg.SentAt); err != nil {
+			return err
 		}
+		_ = request("contactChat")
+		return nil
 	}
 }
 
@@ -57,7 +72,10 @@ func deliverContactChat(manager *connection.ConnectionManager, b *pb.Broadcast) 
 	if !ok {
 		return
 	}
-	body, err := protocol.CapsulateChatMessage(uuid.NewString(), msg.From, msg.To, msg.Type, msg.Content)
+	if msg.MessageID == "" {
+		msg.MessageID = uuid.NewString()
+	}
+	body, err := protocol.MarshalChatPost(protocol.ChatPost{MessageID: msg.MessageID, SentAt: msg.SentAt, SenderID: msg.From, Type: msg.Type, Content: msg.Content})
 	if err == nil {
 		s.QueueContactChat(body, b.InstanceId)
 	}

@@ -17,15 +17,16 @@ type IdentityResolver interface {
 }
 
 type ConnectionManager struct {
-	Identities  IdentityResolver
-	ContactChat func(context.Context, *Session, string, protocol.PrivateChatMessage) error
-	Claim       func(context.Context, string, string) (string, string, error)
-	claimLocks  [128]sync.Mutex
-	Game        func(context.Context, *Session, protocol.Message) error
-	mu          sync.RWMutex
-	sessions    map[string]*Session
-	gatewayID   string
-	nextVersion uint64
+	PersistPrivate func(ctx context.Context, id, from, to, kind, content string, at int64) error
+	Identities     IdentityResolver
+	ContactChat    func(context.Context, *Session, string, protocol.PrivateChatMessage) error
+	Claim          func(context.Context, string, string) (string, string, error)
+	claimLocks     [128]sync.Mutex
+	Game           func(context.Context, *Session, protocol.Message) error
+	mu             sync.RWMutex
+	sessions       map[string]*Session
+	gatewayID      string
+	nextVersion    uint64
 }
 
 func NewConnectionManager(gatewayIDs ...string) *ConnectionManager {

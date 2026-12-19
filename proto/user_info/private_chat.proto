@@ -1,0 +1,45 @@
+syntax = "proto3";
+
+package user_info;
+
+option go_package = "gateway/proto/userdata/gen";
+option java_multiple_files = true;
+option java_package = "com.example.userdata.grpc";
+
+service PrivateChatService {
+  rpc SavePrivate(PrivatePost) returns (PrivatePost) {}
+  rpc History(ChatPage) returns (ChatHistory) {}
+  rpc MarkRead(ChatRead) returns (ChatReceipt) {}
+}
+
+message PrivatePost {
+  string message_id = 1;
+  string sender_id = 2;
+  string recipient_id = 3;
+  string type = 4;
+  string content = 5;
+  int64 sent_at_unix_millis = 6;
+  int64 cursor = 7;
+  bool read = 8;
+}
+
+message ChatPage {
+  string player_id = 1;
+  string peer_id = 2;
+  int64 after = 3;
+  int32 limit = 4;
+}
+
+message ChatHistory {
+  repeated PrivatePost items = 1;
+}
+
+message ChatRead {
+  string player_id = 1;
+  string peer_id = 2;
+  int64 through = 3;
+}
+
+message ChatReceipt {
+  int32 changed = 1;
+}
