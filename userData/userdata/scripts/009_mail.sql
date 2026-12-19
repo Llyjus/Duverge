@@ -1,0 +1,20 @@
+CREATE TABLE IF NOT EXISTS player_mail (
+    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    mail_id VARCHAR(36) NOT NULL,
+    user_id BIGINT NOT NULL,
+    batch_id VARCHAR(255) NOT NULL,
+    title VARCHAR(255) NOT NULL,
+    sender VARCHAR(255) NOT NULL,
+    sent_at_unix BIGINT NOT NULL,
+    body LONGTEXT NOT NULL,
+    is_read BOOLEAN NOT NULL DEFAULT FALSE,
+    claimed BOOLEAN NOT NULL DEFAULT FALSE,
+    gold BIGINT NOT NULL DEFAULT 0,
+    ore BIGINT NOT NULL DEFAULT 0,
+    CONSTRAINT uk_mail_id UNIQUE (mail_id),
+    CONSTRAINT uk_mail_user_batch UNIQUE (user_id, batch_id),
+    CONSTRAINT fk_mail_user FOREIGN KEY (user_id) REFERENCES users (id),
+    CONSTRAINT ck_mail_amounts CHECK (gold >= 0 AND ore >= 0),
+    INDEX ix_mail_user_time (user_id, sent_at_unix, id),
+    INDEX ix_mail_user_read_time (user_id, is_read, sent_at_unix, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;

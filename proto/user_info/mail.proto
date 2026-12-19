@@ -1,0 +1,47 @@
+syntax = "proto3";
+
+package user_info;
+
+option go_package = "gateway/proto/userdata/gen";
+option java_multiple_files = true;
+option java_package = "com.example.userdata.grpc";
+
+service MailService {
+  rpc ListMail(MailPage) returns (Inbox) {}
+  rpc ReadMail(MailSelection) returns (MailChange) {}
+}
+
+message MailPage {
+  string player_id = 1;
+  bool unread_only = 2;
+  int32 offset = 3;
+  int32 limit = 4;
+}
+
+message MailSelection {
+  string player_id = 1;
+  repeated string mail_ids = 2;
+  bool all = 3;
+}
+
+message MailChange {
+  string player_id = 1;
+  int32 changed = 2;
+}
+
+message Inbox {
+  string player_id = 1;
+  repeated Letter letters = 2;
+}
+
+message Letter {
+  string mail_id = 1;
+  string title = 2;
+  string sender = 3;
+  int64 sent_at_unix = 4;
+  string body = 5;
+  bool read = 6;
+  bool claimed = 7;
+  int64 gold = 8;
+  int64 ore = 9;
+}
