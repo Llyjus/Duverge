@@ -405,6 +405,13 @@ func (i *GameInstance) restorePrivate(saved *privateState, defaults config.Rules
 	if p.Rules.InitialFood < 0 || p.Rules.Interval < time.Millisecond || p.Rules.Amount < 0 || p.Wallets == nil || p.Grants == nil || len(p.Wallets) != len(i.players) || p.Revision == math.MaxUint64 {
 		return ErrInvalidState
 	}
+	// Missing technology is the Lv.0 state of pre-7A saves. Never
+	// replay upgrade costs or invoke effect providers during recovery.
+	for u, state := range p.Technologies {
+		if _, ok := i.players[u]; !ok || !state.Valid() {
+			return ErrInvalidState
+		}
+	}
 	for u, v := range p.Watching {
 		if !i.canWatch(u, v) {
 			return ErrInvalidState

@@ -3,6 +3,7 @@ package grpc
 import (
 	"game/internal/instance"
 	"game/internal/production"
+	"game/internal/technology"
 	pb "game/proto/gateway/gen"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -50,6 +51,16 @@ func (h *GameHandler) player(s *GatewayStream, m *pb.GatewayMessage) error {
 				update, err = i.AttackBase(s.gatewayID, a.UserId, a.Sequence, a.Payload)
 			} else if a.ActionType == "deployBattle" || a.ActionType == "confirmBattle" || a.ActionType == "abandonBattle" {
 				update, err = i.BattleAction(s.gatewayID, a.UserId, a.Sequence, a.ActionType, a.Payload)
+			} else if a.ActionType == technology.UpgradeAction || a.ActionType == technology.MutationAction {
+				var action technology.Action
+				action, err = technology.ParseAction(a.ActionType, a.Payload)
+				if err == nil {
+					if a.ActionType == technology.MutationAction {
+						update, err = i.UseManaStone(s.gatewayID, a.UserId, a.Sequence)
+					} else {
+						update, err = i.UpgradeWithCatalyst(s.gatewayID, a.UserId, a.Sequence, action.Level, action.Material, action.CatalystID)
+					}
+				}
 			} else if production.IsAction(a.ActionType) {
 				update, err = i.ProductionAction(s.gatewayID, a.UserId, a.Sequence, a.ActionType, a.Payload)
 			} else if a.ActionType == "explore" {

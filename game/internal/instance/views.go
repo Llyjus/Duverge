@@ -110,7 +110,13 @@ func (i *GameInstance) viewLocked(viewer, target string, now time.Time) View {
 		fields["base_defense"] = s.BaseDefense()
 	}
 	if allowed&visibility.Technology != 0 {
-		fields["technology"] = []string{}
+		state := i.private.Technologies[target]
+		if viewer == target {
+			fields["technology"] = state.Clone()
+		} else {
+			// A technology grant does not confer inventory or spending history.
+			fields["technology"] = map[string]int{"level": state.Level}
+		}
 	}
 	if allowed&visibility.Preset != 0 {
 		fields["preset"] = s.Loadout().Templates()

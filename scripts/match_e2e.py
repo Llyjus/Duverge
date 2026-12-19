@@ -162,6 +162,7 @@ def play(stack, recovery=False, memory_crash=False, recruitment=False):
                 data = read_frame(conn)['data']
                 if data['type'] == 'privateStateUpdate':
                     view = data['state']['view']
+                    check(view['technology']['level'] == 0, 'incorrect starting technology')
                     check(view['teammate_id'] == names[j ^ 1] and view['game_mode'] == 'duo'
                           and not view['map_shared'] and view['team_id'] == 1 + j // 2, view)
                     break
@@ -172,6 +173,17 @@ def play(stack, recovery=False, memory_crash=False, recruitment=False):
             if data['type'] == 'actionResponse':
                 check(not data['accepted'], 'active spectator')
                 break
+        for action, payload, expected in [('upgradeTechnology', {'level': 1}, False),
+                                          ('useManaStone', {}, False),
+                                          ('move', {'dx': 1}, True)]:
+            send(clients[0], 'game', type='playerAction', instance_id=match, room_id=room,
+                 action_type=action, sequence=1, payload=payload)
+            while True:
+                data = read_frame(clients[0])['data']
+                if data['type'] == 'actionResponse':
+                    check(data['accepted'] == expected, data)
+                    break
+        print('PASS private Lv.0 and rejected upgrades preserve action sequence', flush=True)
         print('PASS four authenticated users, frozen teams, no early vision or spectating', flush=True)
         return
     chat = dict(room_id=room, type='text', content='hello')

@@ -292,3 +292,19 @@ Gateway 的 /room/user 接收 createRoom。room_type 默认 custom，game_mode �
 每级可在升级时加入一个佐合物，跳过后不能补充。GrantCatalyst 供受信任的角色、地形、人口或其他系统发放物品实例并登记来源。每名玩家的实例 ID 只能使用一次。来源和效果由服务器判定，升级成功才消耗佐合物。特殊科技绑定该次升级，普通等级效果可独立配置。
 
 RegisterTechnology 接受 LevelProvider、CatalystProvider 与 MutationProvider。接口仅解析效果标识，不执行外部写入。当前未注册具体效果、物品产出或随机异变。达到 Lv.4 后可主动请求异变，每次成功消耗一颗魔石，允许使用之前积攒的魔石。替代核心不会触发异变。未注册或校验失败时不消耗材料。
+
+### 7A-3 科技操作与视野
+
+沿用 Gateway 的 TCP playerAction 和连续 sequence，玩家身份来自当前已认证会话。action_type 与 payload 示例如下。
+
+| action_type | payload | 条件 |
+| --- | --- | --- |
+| upgradeTechnology | `{"level":1}` | 只需源矿 |
+| upgradeTechnology | `{"level":2,"material":"tier1_core"}` | 可将材料改为 mana_stone |
+| upgradeTechnology | `{"level":3,"material":"tier2_core","catalyst_id":"item-17"}` | 佐合物可省略，使用时必须已持有且存在对应处理器 |
+| upgradeTechnology | `{"level":4,"material":"mana_stone"}` | 也可指定 tier3_core |
+| useManaStone | `{}` | 仅 Lv.4，当前未注册异变处理器，请求会被拒绝 |
+
+开启 private_updates 后，privateStateUpdate.view.technology 包含等级 level、升级记录 history，以及存在时的佐合物 catalysts 和异变记录 mutations。合规观战者通过 spectatorUpdate 获得相同视角。单独的 Technology 查看授权只提供等级，队友地图共享不会授予该权限。
+
+checkpoint 模式恢复科技记录并校验玩家、等级、材料、佐合物和异变记录。旧存档无此字段时从 Lv.0 开始。默认 memory 模式延续局内内存策略，支持断线重连，不为科技增加周期性 Redis 读写。
