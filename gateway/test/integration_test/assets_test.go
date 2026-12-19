@@ -21,6 +21,14 @@ func (assetServer) GetBalance(_ context.Context, r *pb.BalanceRequest) (*pb.Bala
 	return &pb.BalanceResponse{PlayerId: r.PlayerId, Gold: 9007199254740993, Ore: 2}, nil
 }
 
+func (assetServer) ListInventory(_ context.Context, r *pb.InventoryRequest) (*pb.InventoryResponse, error) {
+	v := &pb.InventoryResponse{PlayerId: r.PlayerId}
+	if r.Offset == 0 {
+		v.Items = []*pb.InventoryItem{{ItemId: "sample", Name: "Sample", Description: "sample", IconKey: "sample-icon", Rarity: 3, Quantity: 12345678901}}
+	}
+	return v, nil
+}
+
 func TestWalletAndLobbyBalance(t *testing.T) {
 	addr := startGRPCServer(t, func(s *grpc.Server) {
 		pb.RegisterUserDataServiceServer(s, lobbyServer{})
@@ -48,6 +56,14 @@ func TestWalletAndLobbyBalance(t *testing.T) {
 		}
 		return rec.Body.String()
 	}
+	if text := request("/inventory/list", "{}", 200); !strings.Contains(text, `"itemId":"sample"`) || !strings.Contains(text, `"iconKey":"sample-icon"`) || !strings.Contains(text, `"quantity":12345678901`) || !strings.Contains(text, `"rarity":3`) {
+		t.Fatal(text)
+	}
+	if text := request("/inventory/list", `{"offset":1}`, 200); !strings.Contains(text, `"items":[]`) {
+		t.Fatal(text)
+	}
+	request("/inventory/list", `{"limit":101}`, 400)
+	request("/inventory/list", `{"playerId":"234567890123"}`, 400)
 	for _, path := range []string{"/wallet/balance", "/lobby/me"} {
 		text := request(path, "{}", 200)
 		if !strings.Contains(text, `"gold":9007199254740993`) || !strings.Contains(text, `"ore":2`) {

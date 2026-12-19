@@ -125,6 +125,202 @@ func (x *BalanceResponse) GetOre() int64 {
 	return 0
 }
 
+type InventoryRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	PlayerId      string                 `protobuf:"bytes,1,opt,name=player_id,json=playerId,proto3" json:"player_id,omitempty"`
+	Offset        int32                  `protobuf:"varint,2,opt,name=offset,proto3" json:"offset,omitempty"`
+	Limit         int32                  `protobuf:"varint,3,opt,name=limit,proto3" json:"limit,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *InventoryRequest) Reset() {
+	*x = InventoryRequest{}
+	mi := &file_proto_user_info_assets_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InventoryRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InventoryRequest) ProtoMessage() {}
+
+func (x *InventoryRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_user_info_assets_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InventoryRequest.ProtoReflect.Descriptor instead.
+func (*InventoryRequest) Descriptor() ([]byte, []int) {
+	return file_proto_user_info_assets_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *InventoryRequest) GetPlayerId() string {
+	if x != nil {
+		return x.PlayerId
+	}
+	return ""
+}
+
+func (x *InventoryRequest) GetOffset() int32 {
+	if x != nil {
+		return x.Offset
+	}
+	return 0
+}
+
+func (x *InventoryRequest) GetLimit() int32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+type InventoryItem struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ItemId        string                 `protobuf:"bytes,1,opt,name=item_id,json=itemId,proto3" json:"item_id,omitempty"`
+	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Description   string                 `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
+	IconKey       string                 `protobuf:"bytes,4,opt,name=icon_key,json=iconKey,proto3" json:"icon_key,omitempty"`
+	Quantity      int64                  `protobuf:"varint,5,opt,name=quantity,proto3" json:"quantity,omitempty"`
+	Rarity        int32                  `protobuf:"varint,6,opt,name=rarity,proto3" json:"rarity,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *InventoryItem) Reset() {
+	*x = InventoryItem{}
+	mi := &file_proto_user_info_assets_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InventoryItem) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InventoryItem) ProtoMessage() {}
+
+func (x *InventoryItem) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_user_info_assets_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InventoryItem.ProtoReflect.Descriptor instead.
+func (*InventoryItem) Descriptor() ([]byte, []int) {
+	return file_proto_user_info_assets_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *InventoryItem) GetItemId() string {
+	if x != nil {
+		return x.ItemId
+	}
+	return ""
+}
+
+func (x *InventoryItem) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *InventoryItem) GetDescription() string {
+	if x != nil {
+		return x.Description
+	}
+	return ""
+}
+
+func (x *InventoryItem) GetIconKey() string {
+	if x != nil {
+		return x.IconKey
+	}
+	return ""
+}
+
+func (x *InventoryItem) GetQuantity() int64 {
+	if x != nil {
+		return x.Quantity
+	}
+	return 0
+}
+
+func (x *InventoryItem) GetRarity() int32 {
+	if x != nil {
+		return x.Rarity
+	}
+	return 0
+}
+
+type InventoryResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	PlayerId      string                 `protobuf:"bytes,1,opt,name=player_id,json=playerId,proto3" json:"player_id,omitempty"`
+	Items         []*InventoryItem       `protobuf:"bytes,2,rep,name=items,proto3" json:"items,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *InventoryResponse) Reset() {
+	*x = InventoryResponse{}
+	mi := &file_proto_user_info_assets_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InventoryResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InventoryResponse) ProtoMessage() {}
+
+func (x *InventoryResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_user_info_assets_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InventoryResponse.ProtoReflect.Descriptor instead.
+func (*InventoryResponse) Descriptor() ([]byte, []int) {
+	return file_proto_user_info_assets_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *InventoryResponse) GetPlayerId() string {
+	if x != nil {
+		return x.PlayerId
+	}
+	return ""
+}
+
+func (x *InventoryResponse) GetItems() []*InventoryItem {
+	if x != nil {
+		return x.Items
+	}
+	return nil
+}
+
 var File_proto_user_info_assets_proto protoreflect.FileDescriptor
 
 const file_proto_user_info_assets_proto_rawDesc = "" +
@@ -135,8 +331,23 @@ const file_proto_user_info_assets_proto_rawDesc = "" +
 	"\x0fBalanceResponse\x12\x1b\n" +
 	"\tplayer_id\x18\x01 \x01(\tR\bplayerId\x12\x12\n" +
 	"\x04gold\x18\x02 \x01(\x03R\x04gold\x12\x10\n" +
-	"\x03ore\x18\x03 \x01(\x03R\x03ore2U\n" +
-	"\fAssetService\x12E\n" +
+	"\x03ore\x18\x03 \x01(\x03R\x03ore\"]\n" +
+	"\x10InventoryRequest\x12\x1b\n" +
+	"\tplayer_id\x18\x01 \x01(\tR\bplayerId\x12\x16\n" +
+	"\x06offset\x18\x02 \x01(\x05R\x06offset\x12\x14\n" +
+	"\x05limit\x18\x03 \x01(\x05R\x05limit\"\xad\x01\n" +
+	"\rInventoryItem\x12\x17\n" +
+	"\aitem_id\x18\x01 \x01(\tR\x06itemId\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12 \n" +
+	"\vdescription\x18\x03 \x01(\tR\vdescription\x12\x19\n" +
+	"\bicon_key\x18\x04 \x01(\tR\aiconKey\x12\x1a\n" +
+	"\bquantity\x18\x05 \x01(\x03R\bquantity\x12\x16\n" +
+	"\x06rarity\x18\x06 \x01(\x05R\x06rarity\"`\n" +
+	"\x11InventoryResponse\x12\x1b\n" +
+	"\tplayer_id\x18\x01 \x01(\tR\bplayerId\x12.\n" +
+	"\x05items\x18\x02 \x03(\v2\x18.user_info.InventoryItemR\x05items2\xa3\x01\n" +
+	"\fAssetService\x12L\n" +
+	"\rListInventory\x12\x1b.user_info.InventoryRequest\x1a\x1c.user_info.InventoryResponse\"\x00\x12E\n" +
 	"\n" +
 	"GetBalance\x12\x19.user_info.BalanceRequest\x1a\x1a.user_info.BalanceResponse\"\x00B9\n" +
 	"\x19com.example.userdata.grpcP\x01Z\x1agateway/proto/userdata/genb\x06proto3"
@@ -153,19 +364,25 @@ func file_proto_user_info_assets_proto_rawDescGZIP() []byte {
 	return file_proto_user_info_assets_proto_rawDescData
 }
 
-var file_proto_user_info_assets_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
+var file_proto_user_info_assets_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
 var file_proto_user_info_assets_proto_goTypes = []any{
-	(*BalanceRequest)(nil),  // 0: user_info.BalanceRequest
-	(*BalanceResponse)(nil), // 1: user_info.BalanceResponse
+	(*BalanceRequest)(nil),    // 0: user_info.BalanceRequest
+	(*BalanceResponse)(nil),   // 1: user_info.BalanceResponse
+	(*InventoryRequest)(nil),  // 2: user_info.InventoryRequest
+	(*InventoryItem)(nil),     // 3: user_info.InventoryItem
+	(*InventoryResponse)(nil), // 4: user_info.InventoryResponse
 }
 var file_proto_user_info_assets_proto_depIdxs = []int32{
-	0, // 0: user_info.AssetService.GetBalance:input_type -> user_info.BalanceRequest
-	1, // 1: user_info.AssetService.GetBalance:output_type -> user_info.BalanceResponse
-	1, // [1:2] is the sub-list for method output_type
-	0, // [0:1] is the sub-list for method input_type
-	0, // [0:0] is the sub-list for extension type_name
-	0, // [0:0] is the sub-list for extension extendee
-	0, // [0:0] is the sub-list for field type_name
+	3, // 0: user_info.InventoryResponse.items:type_name -> user_info.InventoryItem
+	2, // 1: user_info.AssetService.ListInventory:input_type -> user_info.InventoryRequest
+	0, // 2: user_info.AssetService.GetBalance:input_type -> user_info.BalanceRequest
+	4, // 3: user_info.AssetService.ListInventory:output_type -> user_info.InventoryResponse
+	1, // 4: user_info.AssetService.GetBalance:output_type -> user_info.BalanceResponse
+	3, // [3:5] is the sub-list for method output_type
+	1, // [1:3] is the sub-list for method input_type
+	1, // [1:1] is the sub-list for extension type_name
+	1, // [1:1] is the sub-list for extension extendee
+	0, // [0:1] is the sub-list for field type_name
 }
 
 func init() { file_proto_user_info_assets_proto_init() }
@@ -179,7 +396,7 @@ func file_proto_user_info_assets_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_user_info_assets_proto_rawDesc), len(file_proto_user_info_assets_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   2,
+			NumMessages:   5,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

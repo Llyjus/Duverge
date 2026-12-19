@@ -45,6 +45,7 @@ func NewHTTPRouter(userDataClient *userdata.Client,
 	RegisterRoute(mux, "/auth/refresh", authhttp.NewRefreshHandler(refreshTokens), policy)
 	RegisterRoute(mux, "/auth/logout", authhttp.NewLogoutHandler(refreshTokens, connections), policy)
 
+	RegisterRoute(mux, "/inventory/list", middleware.JWT(tokens, inventoryList(userDataClient)), policy)
 	RegisterRoute(mux, "/wallet/balance", middleware.JWT(tokens, walletBalance(userDataClient)), policy)
 	RegisterRoute(mux, "/friends/presence", middleware.JWT(tokens, friendList(userDataClient, redisClient, "presence")), policy)
 	RegisterRoute(mux, "/friends/list", middleware.JWT(tokens, friendList(userDataClient, redisClient, "friends")), policy)

@@ -21,3 +21,22 @@ func (c *Client) GetBalance(ctx context.Context, id string) (*gen.BalanceRespons
 	}
 	return res, nil
 }
+
+func (c *Client) ListInventory(ctx context.Context, id string, offset, limit int32) ([]*gen.InventoryItem, error) {
+	req := &gen.InventoryRequest{PlayerId: id, Offset: offset, Limit: limit}
+	res, err := retry.Do(ctx, c.retryPolicy, func(ctx context.Context) (*gen.InventoryResponse, error) {
+		return gen.NewAssetServiceClient(c.conn).ListInventory(ctx, req)
+	})
+	if err != nil {
+		return nil, errors.MapDependencyError(err)
+	}
+	if res.GetPlayerId() != id || len(res.Items) > int(limit) {
+		return nil, fmt.Errorf("invalid inventory response")
+	}
+	for _, item := range res.Items {
+		if item.GetQuantity() <= 0 || item.ItemId == "" || item.Name == "" || item.Rarity < 0 || item.Rarity > 3 {
+			return nil, fmt.Errorf("invalid inventory item")
+		}
+	}
+	return res.Items, nil
+}
