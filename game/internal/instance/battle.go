@@ -275,7 +275,7 @@ func winner(users [2]string, power [2]character.Points) string {
 }
 
 func (i *GameInstance) startBattleLocked(kind, a, b string, window time.Duration, now time.Time) (string, error) {
-	if i.gameplay[b].Status() != player.Active || a == b || i.private.Lineup.Partner(a) == b {
+	if !i.canFight(a, b) {
 		return "", ErrInvalidState
 	}
 	if kind == "siege" {

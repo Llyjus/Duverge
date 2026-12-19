@@ -36,16 +36,18 @@ func roomChat(
 		return protocol.ErrForbidden
 	}
 	var room struct {
+		Status  string
 		ID      string   `json:"roomId"`
 		Members []string `json:"userIds"`
 		Offline []string `json:"disconnectedUserIds"`
 	}
 	var status struct {
+		Status     string
 		Room       string `json:"room_id"`
 		Connection string `json:"connection_status"`
 	}
 	if json.Unmarshal([]byte(raw), &room) != nil || json.Unmarshal([]byte(statusJSON), &status) != nil ||
-		room.ID != roomID || status.Room != roomID || status.Connection == "disconnected" ||
+		room.Status == "in_game" || status.Status == "in_game" || room.ID != roomID || status.Room != roomID || status.Connection == "disconnected" ||
 		!slices.Contains(room.Members, userID) || slices.Contains(room.Offline, userID) {
 		return protocol.ErrForbidden
 	}

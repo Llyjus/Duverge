@@ -12,6 +12,7 @@ import (
 )
 
 type ConnectionManager struct {
+	ContactChat func(context.Context, *Session, string, protocol.PrivateChatMessage) error
 	Claim       func(context.Context, string, string) (string, string, error)
 	claimLocks  [128]sync.Mutex
 	Game        func(context.Context, *Session, protocol.Message) error

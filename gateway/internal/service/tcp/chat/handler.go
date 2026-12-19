@@ -76,12 +76,7 @@ func HandleChat(
 				protocol.ErrInvalidMessage)
 		}
 
-		return privateChat(
-			manager,
-			sender.UserID,
-			privateMsg.To,
-			privateMsg.Type,
-			privateMsg.Content)
+		return privateChat(ctx, redisClient, manager, sender, privateMsg)
 
 	default:
 		return fmt.Errorf(

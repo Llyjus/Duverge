@@ -256,3 +256,12 @@ func (s *Session) drainGame() {
 		}
 	}
 }
+
+// QueueContactChat checks membership and enqueues under the same lock as QueueJoin.
+func (s *Session) QueueContactChat(body []byte, instance string) {
+	s.gameMu.Lock()
+	defer s.gameMu.Unlock()
+	if instance != "" && s.gameInstance == instance && !s.settledInstances[instance] {
+		s.enqueueGame(body)
+	}
+}

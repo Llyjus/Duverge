@@ -184,6 +184,16 @@ def play(stack, recovery=False, memory_crash=False, recruitment=False):
                     check(data['accepted'] == expected, data)
                     break
         print('PASS private Lv.0 and rejected upgrades preserve action sequence', flush=True)
+        for channel, target in [('private', {'to': names[1]}), ('private', {'to': names[2]}),
+                                ('room', {'room_id': room})]:
+            send(clients[0], 'chat', type=channel, data=dict(type='text', content='uncontacted', **target))
+            while True:
+                notice = read_frame(clients[0])
+                if notice['type'] == 'game':
+                    continue
+                check(not notice['success'] and notice['data']['error_code'] == 'FORBIDDEN', notice)
+                break
+        print('PASS no pre-contact private chat or in-game room broadcast', flush=True)
         print('PASS four authenticated users, frozen teams, no early vision or spectating', flush=True)
         return
     chat = dict(room_id=room, type='text', content='hello')

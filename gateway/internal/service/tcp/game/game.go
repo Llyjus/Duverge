@@ -38,8 +38,12 @@ func frame(request string, data output) []byte {
 
 // Bind installs both directions before starting the shared stream.
 func Bind(manager *connection.ConnectionManager, store *redis.Client, client *gameclient.Client) {
+	bindContactChat(manager, client)
 	client.OnBroadcast = func(b *pb.Broadcast) {
 		switch b.Topic {
+		case "contactChat":
+			deliverContactChat(manager, b)
+			return
 		case "gameSettlement":
 			deliverSettlement(manager, b)
 			return
@@ -86,6 +90,9 @@ func Bind(manager *connection.ConnectionManager, store *redis.Client, client *ga
 		case "playerReconnect":
 		// JWT identity and current membership are checked by Gateway.
 		case "playerAction":
+			if in.Action == "contactChat" {
+				return protocol.ErrForbidden
+			}
 			if !s.Joined(in.Instance) {
 				return errors.New("join required")
 			}
