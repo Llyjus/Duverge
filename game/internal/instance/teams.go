@@ -6,6 +6,7 @@ import (
 	"game/internal/player"
 	"game/internal/team"
 	"game/internal/tile"
+	"os"
 )
 
 func (i *GameInstance) RoomType() string {
@@ -45,6 +46,11 @@ func (i *GameInstance) seedLineup(l team.Lineup) error {
 	}
 	i.clearUnusedBases(l)
 	i.private.Lineup = l
+	if os.Getenv("GAME_DRAFT_ENABLED") == "true" {
+		i.private.Draft = &draftState{Version: 1}
+		i.revision = 1
+		return nil
+	}
 	for _, u := range l.Users[:l.Len()] {
 		if _, err := i.joinLocked("", i.roomID, u, loadout.Default(), true); err != nil {
 			return err
@@ -56,6 +62,12 @@ func (i *GameInstance) validateLineup() error {
 	l := i.private.Lineup
 	if !l.Valid() || l.Mode != "duo" && i.private.Linked != [2]bool{} {
 		return ErrInvalidState
+	}
+	if i.private.Draft != nil {
+		if !i.validDraft() {
+			return ErrInvalidState
+		}
+		return nil
 	}
 	if l.Mode != "" {
 		if len(i.players) != l.Len() {

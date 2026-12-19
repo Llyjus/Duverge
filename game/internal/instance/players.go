@@ -30,6 +30,9 @@ func (i *GameInstance) Join(gateway, room, user string) (Update, error) {
 func (i *GameInstance) JoinWithLoadout(gateway, room, user string, preset loadout.Locked) (Update, error) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
+	if i.private.Draft != nil {
+		return i.joinDraft(gateway, room, user)
+	}
 	return i.joinLocked(gateway, room, user, preset, false)
 }
 func (i *GameInstance) joinLocked(gateway, room, user string, preset loadout.Locked, seeding bool) (Update, error) {
@@ -174,6 +177,9 @@ func (i *GameInstance) snapshotPlayers() Update {
 func (i *GameInstance) Reconnect(gateway, user string) (Update, error) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
+	if i.private.Draft != nil {
+		return i.joinDraft(gateway, i.roomID, user)
+	}
 	p, ok := i.players[user]
 	if !ok || gateway == "" || !i.acceptsInput() {
 		return Update{}, errors.New("no active player to resume")

@@ -26,6 +26,7 @@ type Wallet struct {
 	Recruitment recruitment.Account
 }
 type privateState struct {
+	Draft           *draftState `json:",omitempty"`
 	Market          trade.Market
 	Contacts        diplomacy.Contacts          `json:",omitempty"`
 	Technologies    map[string]technology.State `json:",omitempty"` // Copy on write. Missing entries start at Lv.0.
