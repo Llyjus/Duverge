@@ -90,8 +90,10 @@ func (i *GameInstance) viewLocked(viewer, target string, now time.Time) View {
 			fields["famine"] = famineView(state)
 		}
 	}
-	if allowed&visibility.BaseHP != 0 {
+	if viewer == target {
 		fields["base_hp"] = s.BaseHP()
+		fields["base_max_hp"] = s.MaxBaseHP()
+		fields["base_defense"] = s.BaseDefense()
 	}
 	if allowed&visibility.Technology != 0 {
 		fields["technology"] = []string{}

@@ -41,11 +41,18 @@ func (i *GameInstance) mapViewLocked(user string, known personalMap) MapView {
 	now := time.Now()
 	for j := range tiles {
 		v := &tiles[j]
-		if v.Knowledge != fog.Scouted || (!v.InfiniteCrop && v.OriginOre == 0 && v.CrystalOre == 0) {
+		if v.Knowledge != fog.Scouted {
 			continue
 		}
 		p, ok := known.Fog.Absolute(tile.Position{X: v.X, Y: v.Y})
 		if !ok {
+			continue
+		}
+		if v.Building == tile.Base {
+			i.baseView(v, p, now)
+			continue
+		}
+		if !v.InfiniteCrop && v.OriginOre == 0 && v.CrystalOre == 0 {
 			continue
 		}
 		state, revision, owner, until := i.controlAt(i.cell(p), now)

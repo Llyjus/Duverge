@@ -14,14 +14,14 @@ func (f *Fog) ResetRegion(b *world.Map, ps []tile.Position) (bool, error) {
 		return false, ErrInvalid
 	}
 	for _, p := range ps {
-		if !f.contains(p) || slices.Contains(b.Bases[:], p) || b.Tiles[f.index(p)].Building == tile.Base {
+		if !f.contains(p) {
 			return false, ErrInvalid
 		}
 	}
 	changed := false
 	for _, p := range ps {
 		i := f.index(p)
-		if !f.known.has(i) {
+		if !f.known.has(i) || slices.Contains(b.Bases[:], p) || b.Tiles[i].Building == tile.Base {
 			continue
 		}
 		v := f.history[i]

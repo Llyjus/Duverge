@@ -56,7 +56,7 @@ const incomePrefix = "game/recruitment/"
 const expiryPrefix = "game/visibility/"
 
 func reserved(id string) bool {
-	return id == protectionTask || strings.HasPrefix(id, battlePrefix) || strings.HasPrefix(id, consumptionPrefix) || strings.HasPrefix(id, productionPrefix) || id == resourceTask || strings.HasPrefix(id, waterPrefix) || strings.HasPrefix(id, explorationPrefix) || strings.HasPrefix(id, incomePrefix) || strings.HasPrefix(id, expiryPrefix)
+	return strings.HasPrefix(id, shieldPrefix) || id == protectionTask || strings.HasPrefix(id, battlePrefix) || strings.HasPrefix(id, consumptionPrefix) || strings.HasPrefix(id, productionPrefix) || id == resourceTask || strings.HasPrefix(id, waterPrefix) || strings.HasPrefix(id, explorationPrefix) || strings.HasPrefix(id, incomePrefix) || strings.HasPrefix(id, expiryPrefix)
 }
 
 func (i *GameInstance) initWallet(user string, now time.Time) error {
@@ -132,8 +132,12 @@ func (i *GameInstance) privateEdit(user string, edit func(time.Time) error) erro
 }
 
 func (i *GameInstance) transact(user string, now time.Time, edit func(time.Time) error) error {
+	wasActive := i.gameplay[user].Status() == player.Active
 	if err := i.flushResources(now); err != nil {
 		return err
+	}
+	if wasActive && i.gameplay[user].Status() != player.Active {
+		return ErrInvalidState
 	}
 	old, queue := i.private.clone(), i.tasks.Snapshot()
 	p, s := i.players[user], i.gameplay[user]
@@ -143,7 +147,6 @@ func (i *GameInstance) transact(user string, now time.Time, edit func(time.Time)
 	err := i.settleLife(user, now)
 	if err == nil {
 		err = edit(now)
-
 	}
 	if err == nil && s.Attributes().Population.Exploration != i.explorers(user) {
 		err = i.syncExploration(user, now)
@@ -256,6 +259,7 @@ func (i *GameInstance) Recruit(gateway, user string, seq uint64, data []byte) (U
 	return i.snapshotPlayers(), nil
 }
 func (i *GameInstance) Grant(g visibility.Grant) error {
+	g.Fields &^= visibility.BaseHP
 	if !g.Valid() {
 		return ErrInvalidState
 	}
@@ -296,11 +300,17 @@ func (i *GameInstance) Revoke(viewer, target string, source visibility.Source) e
 	})
 }
 func (i *GameInstance) stopPlayer(user string, at time.Time) error {
+	_ = i.tasks.Cancel(shieldPrefix + user)
 	if err := i.releaseControls(user, at); err != nil {
 		return err
 	}
 	for id, m := range i.private.Battles.Active {
 		if m.Index(user) >= 0 {
+			if m.Kind == "siege" {
+				if err := i.baseChanged(m.Sides[1].User); err != nil {
+					return err
+				}
+			}
 			delete(i.private.Battles.Active, id)
 			_ = i.tasks.Cancel(battlePrefix + id)
 		}
@@ -365,6 +375,9 @@ func (i *GameInstance) restorePrivate(saved *privateState, defaults config.Rules
 		return err
 	}
 	if err := i.restoreControls(expected); err != nil {
+		return err
+	}
+	if err := i.restoreSieges(expected); err != nil {
 		return err
 	}
 	if err := i.restoreBattles(expected); err != nil {

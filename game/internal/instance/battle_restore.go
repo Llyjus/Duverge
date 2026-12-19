@@ -40,7 +40,7 @@ func (i *GameInstance) restoreBattles(expected map[string]bool) error {
 		return ErrInvalidState
 	}
 	for _, r := range state.Recent {
-		if !validID(r.ID) || r.At.IsZero() || r.Kind != "contest" && r.Kind != "siege" || r.Users[0] == r.Users[1] || winner(r.Users, r.Power) != r.Winner {
+		if !r.Loot.Valid() || !validID(r.ID) || r.At.IsZero() || r.Kind != "contest" && r.Kind != "siege" || r.Users[0] == r.Users[1] || winner(r.Users, r.Power) != r.Winner {
 			return ErrInvalidState
 		}
 		for j, u := range r.Users {

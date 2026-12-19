@@ -91,5 +91,5 @@ func (gs Grants) Allowed(viewer, target string, now time.Time) Mask {
 			out |= g.Fields
 		}
 	}
-	return out
+	return out &^ BaseHP
 }

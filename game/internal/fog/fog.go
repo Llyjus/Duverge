@@ -26,6 +26,7 @@ const (
 )
 
 type TileView struct {
+	BaseStatus     string         `json:"base_status,omitempty"`
 	Control        string         `json:"control,omitempty"`
 	TileRevision   uint64         `json:"tile_revision,omitempty"`
 	ProtectedUntil int64          `json:"protected_until_unix_ms,omitempty"`
@@ -190,7 +191,7 @@ func (f *Fog) HideRegion(b *world.Map, ps []tile.Position) error {
 		}
 	}
 	for _, p := range ps {
-		if p == f.base {
+		if p == f.base || b.Tiles[f.index(p)].Building == tile.Base {
 			continue
 		}
 		i := f.index(p)

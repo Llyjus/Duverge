@@ -157,6 +157,9 @@ func (i *GameInstance) expireWater(user string, at time.Time) error {
 // Never credit a late command across a pending shortage. Catch up to the
 // boundary first. Scouting the original source may cancel the deadline.
 func (i *GameInstance) settleLife(user string, now time.Time) error {
+	if i.gameplay[user].Status() != player.Active {
+		return nil
+	}
 	if d := i.private.Life[user].Deadline; !d.IsZero() && !d.After(now) {
 		if err := i.settleExploration(user, d); err != nil {
 			return err

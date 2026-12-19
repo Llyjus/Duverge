@@ -117,6 +117,12 @@ func (i *GameInstance) Move(gateway, user string, seq uint64, kind string, data 
 	if !i.acceptsInput() || !ok || p.Gateway != gateway {
 		return Update{}, errors.New("join required")
 	}
+	if err := i.flushResources(time.Now()); err != nil {
+		return Update{}, err
+	}
+	if i.gameplay[user].Status() != player.Active {
+		return Update{}, errors.New("join required")
+	}
 	if seq == 0 || seq != p.Sequence+1 {
 		return Update{}, errors.New("unexpected sequence")
 	}

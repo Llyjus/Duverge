@@ -20,7 +20,7 @@ func New(owner string, l loadout.Locked) (State, error) {
 	if !validOwner(owner) || !l.Hero().Hero {
 		return State{}, ErrInvalid
 	}
-	s := State{owner: owner, status: Initializing, hp: InitialHP, preset: l}
+	s := State{owner: owner, status: Initializing, hp: InitialHP, maxHP: InitialHP, preset: l}
 	if err := s.Transition(Active); err != nil {
 		return State{}, err
 	}
@@ -86,14 +86,17 @@ func (s *State) SetStatus(id string, status character.Status) error {
 }
 
 func Restore(cp Snapshot) (State, error) {
-	if !validOwner(cp.OwnerID) || (cp.Status != Active && cp.Status != Eliminated && cp.Status != Finished) || cp.BaseHP < 1 || cp.BaseHP > InitialHP || cp.Serial < 3 {
+	if cp.MaxHP == 0 {
+		cp.MaxHP = InitialHP
+	}
+	if !validOwner(cp.OwnerID) || (cp.Status != Active && cp.Status != Eliminated && cp.Status != Finished) || cp.BaseHP < 0 || (cp.BaseHP == 0 && cp.Status == Active) || cp.Defense < 0 || cp.MaxHP < 1 || cp.BaseHP > cp.MaxHP || cp.Serial < 3 {
 		return State{}, ErrInvalid
 	}
 	l, err := loadout.FromTemplates(cp.Templates)
 	if err != nil {
 		return State{}, err
 	}
-	s := State{owner: cp.OwnerID, status: cp.Status, hp: cp.BaseHP, preset: l, serial: cp.Serial}
+	s := State{owner: cp.OwnerID, status: cp.Status, hp: cp.BaseHP, maxHP: cp.MaxHP, defense: cp.Defense, preset: l, serial: cp.Serial}
 	seen := map[string]bool{}
 	for _, c := range cp.Roster {
 		n, err := strconv.ParseUint(strings.TrimPrefix(c.ID, s.owner+":"), 10, 64)

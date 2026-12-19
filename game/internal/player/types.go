@@ -46,6 +46,8 @@ type State struct {
 	owner      string
 	status     Status
 	hp         int
+	maxHP      int
+	defense    power.Points
 	preset     loadout.Locked
 	serial     uint64
 	roster     []character.Instance
@@ -65,13 +67,15 @@ type Snapshot struct {
 	OwnerID   string
 	Status    Status
 	BaseHP    int
+	MaxHP     int
+	Defense   power.Points
 	Templates []character.Template
 	Serial    uint64
 	Roster    []character.Instance
 }
 
 func (s State) Snapshot() Snapshot {
-	return Snapshot{s.owner, s.status, s.hp, s.preset.Templates(), s.serial, s.Roster()}
+	return Snapshot{s.owner, s.status, s.hp, s.maxHP, s.defense, s.preset.Templates(), s.serial, s.Roster()}
 }
 
 func cloneRoster(roster []character.Instance) []character.Instance {

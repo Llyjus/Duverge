@@ -315,16 +315,17 @@ def recruitment_cases(room, names, tokens, clients):
                 tiles = state['tiles']
                 if not maps[index]:
                     check(len(tiles) == 2 and all(t['knowledge'] == 'scouted' for t in tiles), 'initial fog')
-                check(any(t['x'] == t['y'] == 0 and t['building'] == 'base' for t in tiles), 'base')
+                check(any(t['x'] == t['y'] == 0 and t['building'] == 'base' and t.get('base_status') == 'normal' for t in tiles), 'base')
                 check(any(abs(t['x']) + abs(t['y']) == 1 and t['infinite_crop'] for t in tiles), 'crop')
                 check(all(set(t) <= {'x','y','building','terrain','knowledge','infinite_crop',
                                      'origin_ore','crystal_ore','water_kind','occupied',
-                                     'control','tile_revision','protected_until_unix_ms','controlled_by_me'} for t in tiles), 'hidden map fields')
+                                     'base_status','control','tile_revision','protected_until_unix_ms','controlled_by_me'} for t in tiles), 'hidden map fields')
                 maps[index].append(state)
             elif kind in ('privateStateUpdate', 'playerViewUpdate'):
                 check(state['viewer_id'] == names[index], 'wrong recipient')
                 if kind == 'privateStateUpdate':
                     check(state['target_id'] == names[index], 'wrong owner')
+                    check(state['view']['base_hp'] == state['view']['base_max_hp'] == 10, 'owner HP')
                     latest[index] = state['view']
                 else:
                     check(state['target_id'] == names[1-index] and state['view'] == {},
@@ -413,6 +414,7 @@ def recruitment_cases(room, names, tokens, clients):
 
         expect_workers(None)
         check(crop['control'] == 'unclaimed', crop)
+        action('attackBase', 2, accepted=False, x=0, y=0)
         action('assignProduction', 2, character_id='2', tile_revision=crop['tile_revision'])
         expect_workers('2')
         action('assignProduction', 3, accepted=False, character_id='4')

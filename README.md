@@ -746,6 +746,14 @@ The server opens a two-player battle after validating its trigger. With `private
 
 Selected soldiers continue consuming food and cannot join another battle. The server resolves immediately on the second confirmation or at the deadline (default 10 seconds). Each side loses all deployed soldiers, including on a tie. Famine withdraws soldiers even after confirmation. The owner's `battle_results` contains their own losses and power, the opponent, end time and winner (empty for ties), filtered from the match's most recent 32 results.
 
+### Base attacks
+
+Send `attackBase` through the same Gateway `playerAction` sequence. Its payload is exactly two integer coordinates relative to the attacker's base, for example `{"x":17,"y":-4}`. The server resolves the occupant. The attacker needs live scouting of the enemy base, permission to attack and an available military character. Opening a siege does not deploy anyone. Use the battle decisions above. One incoming siege is allowed per base. Reciprocal attacks are possible with separate armies.
+
+Scouted bases stay scouted through fog resets. On a scouted base, `base_status` is `normal`, `under_attack`, `protected` or `destroyed`. The map shows `protected_until_unix_ms` during protection. Spectators receive no attacker identity, deployed troops, damage, HP or loot in the map. Only the owner's private view contains `base_hp`, `base_max_hp` and `base_defense`. Even a full visibility grant excludes these values for another player.
+
+Both deployed armies are consumed. Whole points of excess attack after defense reduce HP. Each point of actual damage transfers 10% of food and each ore, capped at 50% per resource and rounded down individually. A surviving base is protected for 60 seconds after settlement, including a tie or successful defense. Destruction transfers all seven inventory balances, eliminates the defender and cancels their other pending battles. Participant-only results include `attacker` and `loot` in inventory order (food, origin ore, crystal ore, cores 1 to 3, mana stone). A draw uses an empty winner ID.
+
 ### Hidden cores and mana stones
 
 A fog reset clears known empty plains. Previously scouted hills, water, crops, mines and occupied tiles become discovered, with a frozen report. Unknown tiles stay unknown. Reset regions avoid every base. Only the worker's owner can reactivate a covered site by scouting it again.

@@ -35,8 +35,13 @@ func (i *GameInstance) battleFields(user string, fields map[string]any) {
 		if j < 0 {
 			continue
 		}
-		results = append(results, map[string]any{"battle_id": r.ID, "kind": r.Kind, "opponent": r.Users[1-j], "winner": r.Winner,
-			"losses": r.Losses[j], "power": r.Power[j], "ended_unix_ms": r.At.UnixMilli()})
+		result := map[string]any{"battle_id": r.ID, "kind": r.Kind, "opponent": r.Users[1-j], "winner": r.Winner,
+			"losses": r.Losses[j], "power": r.Power[j], "ended_unix_ms": r.At.UnixMilli()}
+		if r.Kind == "siege" {
+			result["loot"] = r.Loot
+			result["attacker"] = j == 0
+		}
+		results = append(results, result)
 	}
 	if len(windows) > 0 {
 		fields["battles"] = windows

@@ -3,6 +3,7 @@ package instance
 import (
 	"game/internal/battle"
 	"game/internal/character"
+	"game/internal/economy"
 	"game/internal/player"
 	"game/internal/scheduler"
 	"game/internal/visibility"
@@ -24,6 +25,7 @@ type battleState struct {
 	Recent []BattleResult
 }
 type BattleResult struct {
+	Loot     economy.Inventory
 	ID, Kind string
 	Users    [2]string
 	Power    [2]character.Points
@@ -212,6 +214,11 @@ func (i *GameInstance) resolveBattle(id string, at time.Time) error {
 		}
 	}
 	delete(state.Active, id)
+	if r.Kind == "siege" {
+		if err := i.settleSiege(&r); err != nil {
+			return err
+		}
+	}
 	state.Recent = append(slices.Clip(state.Recent), r)
 	if len(state.Recent) > battleHistory {
 		state.Recent = state.Recent[1:]
@@ -246,6 +253,11 @@ func (i *GameInstance) CancelBattle(id string) error {
 		if n, ok := i.contestCell(id); ok {
 			return i.cancelSite(n)
 		}
+		if m.Kind == "siege" {
+			if err := i.baseChanged(m.Sides[1].User); err != nil {
+				return err
+			}
+		}
 		delete(i.private.Battles.Active, id)
 		return i.tasks.Cancel(battlePrefix + id)
 	})
@@ -264,6 +276,14 @@ func winner(users [2]string, power [2]character.Points) string {
 func (i *GameInstance) startBattleLocked(kind, a, b string, window time.Duration, now time.Time) (string, error) {
 	if i.gameplay[b].Status() != player.Active || a == b {
 		return "", ErrInvalidState
+	}
+	if kind == "siege" {
+		if err := i.checkSiege(a, b); err != nil {
+			return "", err
+		}
+		if err := i.baseChanged(b); err != nil {
+			return "", err
+		}
 	}
 	if err := i.settleLife(b, now); err != nil {
 		return "", err

@@ -28,6 +28,7 @@ func TestPhase6AImmediate(t *testing.T) {
 		i := gameplayMatch(t, "a", "b", "c")
 		_, err := i.AddCharacter("a", character.Military, 5)
 		productionOK(t, err)
+		scoutBase6C(t, i, "a", "b")
 		id, err := i.StartBattle("siege", "a", "b", 0)
 		productionOK(t, err)
 		task := i.GetTasksByOwner(scheduler.Battle, id)
@@ -60,7 +61,7 @@ func TestPhase6AImmediate(t *testing.T) {
 		for j, u := range []string{"a", "b"} {
 			p, _ := i.Gameplay(u)
 			w, _ := i.Wallet(u)
-			if p.Attributes().Population.Military != 1-j || w.Resources[economy.Food-1] != int64(120+10*j) {
+			if p.Attributes().Population.Military != 1-j || w.Resources[economy.Food-1] != [2]int64{165, 85}[j] {
 				t.Fatal(u, p.Attributes(), w)
 			}
 		}
@@ -141,6 +142,9 @@ func TestPhase6AFamine(t *testing.T) {
 		if _, e = i.StartBattle("contest", "a", "b", 0); e == nil {
 			t.Fatal("hungry initiator")
 		}
+		scoutBase6C(t, i, "b", "a")
+		_, e = i.AddCharacter("b", character.Military, 1)
+		productionOK(t, e)
 		next, e := i.StartBattle("siege", "b", "a", 0)
 		productionOK(t, e)
 		if order6(i, "a", 3, next, "deployBattle", "1") == nil {
@@ -186,6 +190,7 @@ func TestPhase6ASimultaneousConfirmations(t *testing.T) {
 	productionOK(t, e)
 	x, e := i.StartBattle("contest", "a", "b", 0)
 	productionOK(t, e)
+	scoutBase6C(t, i, "a", "c")
 	y, e := i.StartBattle("siege", "a", "c", 0)
 	productionOK(t, e)
 	productionOK(t, order6(i, "a", 1, x, "deployBattle", "1"))

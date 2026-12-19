@@ -74,12 +74,12 @@ func TestPhase4EResetAndRestore(t *testing.T) {
 	}
 	row[10].Mine.OriginOre = 0
 	before := f.Snapshot()
-	for _, bad := range []tile.Position{base, b.Bases[1], at(-1)} {
+	for _, bad := range []tile.Position{at(-1)} {
 		if changed, err := f.ResetRegion(b, []tile.Position{at(2), bad}); changed || err == nil || !reflect.DeepEqual(before, f.Snapshot()) {
 			t.Fatal(bad)
 		}
 	}
-	ps := []tile.Position{at(2), at(3), at(4), at(5), at(6), at(9), at(10), at(11), at(12)}
+	ps := []tile.Position{base, b.Bases[1], at(2), at(3), at(4), at(5), at(6), at(9), at(10), at(11), at(12)}
 	if changed, err := f.ResetRegion(b, ps); !changed || err != nil {
 		t.Fatal(changed, err)
 	}

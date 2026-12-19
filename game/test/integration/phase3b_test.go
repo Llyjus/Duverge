@@ -45,7 +45,7 @@ func tick3b(d time.Duration) { time.Sleep(d); synctest.Wait() }
 const one3b = `{"profession":"military","cost":1,"quantity":1}`
 
 func TestPhase3BViews(t *testing.T) {
-	for bit, key := range []string{"resources.food", "resources.origin_ore", "resources.crystal_ore", "resources.tier1_core", "resources.tier2_core", "resources.tier3_core", "resources.mana_stone", "recruitment.balance", "population.military", "population.production", "population.exploration", "power.military", "power.production", "power.exploration", "preset", "characters", "technology", "base_hp"} {
+	for bit, key := range []string{"resources.food", "resources.origin_ore", "resources.crystal_ore", "resources.tier1_core", "resources.tier2_core", "resources.tier3_core", "resources.mana_stone", "recruitment.balance", "population.military", "population.production", "population.exploration", "power.military", "power.production", "power.exploration", "preset", "characters", "technology"} {
 		t.Run(key, func(t *testing.T) {
 			i := gameplayMatch(t, "a", "b", "c")
 			g := grant3b(1 << bit)
@@ -92,11 +92,11 @@ func TestPhase3BViews(t *testing.T) {
 		must3b(t, i.Grant(h))
 		h.Target = "c"
 		must3b(t, i.Grant(h))
-		if i.ResolvePermissions("a", "b") != g.Fields|h.Fields {
+		if i.ResolvePermissions("a", "b") != (g.Fields|h.Fields)&^visibility.BaseHP {
 			t.Fatal("missing source")
 		}
 		must3b(t, i.RevokeBySource("a", h.Source))
-		if i.ResolvePermissions("a", "b") != g.Fields || i.ResolvePermissions("a", "c") != 0 {
+		if i.ResolvePermissions("a", "b") != g.Fields&^visibility.BaseHP || i.ResolvePermissions("a", "c") != 0 {
 			t.Fatal("wrong revocation")
 		}
 	})
@@ -124,7 +124,7 @@ func TestPhase3BViews(t *testing.T) {
 	t.Run("expiry and renewal", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			i := gameplayMatch(t, "a", "b")
-			g := grant3b(visibility.BaseHP)
+			g := grant3b(visibility.CrystalOre)
 			g.Expires = time.Now().Add(time.Second)
 			must3b(t, i.Grant(g))
 			g.Expires = g.Expires.Add(time.Second)

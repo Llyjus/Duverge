@@ -216,6 +216,14 @@ func (i *GameInstance) stepLocked(replayPending bool, now time.Time) (time.Time,
 			break
 		}
 		task := due[0]
+		if strings.HasPrefix(task.ID, shieldPrefix) {
+			if err := i.baseChanged(task.OwnerID); err != nil {
+				rollback()
+				return i.deadline, false, err
+			}
+			changed = true
+			continue
+		}
 		if task.ID == protectionTask {
 			if err := i.expireProtection(task.Due); err != nil {
 				rollback()
