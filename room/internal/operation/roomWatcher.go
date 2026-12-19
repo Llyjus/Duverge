@@ -38,6 +38,10 @@ func StartGame(
 }
 
 func StartGameWithMode(client *redis.Client, roomID, userId, instanceID, mode string, messageIDs ...string) error {
+	return StartGameWithEligibility(client, roomID, userId, instanceID, mode, nil, messageIDs...)
+}
+
+func StartGameWithEligibility(client *redis.Client, roomID, userId, instanceID, mode string, eligible []string, messageIDs ...string) error {
 	if mode != "" && mode != "solo" && mode != "duo" {
 		return ErrInvalidMode
 	}
@@ -78,6 +82,9 @@ func StartGameWithMode(client *redis.Client, roomID, userId, instanceID, mode st
 			return fmt.Errorf("%w: game has already started", ErrInvalidRoster)
 		}
 
+		if err := entity.CheckLeagueEligibility(room.Kind, eligible, room.UserIDs...); err != nil {
+			return err
+		}
 		// Make sure all users are prepared
 		if len(room.Prepared) != len(room.UserIDs) {
 			return fmt.Errorf("%w: not all users are prepared", ErrInvalidRoster)

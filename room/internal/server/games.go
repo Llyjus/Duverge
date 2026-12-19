@@ -9,6 +9,7 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"room/internal/entity"
 	"room/internal/operation"
 	"room/internal/service"
 	pb "room/proto/gen"
@@ -20,8 +21,11 @@ func (s *RoomServer) StartGame(ctx context.Context, req *pb.StartGameRequest) (*
 		return nil, err
 	}
 	result, err := s.idempotencyService.Run(ctx, req.GetMessageId(), func(messageID, ownerToken string) error {
-		return service.StartRoomGameWithMode(s.client, req.GetRoomId(), req.GetUserId(), instanceID, req.GetGameMode(), messageID, ownerToken)
+		return service.StartRoomGameWithEligibility(s.client, req.GetRoomId(), req.GetUserId(), instanceID, req.GetGameMode(), req.GetLeagueEligibleIds(), messageID, ownerToken)
 	})
+	if errors.Is(err, entity.ErrLeagueEligibility) {
+		return nil, status.Error(codes.PermissionDenied, err.Error())
+	}
 	if errors.Is(err, operation.ErrInvalidMode) {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}

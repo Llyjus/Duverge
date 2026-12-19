@@ -127,6 +127,10 @@ func JoinRoom(
 	return JoinTeam(client, roomID, userId, 0, messageIDs...)
 }
 func JoinTeam(client *redis.Client, roomID, userId string, team int32, messageIDs ...string) error {
+	return JoinTeamWithEligibility(client, roomID, userId, team, nil, messageIDs...)
+}
+
+func JoinTeamWithEligibility(client *redis.Client, roomID, userId string, team int32, eligible []string, messageIDs ...string) error {
 	ctx := context.Background()
 	userStatusKey := "user_status:" + userId
 	roomKey := "room:" + roomID
@@ -169,6 +173,9 @@ func JoinTeam(client *redis.Client, roomID, userId string, team int32, messageID
 			return err
 		}
 
+		if err := entity.CheckLeagueEligibility(room.Kind, eligible, userId); err != nil {
+			return err
+		}
 		// Make sure user is in lobby
 		if userStatus.Status != entity.UserStatusInLobby {
 			return fmt.Errorf("%w: user is already in a room", entity.ErrLobby)

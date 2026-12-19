@@ -203,7 +203,10 @@ func (h *Handler) runMutation(
 		h.retention.Authenticated,
 		func() (string, error) { return h.messageIDs.GenerateMessageID(r.Context()) },
 		call,
-		func(error) coreidempotency.Response {
+		func(err error) coreidempotency.Response {
+			if status.Code(err) == codes.Unavailable {
+				return textResponse(http.StatusServiceUnavailable, "Room dependency unavailable")
+			}
 			return textResponse(http.StatusInternalServerError, errorMessage)
 		},
 	)

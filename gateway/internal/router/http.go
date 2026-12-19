@@ -32,6 +32,10 @@ func NewHTTPRouter(userDataClient *userdata.Client,
 ) http.Handler {
 	mux := http.NewServeMux()
 	sessions := redisstore.NewHTTPStore(redisClient)
+	rooms := room.LeagueRooms{Client: roomClient}
+	if userDataClient != nil {
+		rooms.Progress = userDataClient
+	}
 
 	// Request timeout is configured centrally; health checks stay lightweight and
 	// do not need an additional request deadline.
@@ -50,13 +54,13 @@ func NewHTTPRouter(userDataClient *userdata.Client,
 	RegisterRoute(mux, "/profile/themes", middleware.JWT(tokens, themes(redisClient)), policy)
 
 	// createRoom
-	RegisterRoute(mux, "/room/user", middleware.JWTWithLegacyBodyToken(tokens, user.NewHandler(roomClient, sessions)), policy)
+	RegisterRoute(mux, "/room/user", middleware.JWTWithLegacyBodyToken(tokens, user.NewHandler(rooms, sessions)), policy)
 
 	// setPreparation
 	RegisterRoute(mux, "/room/userPreparation", middleware.JWTWithLegacyBodyToken(tokens, prep.NewHandler(roomClient, sessions)), policy)
 
 	// getRoomInfo, joinRoom, leaveRoom, startGame
-	RegisterRoute(mux, "/room/room", middleware.JWTWithLegacyBodyToken(tokens, rm.NewHandler(roomClient, sessions, games...)), policy)
+	RegisterRoute(mux, "/room/room", middleware.JWTWithLegacyBodyToken(tokens, rm.NewHandler(rooms, sessions, games...)), policy)
 	return mux
 }
 

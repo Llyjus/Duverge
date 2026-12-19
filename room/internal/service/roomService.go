@@ -40,6 +40,10 @@ func CreateRoom(
 	return CreateConfiguredRoom(client, HosterID, entity.Options{}, messageIDs...)
 }
 func CreateConfiguredRoom(client *redis.Client, HosterID string, options entity.Options, messageIDs ...string) (string, error) {
+	return CreateConfiguredRoomWithEligibility(client, HosterID, options, nil, messageIDs...)
+}
+
+func CreateConfiguredRoomWithEligibility(client *redis.Client, HosterID string, options entity.Options, eligible []string, messageIDs ...string) (string, error) {
 	ctx := context.Background()
 	messageKey := messageKeyFromIDs(messageIDs)
 	userStatusKey := "user_status:" + HosterID
@@ -83,6 +87,9 @@ func CreateConfiguredRoom(client *redis.Client, HosterID string, options entity.
 				Status:      entity.RoomStatusWaiting,
 			}
 			if err := room.Configure(options); err != nil {
+				return err
+			}
+			if err := entity.CheckLeagueEligibility(room.Kind, eligible, HosterID); err != nil {
 				return err
 			}
 			roomJSON, err := json.Marshal(room)
@@ -133,10 +140,14 @@ func StartRoomGame(
 }
 
 func StartRoomGameWithMode(client *redis.Client, roomID, userId, instanceID, mode string, messageIDs ...string) error {
+	return StartRoomGameWithEligibility(client, roomID, userId, instanceID, mode, nil, messageIDs...)
+}
+
+func StartRoomGameWithEligibility(client *redis.Client, roomID, userId, instanceID, mode string, eligible []string, messageIDs ...string) error {
 	var err error
 
 	for i := 0; i < 12; i++ {
-		err = operation.StartGameWithMode(client, roomID, userId, instanceID, mode, messageIDs...)
+		err = operation.StartGameWithEligibility(client, roomID, userId, instanceID, mode, eligible, messageIDs...)
 
 		if err == nil {
 			return nil

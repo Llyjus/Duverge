@@ -42,6 +42,7 @@ message CreateRoomRequest {
   string room_type = 3;
   string game_mode = 4;
   int32 team_id = 5;
+  repeated string league_eligible_ids = 6; // Verified by Gateway, never read from client JSON.
 }
 
 message CreateRoomResponse {
@@ -53,6 +54,7 @@ message JoinRoomRequest {
   string user_id = 2;
   string message_id = 3;
   int32 team_id = 4;
+  repeated string league_eligible_ids = 5; // Verified by Gateway, never read from client JSON.
 }
 
 message JoinRoomResponse {
@@ -85,6 +87,7 @@ message StartGameRequest {
   string user_id = 2;
   string message_id = 3;
   string game_mode = 4;
+  repeated string league_eligible_ids = 5; // Verified by Gateway, never read from client JSON.
 }
 
 message StartGameResponse {

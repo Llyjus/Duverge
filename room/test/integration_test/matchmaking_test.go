@@ -3,6 +3,8 @@ package service
 import (
 	"encoding/json"
 	"fmt"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"room/internal/entity"
 	"room/internal/operation"
 	pb "room/proto/gen"
@@ -38,6 +40,9 @@ func TestSearchAndReturn(t *testing.T) {
 				parties = append(parties, p)
 				reserveCompletionTestMessages(t, c, "start"+id)
 				req := &pb.StartGameRequest{RoomId: id, UserId: p.HosterID, MessageId: "start" + id}
+				if p.Kind == entity.League {
+					req.LeagueEligibleIds = p.UserIDs
+				}
 				var e error
 				start, e = rpc.StartGame(ctx, req)
 				if e != nil {
@@ -89,7 +94,7 @@ func TestCancelSearchRPC(t *testing.T) {
 	r := entity.Room{RoomID: "cancel", Kind: "league", Mode: "solo", MaximumSize: 1, UserIDs: []string{"a"}, Prepared: []string{"a"}, HosterID: "a", Status: "waiting"}
 	storeRoomForCompletionTest(t, c, r)
 	reserveCompletionTestMessages(t, c, "start-cancel", "cancel-search")
-	if res, e := rpc.StartGame(ctx, &pb.StartGameRequest{RoomId: r.RoomID, UserId: "a", MessageId: "start-cancel"}); e != nil || !res.Searching {
+	if res, e := rpc.StartGame(ctx, &pb.StartGameRequest{RoomId: r.RoomID, UserId: "a", LeagueEligibleIds: r.UserIDs, MessageId: "start-cancel"}); e != nil || !res.Searching {
 		t.Fatal(res, e)
 	}
 	_, e := rpc.LobbyAction(ctx, &pb.LobbyActionRequest{RoomId: r.RoomID, UserId: "a", Action: "cancelSearch", MessageId: "cancel-search"})
@@ -115,7 +120,7 @@ func TestConcurrentLeagueSearch(t *testing.T) {
 		reserveCompletionTestMessages(t, c, "search-"+id)
 		go func() {
 			<-gate
-			res, e := rpc.StartGame(ctx, &pb.StartGameRequest{RoomId: id, UserId: id, MessageId: "search-" + id})
+			res, e := rpc.StartGame(ctx, &pb.StartGameRequest{RoomId: id, UserId: id, LeagueEligibleIds: r.UserIDs, MessageId: "search-" + id})
 			done <- reply{res, e}
 		}()
 	}
@@ -162,5 +167,60 @@ func TestShortRoomAuthority(t *testing.T) {
 		if e != nil || start.GameMode != "solo" || !slices.Equal(start.UserIds, users) || start.Searching {
 			t.Fatal(start, e)
 		}
+	}
+}
+
+func TestLeagueChecksCurrentMembers(t *testing.T) {
+	c := resilienceRedis(t)
+	rpc := newRoomRPCClient(t, c)
+	ctx := t.Context()
+	reserveCompletionTestMessages(t, c, "league-create", "league-invite", "league-join", "league-ready-host", "league-ready-guest", "league-start")
+	create := &pb.CreateRoomRequest{UserId: "host", RoomType: "league", GameMode: "duo", MessageId: "league-create"}
+	if _, err := rpc.CreateRoom(ctx, create); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("unverified creator: %v", err)
+	}
+	create.LeagueEligibleIds = []string{"host"}
+	room, err := rpc.CreateRoom(ctx, create)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := room.RoomId
+	if _, err := rpc.LobbyAction(ctx, &pb.LobbyActionRequest{RoomId: id, UserId: "host", Action: "inviteTeammate", TargetId: "guest", MessageId: "league-invite"}); err != nil {
+		t.Fatal(err)
+	}
+	guest, err := json.Marshal(entity.UserStatus{UserID: "guest", Status: entity.UserStatusInLobby})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Set(ctx, "user_status:guest", guest, 0).Err(); err != nil {
+		t.Fatal(err)
+	}
+	join := &pb.JoinRoomRequest{RoomId: id, UserId: "guest", LeagueEligibleIds: []string{"host"}, MessageId: "league-join"}
+	if _, err := rpc.JoinRoom(ctx, join); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("unverified invitee: %v", err)
+	}
+	join.LeagueEligibleIds = []string{"guest"}
+	if _, err := rpc.JoinRoom(ctx, join); err != nil {
+		t.Fatal(err)
+	}
+	for _, user := range []string{"host", "guest"} {
+		if _, err := rpc.SetPreparation(ctx, &pb.SetPreparationRequest{RoomId: id, UserId: user, TargetStatus: true, MessageId: "league-ready-" + user}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := &pb.StartGameRequest{RoomId: id, UserId: "host", MessageId: "league-start"}
+	for _, ids := range [][]string{nil, {"guest"}, {"host", "former-guest"}} {
+		start.LeagueEligibleIds = ids
+		if _, err := rpc.StartGame(ctx, start); status.Code(err) != codes.PermissionDenied {
+			t.Fatalf("stale roster %v: %v", ids, err)
+		}
+	}
+	current := loadIntegrationRoom(t, c, id)
+	if current.Status != entity.RoomStatusWaiting || c.ZCard(ctx, current.QueueKey()).Val() != 0 {
+		t.Fatal("unverified roster entered search")
+	}
+	start.LeagueEligibleIds = []string{"host", "guest"}
+	if res, err := rpc.StartGame(ctx, start); err != nil || !res.Searching {
+		t.Fatal(res, err)
 	}
 }

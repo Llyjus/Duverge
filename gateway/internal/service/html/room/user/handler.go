@@ -10,6 +10,8 @@ import (
 	serverresponse "gateway/internal/service/html/serverResponse"
 	coreidempotency "gateway/internal/service/httpidempotency"
 	gen "gateway/proto/room/gen"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"io"
 	"net/http"
 )
@@ -77,7 +79,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			return coreidempotency.JSONResponse(http.StatusOK, serverresponse.CreateRoomResponse{RoomID: roomID}), nil
 		},
-		func(error) coreidempotency.Response {
+		func(err error) coreidempotency.Response {
+			if status.Code(err) == codes.Unavailable {
+				return textResponse(http.StatusServiceUnavailable, "Room dependency unavailable")
+			}
 			return textResponse(http.StatusInternalServerError, "Error occurred while getting room")
 		},
 	)

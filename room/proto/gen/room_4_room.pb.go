@@ -198,14 +198,15 @@ func (x *GetRoomInfoResponse) GetGameInstanceId() string {
 }
 
 type CreateRoomRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	UserId        string                 `protobuf:"bytes,1,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
-	MessageId     string                 `protobuf:"bytes,2,opt,name=message_id,json=messageId,proto3" json:"message_id,omitempty"`
-	RoomType      string                 `protobuf:"bytes,3,opt,name=room_type,json=roomType,proto3" json:"room_type,omitempty"`
-	GameMode      string                 `protobuf:"bytes,4,opt,name=game_mode,json=gameMode,proto3" json:"game_mode,omitempty"`
-	TeamId        int32                  `protobuf:"varint,5,opt,name=team_id,json=teamId,proto3" json:"team_id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	UserId            string                 `protobuf:"bytes,1,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
+	MessageId         string                 `protobuf:"bytes,2,opt,name=message_id,json=messageId,proto3" json:"message_id,omitempty"`
+	RoomType          string                 `protobuf:"bytes,3,opt,name=room_type,json=roomType,proto3" json:"room_type,omitempty"`
+	GameMode          string                 `protobuf:"bytes,4,opt,name=game_mode,json=gameMode,proto3" json:"game_mode,omitempty"`
+	TeamId            int32                  `protobuf:"varint,5,opt,name=team_id,json=teamId,proto3" json:"team_id,omitempty"`
+	LeagueEligibleIds []string               `protobuf:"bytes,6,rep,name=league_eligible_ids,json=leagueEligibleIds,proto3" json:"league_eligible_ids,omitempty"` // Verified by Gateway, never read from client JSON.
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *CreateRoomRequest) Reset() {
@@ -273,6 +274,13 @@ func (x *CreateRoomRequest) GetTeamId() int32 {
 	return 0
 }
 
+func (x *CreateRoomRequest) GetLeagueEligibleIds() []string {
+	if x != nil {
+		return x.LeagueEligibleIds
+	}
+	return nil
+}
+
 type CreateRoomResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	RoomId        string                 `protobuf:"bytes,1,opt,name=room_id,json=roomId,proto3" json:"room_id,omitempty"`
@@ -318,13 +326,14 @@ func (x *CreateRoomResponse) GetRoomId() string {
 }
 
 type JoinRoomRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	RoomId        string                 `protobuf:"bytes,1,opt,name=room_id,json=roomId,proto3" json:"room_id,omitempty"`
-	UserId        string                 `protobuf:"bytes,2,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
-	MessageId     string                 `protobuf:"bytes,3,opt,name=message_id,json=messageId,proto3" json:"message_id,omitempty"`
-	TeamId        int32                  `protobuf:"varint,4,opt,name=team_id,json=teamId,proto3" json:"team_id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	RoomId            string                 `protobuf:"bytes,1,opt,name=room_id,json=roomId,proto3" json:"room_id,omitempty"`
+	UserId            string                 `protobuf:"bytes,2,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
+	MessageId         string                 `protobuf:"bytes,3,opt,name=message_id,json=messageId,proto3" json:"message_id,omitempty"`
+	TeamId            int32                  `protobuf:"varint,4,opt,name=team_id,json=teamId,proto3" json:"team_id,omitempty"`
+	LeagueEligibleIds []string               `protobuf:"bytes,5,rep,name=league_eligible_ids,json=leagueEligibleIds,proto3" json:"league_eligible_ids,omitempty"` // Verified by Gateway, never read from client JSON.
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *JoinRoomRequest) Reset() {
@@ -383,6 +392,13 @@ func (x *JoinRoomRequest) GetTeamId() int32 {
 		return x.TeamId
 	}
 	return 0
+}
+
+func (x *JoinRoomRequest) GetLeagueEligibleIds() []string {
+	if x != nil {
+		return x.LeagueEligibleIds
+	}
+	return nil
 }
 
 type JoinRoomResponse struct {
@@ -646,13 +662,14 @@ func (x *SetPreparationResponse) GetStatus() bool {
 }
 
 type StartGameRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	RoomId        string                 `protobuf:"bytes,1,opt,name=room_id,json=roomId,proto3" json:"room_id,omitempty"`
-	UserId        string                 `protobuf:"bytes,2,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
-	MessageId     string                 `protobuf:"bytes,3,opt,name=message_id,json=messageId,proto3" json:"message_id,omitempty"`
-	GameMode      string                 `protobuf:"bytes,4,opt,name=game_mode,json=gameMode,proto3" json:"game_mode,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	RoomId            string                 `protobuf:"bytes,1,opt,name=room_id,json=roomId,proto3" json:"room_id,omitempty"`
+	UserId            string                 `protobuf:"bytes,2,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
+	MessageId         string                 `protobuf:"bytes,3,opt,name=message_id,json=messageId,proto3" json:"message_id,omitempty"`
+	GameMode          string                 `protobuf:"bytes,4,opt,name=game_mode,json=gameMode,proto3" json:"game_mode,omitempty"`
+	LeagueEligibleIds []string               `protobuf:"bytes,5,rep,name=league_eligible_ids,json=leagueEligibleIds,proto3" json:"league_eligible_ids,omitempty"` // Verified by Gateway, never read from client JSON.
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *StartGameRequest) Reset() {
@@ -711,6 +728,13 @@ func (x *StartGameRequest) GetGameMode() string {
 		return x.GameMode
 	}
 	return ""
+}
+
+func (x *StartGameRequest) GetLeagueEligibleIds() []string {
+	if x != nil {
+		return x.LeagueEligibleIds
+	}
+	return nil
 }
 
 type StartGameResponse struct {
@@ -1283,22 +1307,24 @@ const file_proto_room_room_4_room_proto_rawDesc = "" +
 	"\n" +
 	"SwapsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x9e\x01\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xce\x01\n" +
 	"\x11CreateRoomRequest\x12\x17\n" +
 	"\auser_id\x18\x01 \x01(\tR\x06userId\x12\x1d\n" +
 	"\n" +
 	"message_id\x18\x02 \x01(\tR\tmessageId\x12\x1b\n" +
 	"\troom_type\x18\x03 \x01(\tR\broomType\x12\x1b\n" +
 	"\tgame_mode\x18\x04 \x01(\tR\bgameMode\x12\x17\n" +
-	"\ateam_id\x18\x05 \x01(\x05R\x06teamId\"-\n" +
+	"\ateam_id\x18\x05 \x01(\x05R\x06teamId\x12.\n" +
+	"\x13league_eligible_ids\x18\x06 \x03(\tR\x11leagueEligibleIds\"-\n" +
 	"\x12CreateRoomResponse\x12\x17\n" +
-	"\aroom_id\x18\x01 \x01(\tR\x06roomId\"{\n" +
+	"\aroom_id\x18\x01 \x01(\tR\x06roomId\"\xab\x01\n" +
 	"\x0fJoinRoomRequest\x12\x17\n" +
 	"\aroom_id\x18\x01 \x01(\tR\x06roomId\x12\x17\n" +
 	"\auser_id\x18\x02 \x01(\tR\x06userId\x12\x1d\n" +
 	"\n" +
 	"message_id\x18\x03 \x01(\tR\tmessageId\x12\x17\n" +
-	"\ateam_id\x18\x04 \x01(\x05R\x06teamId\"*\n" +
+	"\ateam_id\x18\x04 \x01(\x05R\x06teamId\x12.\n" +
+	"\x13league_eligible_ids\x18\x05 \x03(\tR\x11leagueEligibleIds\"*\n" +
 	"\x10JoinRoomResponse\x12\x16\n" +
 	"\x06result\x18\x01 \x01(\bR\x06result\"c\n" +
 	"\x10LeaveRoomRequest\x12\x17\n" +
@@ -1315,13 +1341,14 @@ const file_proto_room_room_4_room_proto_rawDesc = "" +
 	"\n" +
 	"message_id\x18\x04 \x01(\tR\tmessageId\"0\n" +
 	"\x16SetPreparationResponse\x12\x16\n" +
-	"\x06status\x18\x01 \x01(\bR\x06status\"\x80\x01\n" +
+	"\x06status\x18\x01 \x01(\bR\x06status\"\xb0\x01\n" +
 	"\x10StartGameRequest\x12\x17\n" +
 	"\aroom_id\x18\x01 \x01(\tR\x06roomId\x12\x17\n" +
 	"\auser_id\x18\x02 \x01(\tR\x06userId\x12\x1d\n" +
 	"\n" +
 	"message_id\x18\x03 \x01(\tR\tmessageId\x12\x1b\n" +
-	"\tgame_mode\x18\x04 \x01(\tR\bgameMode\"\xc8\x01\n" +
+	"\tgame_mode\x18\x04 \x01(\tR\bgameMode\x12.\n" +
+	"\x13league_eligible_ids\x18\x05 \x03(\tR\x11leagueEligibleIds\"\xc8\x01\n" +
 	"\x11StartGameResponse\x12\x16\n" +
 	"\x06result\x18\x01 \x01(\bR\x06result\x12(\n" +
 	"\x10game_instance_id\x18\x02 \x01(\tR\x0egameInstanceId\x12\x1b\n" +

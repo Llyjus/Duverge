@@ -28,9 +28,12 @@ func (s *RoomServer) CreateRoom(
 	var roomID string
 	result, err := s.idempotencyService.Run(ctx, req.GetMessageId(), func(messageID, ownerToken string) error {
 		var operationErr error
-		roomID, operationErr = service.CreateConfiguredRoom(s.client, req.GetUserId(), entity.Options{Kind: req.RoomType, Mode: req.GameMode, Team: req.TeamId}, messageID, ownerToken, "")
+		roomID, operationErr = service.CreateConfiguredRoomWithEligibility(s.client, req.GetUserId(), entity.Options{Kind: req.RoomType, Mode: req.GameMode, Team: req.TeamId}, req.GetLeagueEligibleIds(), messageID, ownerToken, "")
 		return operationErr
 	})
+	if errors.Is(err, entity.ErrLeagueEligibility) {
+		return nil, status.Error(codes.PermissionDenied, err.Error())
+	}
 	if errors.Is(err, entity.ErrLobby) {
 		return nil, status.Error(codes.FailedPrecondition, err.Error())
 	}
@@ -50,8 +53,11 @@ func (s *RoomServer) JoinRoom(
 ) (*pb.JoinRoomResponse, error) {
 
 	_, err := s.idempotencyService.Run(ctx, req.GetMessageId(), func(messageID, ownerToken string) error {
-		return service.AddUserToTeam(s.client, req.RoomId, req.UserId, req.TeamId, messageID, ownerToken, "true")
+		return service.AddUserToTeamWithEligibility(s.client, req.RoomId, req.UserId, req.TeamId, req.GetLeagueEligibleIds(), messageID, ownerToken, "true")
 	})
+	if errors.Is(err, entity.ErrLeagueEligibility) {
+		return nil, status.Error(codes.PermissionDenied, err.Error())
+	}
 	if errors.Is(err, entity.ErrLobby) {
 		return nil, status.Error(codes.FailedPrecondition, err.Error())
 	}

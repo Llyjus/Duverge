@@ -16,6 +16,20 @@ const (
 
 var ErrLobby = errors.New("invalid room configuration or lobby action")
 
+var ErrLeagueEligibility = errors.New("league eligibility required")
+
+// Check the gateway's verified accounts against the roster read under WATCH.
+func CheckLeagueEligibility(kind string, eligible []string, users ...string) error {
+	if kind == League {
+		for _, user := range users {
+			if user == "" || !slices.Contains(eligible, user) {
+				return ErrLeagueEligibility
+			}
+		}
+	}
+	return nil
+}
+
 type Options struct {
 	Kind string
 	Mode string
