@@ -76,35 +76,13 @@ func (i *GameInstance) validateLineup() error {
 
 func (i *GameInstance) ally(u string) string {
 	l := i.private.Lineup
-	if v := l.Partner(u); v != "" && i.private.Linked[l.Team(u)-1] {
-		return v
+	if v := l.Partner(u); v != "" {
+		if _, ok := i.private.Contacts.Find(u, v); ok || i.private.Linked[l.Team(u)-1] {
+			return v
+		}
 	}
 	return ""
 }
-func (i *GameInstance) checkContacts() {
-	l := i.private.Lineup
-	if l.Mode != "duo" {
-		return
-	}
-	for j, u := range l.Users {
-		v := l.Partner(u)
-		if i.private.Linked[j/2] || i.gameplay[u].Status() != player.Active || i.gameplay[v].Status() != player.Active {
-			continue
-		}
-		f := i.knowledge[u].Fog
-		if f.Knowledge(i.board.Bases[j^1]) == fog.Scouted {
-			i.private.Linked[j/2] = true
-			continue
-		}
-		for n, w := range i.private.Events.Sites {
-			if w.OwnerID == v && i.siteWorking(v, n) && f.Knowledge(i.position(n)) == fog.Scouted {
-				i.private.Linked[j/2] = true
-				break
-			}
-		}
-	}
-}
-
 func (i *GameInstance) teamMapRevision(u string) uint64 {
 	rev := i.knowledge[u].Revision
 	if v := i.ally(u); v != "" {

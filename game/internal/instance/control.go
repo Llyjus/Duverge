@@ -80,7 +80,10 @@ func (i *GameInstance) staffingChange(n int, at time.Time, allowRace bool) error
 		}
 		c.AssignedAt = at.UTC()
 	}
-	return i.changeControl(n, c)
+	if err := i.changeControl(n, c); err != nil {
+		return err
+	}
+	return i.contactOnWork(n, at)
 }
 
 func (i *GameInstance) contestCell(id string) (int, bool) {
@@ -124,6 +127,9 @@ func (i *GameInstance) openContest(n int, user, id string, revision uint64, auto
 		return err
 	}
 	if err = i.accrue(w.OwnerID, now); err != nil {
+		return err
+	}
+	if err := i.contact(user, w.OwnerID, "contest", i.position(n), now); err != nil {
 		return err
 	}
 	i.interruptProduction(w.OwnerID, n)
@@ -206,6 +212,9 @@ func (i *GameInstance) settleSite(n int, r BattleResult) error {
 	if err := i.changeControl(n, next); err != nil {
 		return err
 	}
+	if err := i.contactOnWork(n, r.At); err != nil {
+		return err
+	}
 	return i.scheduleProtection(r.At)
 }
 
@@ -218,7 +227,10 @@ func (i *GameInstance) cancelSite(n int) error {
 		return err
 	}
 	delete(i.private.Battles.Active, c.Battle)
-	return i.changeControl(n, siteControl{Revision: c.Revision})
+	if err := i.changeControl(n, siteControl{Revision: c.Revision}); err != nil {
+		return err
+	}
+	return i.contactOnWork(n, time.Now())
 }
 
 func (i *GameInstance) releaseControls(user string, now time.Time) error {

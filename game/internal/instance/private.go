@@ -2,6 +2,7 @@ package instance
 
 import (
 	"game/internal/config"
+	"game/internal/diplomacy"
 	"game/internal/economy"
 	"game/internal/exploration"
 	"game/internal/player"
@@ -24,6 +25,7 @@ type Wallet struct {
 	Recruitment recruitment.Account
 }
 type privateState struct {
+	Contacts        diplomacy.Contacts          `json:",omitempty"`
 	Technologies    map[string]technology.State `json:",omitempty"` // Copy on write. Missing entries start at Lv.0.
 	Scores          [4]tally
 	Watching        map[string]string
@@ -179,7 +181,6 @@ func (i *GameInstance) commitPrivate() error {
 	if i.private.Revision == math.MaxUint64 {
 		return ErrInvalidState
 	}
-	i.checkContacts()
 	i.private.Revision++
 	oldState, oldCompletion, updated := i.state, i.completion, i.updatedAt
 	if winner := i.winnerTeam(); winner != 0 {

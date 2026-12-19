@@ -94,6 +94,9 @@ func (i *GameInstance) finishExploration(user string, due time.Time) error {
 	if score := i.score(user); score != nil {
 		score.Scouts++
 	}
+	if err := i.contactOnScout(user, p, due); err != nil {
+		return err
+	}
 	return i.scoutWater(user, p, due)
 }
 

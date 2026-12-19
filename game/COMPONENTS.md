@@ -308,3 +308,6 @@ RegisterTechnology 接受 LevelProvider、CatalystProvider 与 MutationProvider�
 开启 private_updates 后，privateStateUpdate.view.technology 包含等级 level、升级记录 history，以及存在时的佐合物 catalysts 和异变记录 mutations。合规观战者通过 spectatorUpdate 获得相同视角。单独的 Technology 查看授权只提供等级，队友地图共享不会授予该权限。
 
 checkpoint 模式恢复科技记录并校验玩家、等级、材料、佐合物和异变记录。旧存档无此字段时从 Lv.0 开始。默认 memory 模式延续局内内存策略，支持断线重连，不为科技增加周期性 Redis 读写。
+
+### 7B-1 玩家首次接触
+HasContact 表示本局内的双向接触，IsTeammate 表示双打固定队伍。两者独立。实际侦查基地、看到正在工作的作物或矿点、在已侦查区域开始生产、资源争夺均可建立首次接触。EstablishContact 为受信任的特殊能力预留。仅发现地块和队友共享地图不会传递接触关系。首次接触保留发现者、对方、原因、位置和时间，迷雾、撤工或战斗不会清除。没有额外外交状态。

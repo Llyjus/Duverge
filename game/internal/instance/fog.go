@@ -142,6 +142,9 @@ func (i *GameInstance) editKnowledge(user string, scouted *tile.Position, hidden
 				if err := i.setProducer(user, *scouted, character.Working, now); err != nil {
 					return err
 				}
+				if err := i.contactOnScout(user, *scouted, now); err != nil {
+					return err
+				}
 				if err := i.scoutWater(user, *scouted, now); err != nil {
 					return err
 				}
