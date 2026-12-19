@@ -111,6 +111,22 @@ class MessageServiceTests {
     }
 
     @Test
+    void scheduledCleanupUsesTheSameRetentionWindow() {
+        var earliest = LocalDateTime.now().minusDays(31);
+        var observed = new AtomicReference<LocalDateTime>();
+        var repository = repository(new RepositoryBehavior() {
+            @Override
+            public int deleteCreatedBefore(LocalDateTime cutoff) {
+                observed.set(cutoff);
+                return 0;
+            }
+        });
+        service(repository, new SimpleMeterRegistry()).cleanupExpiredMessages();
+        assertNotNull(observed.get());
+        assertTrue(!observed.get().isBefore(earliest) && !observed.get().isAfter(LocalDateTime.now().minusDays(31)));
+    }
+
+    @Test
     void deletesUsingRetentionCutoffAndReturnsDeletedCount() {
         var beforeCall = LocalDateTime.now().minusDays(31);
         var observedCutoff = new AtomicReference<LocalDateTime>();

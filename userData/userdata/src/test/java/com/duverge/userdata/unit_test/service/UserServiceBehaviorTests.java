@@ -12,6 +12,8 @@ import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -28,6 +30,7 @@ import org.springframework.transaction.support.SimpleTransactionStatus;
 import com.duverge.userdata.entity.Message;
 import com.duverge.userdata.entity.User;
 import com.duverge.userdata.error.DuplicateMessageIdException;
+import com.duverge.userdata.error.MessageIdStateException;
 import com.duverge.userdata.internal.infra.LimitedDatabaseExecutor;
 import com.duverge.userdata.internal.infra.redis.RedisService;
 import com.duverge.userdata.repository.MessageRepository;
@@ -272,6 +275,80 @@ class UserServiceBehaviorTests {
         assertEquals(RedisService.MESSAGE_ID_UNCOMPLETED, redis.status.get("register-message-failure"));
     }
 
+    @Test
+    void failedLoginReplayNeverIssuesASessionOrRechecksCredentials() {
+        messages.byId.put("denied", new Message("denied", "login", false));
+        var result = service.checkUserWithResponse("denied", "alice", "secret");
+        assertFalse(result.result());
+        assertEquals("", result.sessionId());
+        assertEquals(0, users.findCalls);
+        assertEquals(RedisService.MESSAGE_ID_COMPLETED, redis.status.get("denied"));
+    }
+
+    @Test
+    void replayRequiresMatchingOperationAndNonNullResult() {
+        for (String operation : new String[] {"register", "login"}) {
+            messages.byId.put(operation, new Message(operation, operation, false) {
+                @Override
+                public Boolean getOperationResult() {
+                    return null;
+                }
+            });
+            assertThrows(DuplicateMessageIdException.class, () -> service.setNewUser(operation, "alice", "secret"));
+            assertThrows(DuplicateMessageIdException.class, () -> service.checkUser(operation, "alice", "secret"));
+        }
+        assertEquals(0, users.findCalls);
+        assertTrue(redis.status.isEmpty());
+    }
+
+    @Test
+    void concurrentCommitWinsWhenOurMessageInsertFails() {
+        messages.save = message -> {
+            messages.byId.put(message.getMessageId(), new Message(message.getMessageId(), "login", true));
+            throw integrityViolation("uk_messages_id");
+        };
+        var result = service.checkUserWithResponse("race", "alice", "secret");
+        assertTrue(result.result());
+        assertFalse(result.sessionId().isBlank());
+        assertEquals(RedisService.MESSAGE_ID_COMPLETED, redis.status.get("race"));
+    }
+
+    @Test
+    void acknowledgedButMissingMessageReleasesClaimForRetry() {
+        messages.save = message -> message;
+        assertThrows(MessageIdStateException.class, () -> service.checkUser("missing", "alice", "secret"));
+        assertEquals(RedisService.MESSAGE_ID_UNCOMPLETED, redis.status.get("missing"));
+    }
+
+    @Test
+    void transientRenewalFailureDoesNotCancelTheNextHeartbeat() {
+        var renewed = new CountDownLatch(1);
+        var attempts = new AtomicInteger();
+        redis.renew = (id, owner) -> {
+            if (attempts.incrementAndGet() == 1) {
+                throw new IllegalStateException("temporary Redis outage");
+            }
+            if ("slow-login".equals(id) && "owner-token".equals(owner)) {
+                renewed.countDown();
+            }
+            return true;
+        };
+        users.findByAccount = account -> {
+            try {
+                assertTrue(renewed.await(RedisService.MESSAGE_ID_LEASE_DURATION.toMillis(), TimeUnit.MILLISECONDS),
+                        "lease renewal did not recover before expiry");
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new AssertionError(interrupted);
+            }
+            return user(account, "encoded:secret");
+        };
+
+        assertTrue(service.checkUser("slow-login", "alice", "secret"));
+        assertEquals(RedisService.MESSAGE_ID_COMPLETED, redis.status.get("slow-login"));
+        assertEquals(1, passwordEncoder.matchesCalls);
+    }
+
     private static User user(String accountId, String password) {
         User user = new User();
         user.setAccountId(accountId);
@@ -345,6 +422,8 @@ class UserServiceBehaviorTests {
     private static final class FakeRedisService extends RedisService {
         private final Map<String, String> status = new HashMap<>();
 
+        private java.util.function.BiPredicate<String, String> renew;
+
         private FakeRedisService() {
             super(null);
         }
@@ -366,6 +445,9 @@ class UserServiceBehaviorTests {
 
         @Override
         public boolean renewMessageIdLease(String messageId, String ownerToken) {
+            if (renew != null) {
+                return renew.test(messageId, ownerToken);
+            }
             return "owner-token".equals(ownerToken)
                     && MESSAGE_ID_PROCESSING.equals(status.getOrDefault(messageId, MESSAGE_ID_UNCOMPLETED));
         }

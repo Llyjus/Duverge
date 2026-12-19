@@ -38,6 +38,7 @@ services:
     depends_on: [redis]
     environment:
       GAME_STATE_MODE: "${TEST_STATE_MODE:-checkpoint}"
+      GAME_DRAFT_ENABLED: "${TEST_DRAFT:-false}"
       GAME_MATCH_DURATION: "${TEST_DURATION:-5s}"
       GAME_RECRUITMENT_INTERVAL: "${TEST_RECRUITMENT_INTERVAL:-30s}"
       GAME_REDIS_ADDR: "redis:6379"

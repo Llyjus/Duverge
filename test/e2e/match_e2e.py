@@ -54,7 +54,7 @@ def post(path, data, token=None, expected=200):
             return json.load(res)
     except urllib.error.HTTPError as err:
         if err.code != expected:
-            raise RuntimeError(f'{path} {data["type"]} HTTP {err.code}: {err.read(160)!r}') from err
+            raise RuntimeError(f'{path} {data.get("type","")} HTTP {err.code}: {err.read(160)!r}') from err
 
 
 def send(conn, kind, **fields):
