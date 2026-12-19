@@ -121,14 +121,14 @@ func AddUserToRoom(
 	return AddUserToTeam(client, roomId, userId, 0, messageIDs...)
 }
 func AddUserToTeam(client *redis.Client, roomId, userId string, team int32, messageIDs ...string) error {
-	return AddUserToTeamWithEligibility(client, roomId, userId, team, nil, messageIDs...)
+	return AddUserToTeamWithEligibility(client, roomId, userId, team, nil, "", messageIDs...)
 }
 
-func AddUserToTeamWithEligibility(client *redis.Client, roomId, userId string, team int32, eligible []string, messageIDs ...string) error {
+func AddUserToTeamWithEligibility(client *redis.Client, roomId, userId string, team int32, eligible []string, inviter string, messageIDs ...string) error {
 	var err error
 
 	for i := 0; i < 3; i++ {
-		err = operation.JoinTeamWithEligibility(client, roomId, userId, team, eligible, messageIDs...)
+		err = operation.JoinTeamWithEligibility(client, roomId, userId, team, eligible, inviter, messageIDs...)
 
 		if err == nil {
 			return nil

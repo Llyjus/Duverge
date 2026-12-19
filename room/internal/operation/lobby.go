@@ -29,6 +29,7 @@ func EditLobby(ctx context.Context, c *redis.Client, id string, edit func(*entit
 			if e = json.Unmarshal(raw, &room); e != nil {
 				return e
 			}
+			previous := append([]string(nil), room.Invites...)
 			searching := room.Status == entity.Searching
 			if e = edit(&room); e != nil {
 				return e
@@ -40,6 +41,11 @@ func EditLobby(ctx context.Context, c *redis.Client, id string, edit func(*entit
 			_, e = tx.TxPipelined(ctx, func(p redis.Pipeliner) error {
 				if searching {
 					p.ZRem(ctx, room.QueueKey(), room.RoomID)
+				}
+				for _, target := range previous {
+					if !containsID(room.Invites, target) {
+						p.Del(ctx, "invite:v1:"+id+":"+target)
+					}
 				}
 				p.Set(ctx, key, raw, 0)
 				message.QueueCompletion(ctx, p, msg, "true")

@@ -55,6 +55,7 @@ message JoinRoomRequest {
   string message_id = 3;
   int32 team_id = 4;
   repeated string league_eligible_ids = 5; // Verified by Gateway, never read from client JSON.
+  string inviter_id = 6; // Present when accepting a timed invitation.
 }
 
 message JoinRoomResponse {

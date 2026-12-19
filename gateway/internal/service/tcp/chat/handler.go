@@ -46,7 +46,7 @@ func HandleChat(
 				err)
 		}
 
-		if roomMsg.RoomID == "" || roomMsg.Content == "" {
+		if roomMsg.RoomID == "" || roomMsg.Content == "" || isInvitation(roomMsg.Type, roomMsg.Content) {
 			return fmt.Errorf(
 				"%w: missing required fields",
 				protocol.ErrInvalidMessage)

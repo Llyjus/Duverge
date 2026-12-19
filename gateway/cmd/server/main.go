@@ -100,6 +100,7 @@ func main() {
 	defer roomClient.Close()
 
 	manager := connection.NewConnectionManager()
+	manager.Identities = userDataClient
 	var gameStream *gameclient.Client
 	var cancelGame context.CancelFunc
 	var gameDone chan struct{}

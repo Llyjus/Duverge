@@ -64,14 +64,10 @@ func CapsulateChatMessage(
 ) (
 	[]byte,
 	error) {
-	// capsulate the message to send
-	chatPost := ChatPost{
-		MessageID: requestID,
-		SenderID:  userID,
-		Type:      message_type,
-		Content:   content,
-	}
+	return MarshalChatPost(ChatPost{MessageID: requestID, SenderID: userID, Type: message_type, Content: content})
+}
 
+func MarshalChatPost(chatPost ChatPost) ([]byte, error) {
 	chatPostData, err := json.Marshal(chatPost)
 	if err != nil {
 		return nil, err

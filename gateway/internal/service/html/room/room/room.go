@@ -32,11 +32,11 @@ func joinRoom(
 	ctx context.Context,
 	roomID string,
 	userId string,
-	messageID string, teamID int32,
+	messageID string, teamID int32, inviter string,
 ) (
 	bool,
 	error) {
-	req := &gen.JoinRoomRequest{TeamId: teamID,
+	req := &gen.JoinRoomRequest{InviterId: inviter, TeamId: teamID,
 		RoomId:    roomID,
 		UserId:    userId,
 		MessageId: messageID,

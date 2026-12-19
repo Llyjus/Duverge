@@ -75,6 +75,28 @@ func ExitRoom(
 		if room.Status != entity.RoomStatusWaiting || !containsID(room.UserIDs, userId) || userStatus.RoomID != "" && userStatus.RoomID != roomID {
 			return entity.ErrLobby
 		}
+		sentKey := "invite:sent:v1:" + roomID + ":" + userId
+		if e := tx.Watch(ctx, sentKey).Err(); e != nil {
+			return e
+		}
+		targets, e := tx.SMembers(ctx, sentKey).Result()
+		if e != nil {
+			return e
+		}
+		var clearKeys []string
+		for _, target := range targets {
+			k := "invite:v1:" + roomID + ":" + target
+			if e := tx.Watch(ctx, k).Err(); e != nil {
+				return e
+			}
+			owner, e := tx.Get(ctx, k).Result()
+			if e != nil && e != redis.Nil {
+				return e
+			}
+			if owner == userId {
+				clearKeys = append(clearKeys, k)
+			}
+		}
 		// Delete user
 		if err := DeleteUser(&room, userId); err != nil {
 			return err
@@ -97,6 +119,7 @@ func ExitRoom(
 
 		// Commit
 		_, err = tx.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
+			pipe.Del(ctx, append(clearKeys, sentKey)...)
 			pipe.Set(ctx, userStatusKey, newStatusJSON, 0)
 
 			if queue != "" {
@@ -127,15 +150,19 @@ func JoinRoom(
 	return JoinTeam(client, roomID, userId, 0, messageIDs...)
 }
 func JoinTeam(client *redis.Client, roomID, userId string, team int32, messageIDs ...string) error {
-	return JoinTeamWithEligibility(client, roomID, userId, team, nil, messageIDs...)
+	return JoinTeamWithEligibility(client, roomID, userId, team, nil, "", messageIDs...)
 }
 
-func JoinTeamWithEligibility(client *redis.Client, roomID, userId string, team int32, eligible []string, messageIDs ...string) error {
+func JoinTeamWithEligibility(client *redis.Client, roomID, userId string, team int32, eligible []string, inviter string, messageIDs ...string) error {
 	ctx := context.Background()
 	userStatusKey := "user_status:" + userId
 	roomKey := "room:" + roomID
 	messageKey := messageKeyFromIDs(messageIDs)
 	watchKeys := []string{userStatusKey, roomKey}
+	inviteKey := "invite:v1:" + roomID + ":" + userId
+	if inviter != "" {
+		watchKeys = append(watchKeys, inviteKey)
+	}
 	if messageKey != "" {
 		watchKeys = append(watchKeys, messageKey, message.LeaseKey(messageKey))
 	}
@@ -176,6 +203,15 @@ func JoinTeamWithEligibility(client *redis.Client, roomID, userId string, team i
 		if err := entity.CheckLeagueEligibility(room.Kind, eligible, userId); err != nil {
 			return err
 		}
+		if inviter != "" {
+			sender, e := tx.Get(ctx, inviteKey).Result()
+			if e != nil && e != redis.Nil {
+				return e
+			}
+			if sender != inviter || !containsID(room.UserIDs, inviter) || (room.Kind == entity.League && room.HosterID != inviter) {
+				return entity.ErrLobby
+			}
+		}
 		// Make sure user is in lobby
 		if userStatus.Status != entity.UserStatusInLobby {
 			return fmt.Errorf("%w: user is already in a room", entity.ErrLobby)
@@ -214,6 +250,7 @@ func JoinTeamWithEligibility(client *redis.Client, roomID, userId string, team i
 
 		// Commit
 		_, err = tx.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
+			pipe.Del(ctx, inviteKey)
 			pipe.Set(
 				ctx,
 				userStatusKey,

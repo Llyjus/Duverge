@@ -53,7 +53,7 @@ func (s *RoomServer) JoinRoom(
 ) (*pb.JoinRoomResponse, error) {
 
 	_, err := s.idempotencyService.Run(ctx, req.GetMessageId(), func(messageID, ownerToken string) error {
-		return service.AddUserToTeamWithEligibility(s.client, req.RoomId, req.UserId, req.TeamId, req.GetLeagueEligibleIds(), messageID, ownerToken, "true")
+		return service.AddUserToTeamWithEligibility(s.client, req.RoomId, req.UserId, req.TeamId, req.GetLeagueEligibleIds(), req.GetInviterId(), messageID, ownerToken, "true")
 	})
 	if errors.Is(err, entity.ErrLeagueEligibility) {
 		return nil, status.Error(codes.PermissionDenied, err.Error())

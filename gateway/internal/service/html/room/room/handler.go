@@ -33,6 +33,7 @@ type LobbyService interface {
 }
 
 type Handler struct {
+	identities  PlayerIdentities
 	game        *gameclient.Client
 	rooms       RoomService
 	messageIDs  port.MessageIDGenerator
@@ -70,6 +71,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	publicIDs := r.Header.Get("X-Duverge-IDs") == "player"
+	if publicIDs && h.identities == nil {
+		writeText(w, http.StatusServiceUnavailable, "Player IDs unavailable")
+		return
+	}
 	switch req.Type {
 	case "getRoomInfo":
 		res, err := getRoomInfo(h.rooms, r.Context(), req.RoomID)
@@ -86,14 +92,27 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					invites = []string{userID}
 				}
 			}
-			coreidempotency.Write(w, coreidempotency.JSONResponse(http.StatusOK, serverresponse.GetRoomInfoResponse{Success: true, RoomID: res.UserIds, Users: res.UserIds, ActiveRoom: res.RoomId,
-				RoomType: res.RoomType, GameMode: res.GameMode, Teams: res.Teams, MaximumSize: res.MaximumSize, Status: res.Status, HostID: res.HostId, Prepared: res.Prepared, Swaps: swaps, Invites: invites, GameInstanceID: res.GameInstanceId}))
+			snapshot := serverresponse.GetRoomInfoResponse{Success: true, RoomID: res.UserIds, Users: res.UserIds, ActiveRoom: res.RoomId,
+				RoomType: res.RoomType, GameMode: res.GameMode, Teams: res.Teams, MaximumSize: res.MaximumSize, Status: res.Status, HostID: res.HostId, Prepared: res.Prepared, Swaps: swaps, Invites: invites, GameInstanceID: res.GameInstanceId}
+			if publicIDs && h.publicSnapshot(r.Context(), &snapshot) != nil {
+				writeText(w, http.StatusServiceUnavailable, "Identity lookup unavailable")
+				return
+			}
+			coreidempotency.Write(w, coreidempotency.JSONResponse(http.StatusOK, snapshot))
 		}
 	case "cancelSearch", "setMode", "chooseTeam", "requestSwap", "acceptSwap", "declineSwap", "inviteTeammate", "revokeInvite":
 		var action lobbyAction
 		if json.Unmarshal(raw, &action) != nil || !action.valid(req.Type) {
 			writeText(w, http.StatusBadRequest, "Invalid lobby action")
 			return
+		}
+		if publicIDs && action.TargetID != "" {
+			target, err := h.identities.ResolveAccountID(r.Context(), action.TargetID)
+			if err != nil {
+				identityError(w, err)
+				return
+			}
+			action.TargetID = target
 		}
 		service, ok := h.rooms.(LobbyService)
 		if !ok {
@@ -112,15 +131,24 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}, "Error occurred during lobby action")
 	case "joinRoom":
 		var join struct {
-			RoomID string `json:"roomId"`
-			TeamID int32  `json:"team_id,omitempty"`
+			Inviter string `json:"inviter_id,omitempty"`
+			RoomID  string `json:"roomId"`
+			TeamID  int32  `json:"team_id,omitempty"`
 		}
 		if json.Unmarshal(raw, &join) != nil || join.TeamID < 0 || join.TeamID > 2 {
 			writeText(w, http.StatusBadRequest, "Invalid team")
 			return
 		}
+		if join.Inviter != "" && publicIDs {
+			inviter, err := h.identities.ResolveAccountID(r.Context(), join.Inviter)
+			if err != nil {
+				identityError(w, err)
+				return
+			}
+			join.Inviter = inviter
+		}
 		h.runMutation(w, r, userID, req.Type, join, func(messageID string) (coreidempotency.Response, error) {
-			result, callErr := joinRoom(h.rooms, r.Context(), req.RoomID, userID, messageID, join.TeamID)
+			result, callErr := joinRoom(h.rooms, r.Context(), req.RoomID, userID, messageID, join.TeamID, join.Inviter)
 			if callErr != nil {
 				return roomhttp.MutationError(callErr)
 			}
@@ -240,5 +268,14 @@ func (a lobbyAction) valid(operation string) bool {
 		return (a.TeamID == 1 || a.TeamID == 2) && a.GameMode == "" && a.TargetID == ""
 	default:
 		return strings.TrimSpace(a.TargetID) != "" && a.TeamID == 0 && a.GameMode == ""
+	}
+}
+
+func identityError(w http.ResponseWriter, err error) {
+	switch status.Code(err) {
+	case codes.NotFound, codes.InvalidArgument:
+		writeText(w, http.StatusBadRequest, "Unknown player")
+	default:
+		writeText(w, http.StatusServiceUnavailable, "Identity lookup unavailable")
 	}
 }

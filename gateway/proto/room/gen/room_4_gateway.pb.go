@@ -332,6 +332,7 @@ type JoinRoomRequest struct {
 	MessageId         string                 `protobuf:"bytes,3,opt,name=message_id,json=messageId,proto3" json:"message_id,omitempty"`
 	TeamId            int32                  `protobuf:"varint,4,opt,name=team_id,json=teamId,proto3" json:"team_id,omitempty"`
 	LeagueEligibleIds []string               `protobuf:"bytes,5,rep,name=league_eligible_ids,json=leagueEligibleIds,proto3" json:"league_eligible_ids,omitempty"` // Verified by Gateway, never read from client JSON.
+	InviterId         string                 `protobuf:"bytes,6,opt,name=inviter_id,json=inviterId,proto3" json:"inviter_id,omitempty"`                           // Present when accepting a timed invitation.
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
 }
@@ -399,6 +400,13 @@ func (x *JoinRoomRequest) GetLeagueEligibleIds() []string {
 		return x.LeagueEligibleIds
 	}
 	return nil
+}
+
+func (x *JoinRoomRequest) GetInviterId() string {
+	if x != nil {
+		return x.InviterId
+	}
+	return ""
 }
 
 type JoinRoomResponse struct {
@@ -1317,14 +1325,16 @@ const file_proto_room_room_4_gateway_proto_rawDesc = "" +
 	"\ateam_id\x18\x05 \x01(\x05R\x06teamId\x12.\n" +
 	"\x13league_eligible_ids\x18\x06 \x03(\tR\x11leagueEligibleIds\"-\n" +
 	"\x12CreateRoomResponse\x12\x17\n" +
-	"\aroom_id\x18\x01 \x01(\tR\x06roomId\"\xab\x01\n" +
+	"\aroom_id\x18\x01 \x01(\tR\x06roomId\"\xca\x01\n" +
 	"\x0fJoinRoomRequest\x12\x17\n" +
 	"\aroom_id\x18\x01 \x01(\tR\x06roomId\x12\x17\n" +
 	"\auser_id\x18\x02 \x01(\tR\x06userId\x12\x1d\n" +
 	"\n" +
 	"message_id\x18\x03 \x01(\tR\tmessageId\x12\x17\n" +
 	"\ateam_id\x18\x04 \x01(\x05R\x06teamId\x12.\n" +
-	"\x13league_eligible_ids\x18\x05 \x03(\tR\x11leagueEligibleIds\"*\n" +
+	"\x13league_eligible_ids\x18\x05 \x03(\tR\x11leagueEligibleIds\x12\x1d\n" +
+	"\n" +
+	"inviter_id\x18\x06 \x01(\tR\tinviterId\"*\n" +
 	"\x10JoinRoomResponse\x12\x16\n" +
 	"\x06result\x18\x01 \x01(\bR\x06result\"c\n" +
 	"\x10LeaveRoomRequest\x12\x17\n" +

@@ -69,7 +69,7 @@ func NewHTTPRouter(userDataClient *userdata.Client,
 	RegisterRoute(mux, "/room/userPreparation", middleware.JWTWithLegacyBodyToken(tokens, prep.NewHandler(roomClient, sessions)), policy)
 
 	// getRoomInfo, joinRoom, leaveRoom, startGame
-	RegisterRoute(mux, "/room/room", middleware.JWTWithLegacyBodyToken(tokens, rm.NewHandler(rooms, sessions, games...)), policy)
+	RegisterRoute(mux, "/room/room", middleware.JWTWithLegacyBodyToken(tokens, rm.NewHandler(rooms, sessions, games...).WithPlayerIDs(userDataClient)), policy)
 	return mux
 }
 

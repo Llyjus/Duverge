@@ -33,6 +33,7 @@ type ChatResponse struct {
 
 // post the message to the room or private chat
 type ChatPost struct {
+	IDKind    string `json:"id_kind,omitempty"`
 	MessageID string `json:"message_id"`
 	SenderID  string `json:"sender_id"`
 	// Type: "text", "emoji"
@@ -50,7 +51,8 @@ type RoomChatMessage struct {
 
 // Private chat message structure
 type PrivateChatMessage struct {
-	To string `json:"to"`
+	IDKind string `json:"id_kind,omitempty"`
+	To     string `json:"to"`
 	// Type: "text", "emoji"
 	Type    string `json:"type"`
 	Content string `json:"content"`

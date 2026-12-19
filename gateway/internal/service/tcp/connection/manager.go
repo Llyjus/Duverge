@@ -11,7 +11,13 @@ import (
 	"github.com/google/uuid"
 )
 
+type IdentityResolver interface {
+	ResolvePlayerID(ctx context.Context, account string) (string, error)
+	ResolveAccountID(ctx context.Context, playerID string) (string, error)
+}
+
 type ConnectionManager struct {
+	Identities  IdentityResolver
 	ContactChat func(context.Context, *Session, string, protocol.PrivateChatMessage) error
 	Claim       func(context.Context, string, string) (string, string, error)
 	claimLocks  [128]sync.Mutex

@@ -3,7 +3,10 @@ package chat
 import (
 	"context"
 	"encoding/json"
+	"regexp"
 	"slices"
+	"strings"
+	"time"
 
 	"gateway/internal/service/tcp/connection"
 	"gateway/internal/service/tcp/protocol"
@@ -34,11 +37,33 @@ func (p *presence) read(value any, user string) bool {
 }
 
 func privateChat(ctx context.Context, db *redis.Client, manager *connection.ConnectionManager, sender *connection.Session, msg protocol.PrivateChatMessage) error {
-	if msg.Type != "text" && msg.Type != "emoji" {
+	if msg.Type != "text" && msg.Type != "emoji" && msg.Type != "room_invite" {
 		return protocol.ErrInvalidMessage
 	}
 	if db == nil || sender.ConnectionID == "" {
 		return protocol.ErrForbidden
+	}
+	from := sender.UserID
+	if msg.IDKind != "" {
+		if msg.IDKind != "player" || !publicID.MatchString(msg.To) {
+			return protocol.ErrInvalidMessage
+		}
+		if manager.Identities == nil || !sender.AuthStatus {
+			return protocol.ErrForbidden
+		}
+		to, err := manager.Identities.ResolveAccountID(ctx, msg.To)
+		if err != nil || to == "" || to == sender.UserID {
+			return protocol.ErrForbidden
+		}
+		from, err = manager.Identities.ResolvePlayerID(ctx, sender.UserID)
+		if err != nil || !publicID.MatchString(from) {
+			return protocol.ErrForbidden
+		}
+		msg.To = to
+	}
+	invite := isInvitation(msg.Type, msg.Content)
+	if invite && (msg.Type == "emoji" || !invitationPattern.MatchString(msg.Content)) {
+		return protocol.ErrInvalidMessage
 	}
 	// Discover only the room key here. The MGET below authorizes the
 	// operation from a single snapshot, including the sender's status.
@@ -79,13 +104,23 @@ func privateChat(ctx context.Context, db *redis.Client, manager *connection.Conn
 		if values[3] != "session:"+session.ConnectionID {
 			return protocol.ErrForbidden
 		}
-		body, err := protocol.CapsulateChatMessage(uuid.NewString(), sender.UserID, msg.To, msg.Type, msg.Content)
+		body, err := protocol.MarshalChatPost(protocol.ChatPost{MessageID: uuid.NewString(), SenderID: from, IDKind: msg.IDKind, Type: msg.Type, Content: msg.Content})
 		if err != nil {
 			return err
 		}
+		if invite {
+			if !sender.AuthStatus || !session.AuthStatus || sender.UserID == msg.To || initial.Status != "in_room" || target.Status != "in_lobby" {
+				return protocol.ErrForbidden
+			}
+			parts := invitationPattern.FindStringSubmatch(msg.Content)
+			if initial.Room != parts[2] {
+				return protocol.ErrForbidden
+			}
+			return sendInvitation(ctx, db, sender.UserID, session, parts[1], parts[2], keys, values, body)
+		}
 		return session.WriteMessage(body)
 	}
-	if initial.Status != "in_game" || target.Status != "in_game" || initial.Room != target.Room ||
+	if invite || msg.IDKind != "" || initial.Status != "in_game" || target.Status != "in_game" || initial.Room != target.Room ||
 		manager.ContactChat == nil || msg.To == sender.UserID {
 		return protocol.ErrForbidden
 	}
@@ -107,4 +142,66 @@ func privateChat(ctx context.Context, db *redis.Client, manager *connection.Conn
 		}
 	}
 	return manager.ContactChat(ctx, sender, room.Instance, msg)
+}
+
+var publicID = regexp.MustCompile(`^[1-9][0-9]{11}$`)
+var invitationPattern = regexp.MustCompile(`^Duverge:room:1:(custom|match|ranked|league):([1-9][0-9]{4})$`)
+
+func isInvitation(kind, content string) bool {
+	return kind == "room_invite" || strings.HasPrefix(strings.TrimSpace(content), "Duverge:room:")
+}
+
+func sendInvitation(ctx context.Context, db *redis.Client, sender string, target *connection.Session, kind, code string, keys []string, snapshot []any, body []byte) error {
+	const ttl = 30 * time.Second
+	roomKey := "room:" + code
+	key := "invite:v1:" + code + ":" + target.UserID
+	sent := "invite:sent:v1:" + code + ":" + sender
+	watched := append(keys, roomKey, key)
+	err := db.Watch(ctx, func(tx *redis.Tx) error {
+		values, err := tx.MGet(ctx, watched...).Result()
+		if err != nil {
+			return err
+		}
+		// Reject status or session changes between authorization and issuance.
+		if !slices.Equal(values[:len(keys)], snapshot) || values[len(keys)+1] != nil {
+			return protocol.ErrForbidden
+		}
+		var room struct {
+			ID      string   `json:"roomId"`
+			Kind    string   `json:"room_type"`
+			Status  string   `json:"status"`
+			Host    string   `json:"hosterId"`
+			Users   []string `json:"userIds"`
+			Invites []string `json:"invites"`
+			Offline []string `json:"disconnectedUserIds"`
+			Maximum int      `json:"maximumSize"`
+		}
+		raw, ok := values[len(keys)].(string)
+		if !ok || json.Unmarshal([]byte(raw), &room) != nil || room.ID != code || room.Kind != kind ||
+			room.Status != "waiting" || len(room.Users) >= room.Maximum || !slices.Contains(room.Users, sender) ||
+			slices.Contains(room.Offline, sender) || slices.Contains(room.Users, target.UserID) ||
+			kind == "league" && (room.Host != sender || !slices.Contains(room.Invites, target.UserID)) {
+			return protocol.ErrForbidden
+		}
+		_, err = tx.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
+			pipe.Set(ctx, key, sender, ttl)
+			pipe.SAdd(ctx, sent, target.UserID)
+			pipe.Expire(ctx, sent, ttl)
+			return nil
+		})
+		return err
+	}, watched...)
+	if err != nil {
+		return err
+	}
+	if err = target.WriteMessage(body); err != nil {
+		// A failed socket write must not leave an undelivered invitation usable.
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+		defer cancel()
+		db.Eval(cleanup, `if redis.call("GET", KEYS[1]) == ARGV[1] then
+    redis.call("DEL", KEYS[1])
+    redis.call("SREM", KEYS[2], ARGV[2])
+  end`, []string{key, sent}, sender, target.UserID)
+	}
+	return err
 }
