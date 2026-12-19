@@ -12,6 +12,7 @@ mysql/
 !game/proto/gateway/gen/*.pb.go
 !gateway/proto/game/gen/*.pb.go
 !gateway/proto/room/gen/*.pb.go
+!gateway/proto/userdata/gen/*.pb.go
 !room/proto/gen/*.pb.go
 
 ### STS ###

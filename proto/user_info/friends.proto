@@ -1,0 +1,33 @@
+syntax = "proto3";
+
+package user_info;
+
+option go_package = "gateway/proto/userdata/gen";
+option java_multiple_files = true;
+option java_package = "com.example.userdata.grpc";
+
+service FriendService {
+  rpc ListFriends(FriendListRequest) returns (FriendListResponse) {}
+  rpc ChangeFriend(FriendChangeRequest) returns (FriendChangeResponse) {}
+}
+
+message FriendListRequest {
+  string player_id = 1;
+  string kind = 2;
+  int32 offset = 3;
+  int32 limit = 4;
+}
+
+message FriendListResponse {
+  repeated string player_ids = 1;
+}
+
+message FriendChangeRequest {
+  string player_id = 1;
+  string target_id = 2;
+  string action = 3;
+}
+
+message FriendChangeResponse {
+  bool success = 1;
+}
