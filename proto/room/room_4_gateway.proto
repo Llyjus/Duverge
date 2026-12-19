@@ -91,7 +91,8 @@ message StartGameResponse {
   bool result = 1;
   string game_instance_id = 2;
   string game_mode = 3;
-  repeated string user_ids = 4; // Frozen at start in room join order.
+  repeated string user_ids = 4; // Frozen at start, grouped by team for duo.
+  bool searching = 5;
 }
 
 message EndGameRequest {

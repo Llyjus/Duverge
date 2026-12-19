@@ -24,7 +24,7 @@ func deliverSettlement(manager *connection.ConnectionManager, b *pb.Broadcast) {
 
 // Validate the entire audience before sending any player results.
 func validSettlement(b *pb.Broadcast) bool {
-	if b.InstanceId == "" || b.ToAllPlayers || len(b.TargetUserIds) != 4 {
+	if b.InstanceId == "" || b.ToAllPlayers || len(b.TargetUserIds) < 2 || len(b.TargetUserIds) > 4 {
 		return false
 	}
 	var result struct {
@@ -39,13 +39,13 @@ func validSettlement(b *pb.Broadcast) bool {
 		Eliminations []json.RawMessage `json:"eliminations"`
 	}
 	if json.Unmarshal(b.Payload, &result) != nil || result.Completion != "game-completion:"+b.InstanceId ||
-		(result.Mode != "solo" && result.Mode != "duo") || len(result.Players) != 4 || result.Eliminations == nil {
+		(result.Mode != "solo" && result.Mode != "duo") || len(result.Players) != len(b.TargetUserIds) || result.Mode == "duo" && len(result.Players) != 4 || result.Eliminations == nil {
 		return false
 	}
 	roster := make(map[string]bool, 4)
 	winnerFound := false
 	for _, p := range result.Players {
-		if p.User == "" || roster[p.User] || p.Rank < 1 || p.Rank > 4 {
+		if p.User == "" || roster[p.User] || p.Rank < 1 || p.Rank > len(result.Players) {
 			return false
 		}
 		roster[p.User] = true

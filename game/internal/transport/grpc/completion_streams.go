@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"game/internal/instance"
+	"game/internal/team"
 	gamev1 "game/proto/gateway/gen"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -180,9 +181,12 @@ func (h *CompletionStreams) broadcastSettlement(c instance.Completion) error {
 	if json.Unmarshal([]byte(c.Settlement), &result) != nil || result.ID != c.CompletionID {
 		return errors.New("invalid settlement")
 	}
-	users := make([]string, 0, 4)
+	users := make([]string, 0, len(result.Players))
 	for _, p := range result.Players {
 		users = append(users, p.User)
+	}
+	if _, err := team.New(result.Mode, users); err != nil || result.Mode == "" {
+		return errors.New("invalid settlement roster")
 	}
 	h.mu.Lock()
 	streams := make([]*GatewayStream, 0, len(h.streams))

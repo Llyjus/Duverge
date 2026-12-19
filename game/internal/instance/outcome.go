@@ -81,7 +81,7 @@ type Settlement struct {
 	Winner       int           `json:"winner_team_id"`
 	WinnerID     string        `json:"winner_id,omitempty"`
 	Duration     int64         `json:"duration_ms"`
-	Players      [4]Standing   `json:"players"`
+	Players      []Standing    `json:"players"`
 	Eliminations []Elimination `json:"eliminations"`
 }
 
@@ -89,7 +89,7 @@ type Settlement struct {
 // temporary inactivity never enter this list.
 func (i *GameInstance) winnerTeam() int {
 	l := i.private.Lineup
-	if l.Mode == "" || len(i.private.Eliminations) < 2 {
+	if l.Mode == "" || len(i.private.Eliminations) == 0 {
 		return 0
 	}
 	var order []string
@@ -103,7 +103,8 @@ func (i *GameInstance) freeze(winner int) error {
 	l := p.Lineup
 	now := time.UnixMilli(p.Eliminations[len(p.Eliminations)-1].At).UTC()
 	result := Settlement{ID: "game-completion:" + i.id, Mode: l.Mode, Winner: winner, Duration: max(0, now.Sub(i.createdAt).Milliseconds()), Eliminations: p.Eliminations}
-	for j, u := range l.Users {
+	result.Players = make([]Standing, l.Len())
+	for j, u := range l.Users[:l.Len()] {
 		team := l.Team(u)
 		rank := 1
 		if team != winner {
@@ -111,7 +112,7 @@ func (i *GameInstance) freeze(winner int) error {
 			if l.Mode == "solo" {
 				for n, e := range p.Eliminations {
 					if e.User == u {
-						rank = 4 - n
+						rank = len(result.Players) - n
 					}
 				}
 			}

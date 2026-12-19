@@ -135,7 +135,7 @@ func StartRoomGame(
 func StartRoomGameWithMode(client *redis.Client, roomID, userId, instanceID, mode string, messageIDs ...string) error {
 	var err error
 
-	for i := 0; i < 3; i++ {
+	for i := 0; i < 12; i++ {
 		err = operation.StartGameWithMode(client, roomID, userId, instanceID, mode, messageIDs...)
 
 		if err == nil {

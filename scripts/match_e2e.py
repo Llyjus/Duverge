@@ -88,8 +88,44 @@ def receive(conn, kind):
     return data
 
 
+def queue_case(names, tokens, clients):
+    groups = {'match': [[0, 1, 2], [3]], 'league': [[0, 1], [2, 3]], 'ranked': [[0, 1], [2, 3]]}
+    rooms = []
+    for group in groups[args.queue]:
+        host = group[0]
+        room = post('/room/user', dict(type='createRoom', room_type=args.queue,
+                    game_mode='duo', team_id=1), tokens[host])['roomId']
+        rooms.append(room)
+        for index in group[1:]:
+            if args.queue == 'league':
+                check(post('/room/room', dict(type='inviteTeammate', roomId=room,
+                           target_id=names[index]), tokens[host])['result'], 'invite')
+            check(post('/room/room', dict(type='joinRoom', roomId=room,
+                       team_id=2 if args.queue == 'match' and index == 2 else 1),
+                       tokens[index])['result'], 'join party')
+        for index in group:
+            check(post('/room/userPreparation', dict(type='setPreparation', roomId=room,
+                       targetStatus=True), tokens[index])['status'], 'ready')
+        result = post('/room/room', dict(type='startGame', roomId=room), tokens[host])
+        if host == 0:
+            check(result.get('searching') and not result.get('gameInstanceId'), result)
+    match = result['gameInstanceId']
+    for index, conn in enumerate(clients):
+        original = rooms[0] if index in groups[args.queue][0] else rooms[1]
+        info = post('/room/room', dict(type='getRoomInfo', roomId=original), tokens[index])
+        check(info['game_instance_id'] == match and len(info['user_ids']) == 4, info)
+        send(conn, 'game', type='playerJoin', room_id=info['active_room_id'], private_updates=True)
+        check(receive(conn, 'joinResponse')['accepted'], 'join denied')
+        while True:
+            data = read_frame(conn)['data']
+            if data['type'] == 'privateStateUpdate':
+                check(data['state']['view']['teammate_id'] == names[index ^ 1], data)
+                break
+    print('PASS', args.queue, 'queue, active room lookup, four authenticated seats and teams', flush=True)
+
+
 def play(stack, recovery=False, memory_crash=False, recruitment=False):
-    names = ['player' + secrets.token_hex(5) for _ in range(4 if args.duo else 2)]
+    names = ['player' + secrets.token_hex(5) for _ in range(4 if args.duo or args.queue else 2)]
     tokens, clients = [], []
     for name in names:
         creds = dict(accountId=name, password=secrets.token_hex(12))
@@ -100,6 +136,8 @@ def play(stack, recovery=False, memory_crash=False, recruitment=False):
         send(conn, 'auth', token=token)
         receive(conn, 'response')
         clients.append(conn)
+    if args.queue:
+        return queue_case(names, tokens, clients)
     room = post('/room/user', dict(type='createRoom'), tokens[0])['roomId']
     if args.duo:
         def change(index, action, **opts):
@@ -149,6 +187,11 @@ def play(stack, recovery=False, memory_crash=False, recruitment=False):
     print('PASS two real logins, TCP auth and room', room, flush=True)
     if recruitment:
         return recruitment_cases(room, names, tokens, clients)
+    # These fault-injection cases test the legacy timer and incremental
+    # admission. Only the disposable Redis fixture uses the old room schema.
+    compose('exec', '-T', 'redis', 'redis-cli', 'EVAL',
+            "local r=cjson.decode(redis.call('get',KEYS[1])); r.room_type=nil; r.game_mode=nil; "
+            "redis.call('set',KEYS[1],cjson.encode(r))", '1', 'room:' + room)
     if recovery or memory_crash:
         return recovery_cases(room, names, tokens, clients, memory_crash)
     ids = set()
@@ -667,6 +710,7 @@ def recovery_cases(room, names, tokens, clients, memory_crash):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--queue', choices=['match','league','ranked'], help='exercise party matchmaking')
     modes.add_argument('--duo', action='store_true', help='verify four-player team admission')
     modes.add_argument('--food-debt', action='store_true', help='observe private upkeep and arrears through six cycles')
     modes.add_argument('--resource-events', action='store_true', help='watch both clients through the first real fog reset')

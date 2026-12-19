@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 
 	"room/internal/entity"
@@ -13,6 +14,7 @@ import (
 )
 
 type StartResult struct {
+	Searching      bool     `json:"searching,omitempty"`
 	Result         bool     `json:"result"`
 	GameInstanceID string   `json:"game_instance_id"`
 	GameMode       string   `json:"game_mode,omitempty"`
@@ -23,7 +25,7 @@ type StartResult struct {
 }
 
 var ErrInvalidMode = errors.New("game_mode must be solo or duo")
-var ErrInvalidRoster = errors.New("game mode requires four distinct prepared room members including the host")
+var ErrInvalidRoster = errors.New("invalid party size, team selection or readiness")
 
 func StartGame(
 	client *redis.Client,
@@ -65,42 +67,43 @@ func StartGameWithMode(client *redis.Client, roomID, userId, instanceID, mode st
 			return err
 		}
 
-		if room.Kind != "" && room.Kind != entity.Custom {
-			return ErrInvalidRoster
-		}
 		// Make sure user is the hoster
 		if room.HosterID != userId {
-			return errors.New("only the hoster can start the game")
+			return fmt.Errorf("%w: only the hoster can start the game", ErrInvalidRoster)
 		}
 
 		// Make sure room is still waiting
 		if room.Status != entity.RoomStatusWaiting {
-			return errors.New("game has already started")
+			return fmt.Errorf("%w: game has already started", ErrInvalidRoster)
 		}
 
 		// Make sure all users are prepared
 		if len(room.Prepared) != len(room.UserIDs) {
-			return errors.New("not all users are prepared")
+			return fmt.Errorf("%w: not all users are prepared", ErrInvalidRoster)
 		}
 
+		result := StartResult{Result: true, RoomID: roomID, HostID: userId, GameInstanceID: instanceID, RequestedMode: mode, GameMode: mode}
+		if room.Kind != "" && room.Kind != entity.Custom {
+			return search(ctx, tx, room, result, messageKey)
+		}
 		// at least 2 players
 		if len(room.UserIDs) < 2 {
-			return errors.New("not enough players to start the game")
+			return fmt.Errorf("%w: not enough players to start the game", ErrInvalidRoster)
 		}
 
 		// Freeze the roster in the same watched transaction as the start.
-		result := StartResult{Result: true, RoomID: roomID, HostID: userId, GameInstanceID: instanceID, RequestedMode: mode, GameMode: mode}
+
 		if room.Mode != "" {
 			if mode != "" && mode != room.Mode {
 				return ErrInvalidMode
 			}
-			if room.Mode == entity.Duo || len(room.UserIDs) == 4 {
+			if room.Mode == entity.Duo || room.Mode == entity.Solo {
 				mode = room.Mode
 				result.GameMode = mode
 			}
 		}
 		if mode != "" || len(room.UserIDs) >= 4 {
-			if len(room.UserIDs) != 4 {
+			if len(room.UserIDs) > 4 || len(room.UserIDs) != 4 && (mode != entity.Solo || room.Kind != entity.Custom) {
 				return ErrInvalidRoster
 			}
 			members := make(map[string]bool, 4)

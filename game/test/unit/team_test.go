@@ -35,3 +35,21 @@ func TestOnlyLastTeamWins(t *testing.T) {
 		}
 	}
 }
+
+func TestShortSoloLineup(t *testing.T) {
+	users := []string{"a", "b", "c"}
+	for _, n := range []int{2, 3} {
+		l, err := team.New("solo", users[:n])
+		if err != nil || l.Len() != n || l.Team("") != 0 || l.Winner(users[:n-2]) != 0 || l.Winner(users[:n-1]) != n {
+			t.Fatal(l, err)
+		}
+		if _, err = team.New("duo", users[:n]); err == nil {
+			t.Fatal("short duo")
+		}
+	}
+	for _, bad := range [][]string{nil, {"a"}, {"a", "a"}, {"a", "b", ""}, {"a", "", "b"}, {"a", " "}, {"a", "b", "c", "d", "e"}} {
+		if _, err := team.New("solo", bad); err == nil {
+			t.Fatal(bad)
+		}
+	}
+}

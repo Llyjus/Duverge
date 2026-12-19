@@ -121,6 +121,15 @@ func RemoveDisconnectedUser(ctx context.Context, client *redis.Client, roomID, u
 			return ErrUserIsInGame
 		}
 
+		queue := ""
+		if room.Status == entity.Searching {
+			queue = room.QueueKey()
+			room.Status = entity.RoomStatusWaiting
+			room.Prepared = nil
+		}
+		if room.Status == entity.Matched {
+			return redis.TxFailedErr
+		}
 		if err := DeleteUser(&room, userID); err != nil {
 			return err
 		}
@@ -135,6 +144,9 @@ func RemoveDisconnectedUser(ctx context.Context, client *redis.Client, roomID, u
 		}
 		_, err = tx.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
 			pipe.Del(ctx, userStatusKey)
+			if queue != "" {
+				pipe.ZRem(ctx, queue, roomID)
+			}
 			if len(room.UserIDs) == 0 {
 				pipe.Del(ctx, roomKey)
 			} else {

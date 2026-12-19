@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 
 	"room/internal/entity"
 	"room/internal/message"
@@ -65,6 +66,12 @@ func ExitRoom(
 			return errors.New("user is not in room")
 		}
 
+		queue := ""
+		if room.Status == entity.Searching {
+			queue = room.QueueKey()
+			room.Status = entity.RoomStatusWaiting
+			room.Prepared = nil
+		}
 		if room.Status != entity.RoomStatusWaiting || !containsID(room.UserIDs, userId) || userStatus.RoomID != "" && userStatus.RoomID != roomID {
 			return entity.ErrLobby
 		}
@@ -92,6 +99,9 @@ func ExitRoom(
 		_, err = tx.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
 			pipe.Set(ctx, userStatusKey, newStatusJSON, 0)
 
+			if queue != "" {
+				pipe.ZRem(ctx, queue, roomID)
+			}
 			// if room is empty, delete it, otherwise update it
 			if len(room.UserIDs) == 0 {
 				pipe.Del(ctx, roomKey)
@@ -161,17 +171,17 @@ func JoinTeam(client *redis.Client, roomID, userId string, team int32, messageID
 
 		// Make sure user is in lobby
 		if userStatus.Status != entity.UserStatusInLobby {
-			return errors.New("user is already in a room")
+			return fmt.Errorf("%w: user is already in a room", entity.ErrLobby)
 		}
 
 		// Make sure room is still waiting
 		if room.Status != entity.RoomStatusWaiting {
-			return errors.New("room has already started or deleted")
+			return fmt.Errorf("%w: room has already started or deleted", entity.ErrLobby)
 		}
 
 		// Make sure room is not full
 		if int64(len(room.UserIDs)) >= room.MaximumSize {
-			return errors.New("room is full")
+			return fmt.Errorf("%w: room is full", entity.ErrLobby)
 		}
 
 		// Add user to room
@@ -266,12 +276,12 @@ func SetPreparation(
 
 		// User must be in room
 		if userStatus.Status != entity.UserStatusInRoom {
-			return errors.New("user is not in room")
+			return fmt.Errorf("%w: user is not in room", entity.ErrLobby)
 		}
 
 		// Room must still be waiting
 		if room.Status != entity.RoomStatusWaiting {
-			return errors.New("game has already started")
+			return fmt.Errorf("%w: game has already started", entity.ErrLobby)
 		}
 
 		if !containsID(room.UserIDs, userId) || userStatus.RoomID != "" && userStatus.RoomID != roomID {

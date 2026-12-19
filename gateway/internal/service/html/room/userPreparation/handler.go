@@ -7,6 +7,7 @@ import (
 	"gateway/internal/middleware"
 	"gateway/internal/service/html/httpidempotency"
 	"gateway/internal/service/html/port"
+	roomhttp "gateway/internal/service/html/room"
 	serverresponse "gateway/internal/service/html/serverResponse"
 	coreidempotency "gateway/internal/service/httpidempotency"
 	gen "gateway/proto/room/gen"
@@ -63,7 +64,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		func(messageID string) (coreidempotency.Response, error) {
 			result, callErr := setPreparation(h.rooms, r.Context(), req.RoomID, userID, req.TargetStatus, messageID)
 			if callErr != nil {
-				return coreidempotency.Response{}, callErr
+				return roomhttp.MutationError(callErr)
 			}
 			return coreidempotency.JSONResponse(http.StatusOK, serverresponse.SetPreparationResponse{Status: result}), nil
 		},

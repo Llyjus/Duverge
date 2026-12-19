@@ -43,8 +43,18 @@ type Map struct {
 	Theme        maptheme.ID
 	Config       Config
 	Bases        [4]tile.Position
+	BaseCount    int `json:",omitempty"`
 	Tiles        []tile.Tile
 	Permissions  traversal.Permissions
+}
+
+// ActiveBases excludes unused spawn slots in short custom matches.
+// Legacy boards without a count use every generated position.
+func (m *Map) ActiveBases() []tile.Position {
+	if m.BaseCount > 0 && m.BaseCount < len(m.Bases) {
+		return m.Bases[:m.BaseCount]
+	}
+	return m.Bases[:]
 }
 
 func (m *Map) Clone() *Map {

@@ -15,7 +15,20 @@ func (i *GameInstance) MatchesLineup(mode string, users []string) bool {
 	return err == nil && i.private.Lineup == l
 }
 
-// Reserve all four seats, bases and personal clocks before publishing the
+// World generation always reserves four spawn positions. Turn unused sites
+// back into ordinary plains before fog is initialized or restored.
+func (i *GameInstance) clearUnusedBases(l team.Lineup) {
+	if l.Mode != "solo" {
+		return
+	}
+	i.board.BaseCount = l.Len()
+	for slot := l.Len(); slot < len(i.board.Bases); slot++ {
+		p := i.board.Bases[slot]
+		i.board.Tiles[p.Y*i.board.Config.Width+p.X].Building = ""
+	}
+}
+
+// Reserve the roster's seats, bases and personal clocks before publishing the
 // instance. A late socket binds a route without reinitializing the player.
 func (i *GameInstance) seedLineup(l team.Lineup) error {
 	if l.Mode == "" {
@@ -24,8 +37,9 @@ func (i *GameInstance) seedLineup(l team.Lineup) error {
 	if i.roomID == "" {
 		return ErrInvalidState
 	}
+	i.clearUnusedBases(l)
 	i.private.Lineup = l
-	for _, u := range l.Users {
+	for _, u := range l.Users[:l.Len()] {
 		if _, err := i.joinLocked("", i.roomID, u, loadout.Default(), true); err != nil {
 			return err
 		}
@@ -38,10 +52,20 @@ func (i *GameInstance) validateLineup() error {
 		return ErrInvalidState
 	}
 	if l.Mode != "" {
-		if len(i.players) != 4 {
+		if len(i.players) != l.Len() {
 			return ErrInvalidState
 		}
-		for j, u := range l.Users {
+		eliminated := map[string]bool{}
+		for _, e := range i.private.Eliminations {
+			if l.Team(e.User) == 0 || l.Team(e.Killer) == 0 || l.Team(e.User) == l.Team(e.Killer) || eliminated[e.User] || eliminated[e.Killer] {
+				return ErrInvalidState
+			}
+			eliminated[e.User] = true
+		}
+		for j, u := range l.Users[:l.Len()] {
+			if eliminated[u] != (i.gameplay[u].Status() == player.Eliminated) {
+				return ErrInvalidState
+			}
 			if slot, ok := i.worldRecord.Slots[u]; !ok || slot != j {
 				return ErrInvalidState
 			}

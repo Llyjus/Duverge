@@ -86,10 +86,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					invites = []string{userID}
 				}
 			}
-			coreidempotency.Write(w, coreidempotency.JSONResponse(http.StatusOK, serverresponse.GetRoomInfoResponse{Success: true, RoomID: res.UserIds,
+			coreidempotency.Write(w, coreidempotency.JSONResponse(http.StatusOK, serverresponse.GetRoomInfoResponse{Success: true, RoomID: res.UserIds, Users: res.UserIds, ActiveRoom: res.RoomId,
 				RoomType: res.RoomType, GameMode: res.GameMode, Teams: res.Teams, MaximumSize: res.MaximumSize, Status: res.Status, HostID: res.HostId, Prepared: res.Prepared, Swaps: swaps, Invites: invites, GameInstanceID: res.GameInstanceId}))
 		}
-	case "setMode", "chooseTeam", "requestSwap", "acceptSwap", "declineSwap", "inviteTeammate", "revokeInvite":
+	case "cancelSearch", "setMode", "chooseTeam", "requestSwap", "acceptSwap", "declineSwap", "inviteTeammate", "revokeInvite":
 		var action lobbyAction
 		if json.Unmarshal(raw, &action) != nil || !action.valid(req.Type) {
 			writeText(w, http.StatusBadRequest, "Invalid lobby action")
@@ -174,6 +174,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if result == nil || !result.GetResult() {
 				return textResponse(http.StatusUnauthorized, "Failed to start game"), nil
 			}
+			if result.Searching && result.GameInstanceId == "" {
+				return coreidempotency.JSONResponse(http.StatusOK, serverresponse.StartGameResponse{Result: true, Searching: true}), nil
+			}
 			if result.GetGameInstanceId() == "" {
 				return textResponse(http.StatusBadGateway, "Room did not provide instance ID"), nil
 			}
@@ -226,6 +229,8 @@ func (a lobbyAction) valid(operation string) bool {
 		return false
 	}
 	switch operation {
+	case "cancelSearch":
+		return a.GameMode == "" && a.TeamID == 0 && a.TargetID == ""
 	case "setMode":
 		return (a.GameMode == "solo" || a.GameMode == "duo") && a.TeamID == 0 && a.TargetID == ""
 	case "chooseTeam":

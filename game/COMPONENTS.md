@@ -238,7 +238,7 @@ V1 增加 Private，保存规则、钱包、授权和私有版本，周期进度
 - 在 game 目录运行 `go test -race -count=12 -run 'Phase6C|Siege|Phase6A' ./...`。攻城和保护任务使用原有检查点。用例覆盖并发、跨周期结算、掠夺、基地归零、状态恢复、回滚、迷雾免疫和私人同步。Docker 的 --production 覆盖 Gateway 拒绝攻击本方基地、玩家私有血量及重连。
 
 ### 6D-1 对局与接触
-房主 startGame 可指定 game_mode 为 solo（四人混战）或 duo（按入房顺序前两人对后两人）。四人未指定时默认 solo。Room 锁定名单，Gateway 只转发。Game 在连接前分配基地和时钟，重连不会重新分组。
+房主建房时指定 game_mode 为 solo 或 duo，默认 solo。双打按房间确认的队伍分组。Room 锁定名单，Gateway 只转发。Game 在连接前分配基地和时钟，重连不会重新分组。
 队友任一方实际侦查到对方基地，或在本人已侦查范围内看到对方在工作的资源点，即双向建立联系。map_shared 生效后，共享视野以 shared 标记并换算到本人的相对坐标。使用、扩展和拾取仍需亲自侦查。队友不能交战，私人经济和血量独立。
 
 ### 6D-2 淘汰与观战
@@ -246,6 +246,30 @@ V1 增加 Private，保存规则、钱包、授权和私有版本，周期进度
 通过 Gateway 开启 private_updates，沿用 playerAction 与连续 sequence。淘汰后发送 spectate，payload 为 {"target_id":"玩家ID"}。solo 可切换任一存活玩家，duo 仅限存活队友，无需先接触。spectatorUpdate 的 viewer_id 始终为实际收件人，watching_id 标识视角，view、map、production、survival、exploration 均使用被观看者本人的权限和坐标。stopSpectating 传 {}，退出或目标淘汰后 watching_id 为空，客户端清除旧快照。重连恢复当前选择。
 
 ### 6D-3 正式结算
-四人 solo 或 duo 不设置对局倒计时。只有基地摧毁使存活阵营减少到一个时，Game 冻结比赛并写入待确认的结果。单打以淘汰倒序排名，双打按队伍排名，先淘汰的队员共享队伍名次。结算时通过各 Gateway 向已加入的会话发送 gameSettlement，随后沿用 Room 的确认与重试流程。重试复用 completion_id。断线期间不保证收到终局通知，当前不保存个人历史战绩。
-players 按开局名单排列。每人包含 rank、team_id、招募人数、军事损耗、侦查格次、生产、拾取次数、饥荒毫秒数、攻守次数、摧毁基地数、争夺次数与胜场、掠夺资源。production 与 loot 数组均按粮食、源矿、晶矿、一级核心、二级核心、三级核心、魔石排列。结果不包含基地血量。
+solo 或 duo 不设置对局倒计时。只有基地摧毁使存活阵营减少到一个时，Game 冻结比赛并写入待确认的结果。单打以淘汰倒序排名，双打按队伍排名，先淘汰的队员共享队伍名次。结算时通过各 Gateway 向已加入的会话发送 gameSettlement，随后沿用 Room 的确认与重试流程。重试复用 completion_id。断线期间不保证收到终局通知，当前不保存个人历史战绩。
+players 和 gameSettlement 的 TargetUserIds 均按开局名单排列，人数与实际参赛人数一致，不包含空位。每人包含 rank、team_id、招募人数、军事损耗、侦查格次、生产、拾取次数、饥荒毫秒数、攻守次数、摧毁基地数、争夺次数与胜场、掠夺资源。production 与 loot 数组均按粮食、源矿、晶矿、一级核心、二级核心、三级核心、魔石排列。结果不包含基地血量。
 使用 python3 scripts/match_e2e.py --duo 验证四个真实会话逆序入局、队伍归属、接触前的地图权限及存活时禁止观战。
+
+### 6E 房间与匹配
+
+Gateway 的 /room/user 接收 createRoom。room_type 默认 custom，game_mode 默认 solo，双打可传 team_id（1 或 2）。所有玩家在 /room/userPreparation 通过 setPreparation 准备后，由房主在 /room/room 发送 startGame。
+
+| room_type | 单打 | 双打 |
+| --- | --- | --- |
+| custom | 2–4 人直接开局 | 两队各 2 人直接开局 |
+| match | 1–3 人搜索 | 1–3 人搜索，三人按选队组成 2+1 |
+| ranked | 1–2 人搜索 | 1–2 人搜索 |
+| league | 1 人搜索 | 房主邀请 1 名队友，组满后搜索 |
+
+匹配、排位、联赛按类型和模式单独搜索，凑齐四人开局。排位暂未计算段位分。房内队号代表该小队的分组意愿，合并时可整体对调队号，保留原本的同队和对手关系。结算或开局回滚时还原原房间、队号与房主，移除已断线成员并清空准备状态。
+
+/room/room 的请求均带 roomId。以下为 type 和附加字段。
+
+- setMode 使用 game_mode。仅等待时房主可切换，切换清空准备、申请和邀请，人数超过新容量时拒绝。
+- joinRoom 可带 team_id，省略时优先加入人数较少的队。chooseTeam 使用 team_id，换队清除自己的准备状态。
+- requestSwap 以 target_id 指定对方。acceptSwap 或 declineSwap 传申请人的 target_id。接受后双方重新准备。
+- inviteTeammate 或 revokeInvite 以 target_id 指定联赛队友。被邀请人查询房间后用 joinRoom 入队，邀请只保留一个有效名额。
+- startGame 返回 searching=true 表示已入队。等待时通过原房号查询 getRoomInfo。匹配成功后使用 active_room_id 和 game_instance_id 进行 TCP 加入。搜索期间房主可用 cancelSearch 取消，队员断线也会取消排队。
+- getRoomInfo 返回 room_type、game_mode、maximum_size、user_ids、host_id、teams、prepared、status 等。swaps 按申请人映射到目标，invites 仅成员和对应受邀者可查询。
+
+联调命令为 python3 scripts/match_e2e.py --duo 和 python3 scripts/match_e2e.py --queue match。将 match 替换为 ranked 或 league 可验证其他队列。

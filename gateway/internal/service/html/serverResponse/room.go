@@ -1,6 +1,8 @@
 package serverresponse
 
 type GetRoomInfoResponse struct {
+	ActiveRoom     string            `json:"active_room_id"`
+	Users          []string          `json:"user_ids"`
 	RoomType       string            `json:"room_type"`
 	GameMode       string            `json:"game_mode"`
 	Teams          map[string]int32  `json:"teams"`
@@ -32,6 +34,7 @@ type SetPreparationResponse struct {
 }
 
 type StartGameResponse struct {
+	Searching      bool   `json:"searching,omitempty"`
 	Result         bool   `json:"result"`
 	GameInstanceID string `json:"gameInstanceId,omitempty"`
 }

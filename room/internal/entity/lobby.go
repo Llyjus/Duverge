@@ -81,6 +81,11 @@ func (r *Room) Configure(o Options) error {
 }
 
 func (r *Room) Action(user, action, mode, target string, team int32) error {
+	if action == "cancelSearch" && r.Status == Searching && r.HosterID == user && user != "" {
+		r.Status = RoomStatusWaiting
+		r.Prepared = nil
+		return nil
+	}
 	if r.Status != RoomStatusWaiting || user == "" || !slices.Contains(r.UserIDs, user) {
 		return ErrLobby
 	}

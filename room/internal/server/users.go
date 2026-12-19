@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"room/internal/entity"
 	"room/internal/metrics"
 	"room/internal/operation"
@@ -30,7 +31,7 @@ func (s *RoomServer) CreateRoom(
 		roomID, operationErr = service.CreateConfiguredRoom(s.client, req.GetUserId(), entity.Options{Kind: req.RoomType, Mode: req.GameMode, Team: req.TeamId}, messageID, ownerToken, "")
 		return operationErr
 	})
-	if err == entity.ErrLobby {
+	if errors.Is(err, entity.ErrLobby) {
 		return nil, status.Error(codes.FailedPrecondition, err.Error())
 	}
 	if err != nil {
@@ -51,7 +52,7 @@ func (s *RoomServer) JoinRoom(
 	_, err := s.idempotencyService.Run(ctx, req.GetMessageId(), func(messageID, ownerToken string) error {
 		return service.AddUserToTeam(s.client, req.RoomId, req.UserId, req.TeamId, messageID, ownerToken, "true")
 	})
-	if err == entity.ErrLobby {
+	if errors.Is(err, entity.ErrLobby) {
 		return nil, status.Error(codes.FailedPrecondition, err.Error())
 	}
 	if err != nil {
@@ -71,6 +72,9 @@ func (s *RoomServer) LeaveRoom(
 	_, err := s.idempotencyService.Run(ctx, req.GetMessageId(), func(messageID, ownerToken string) error {
 		return service.DeleteUserFromRoom(s.client, req.GetRoomId(), req.GetUserId(), messageID, ownerToken, "true")
 	})
+	if errors.Is(err, entity.ErrLobby) {
+		return nil, status.Error(codes.FailedPrecondition, err.Error())
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -92,8 +96,18 @@ func (s *RoomServer) GetRoomInfo(
 	if r == nil {
 		return &pb.GetRoomInfoResponse{RoomId: req.RoomId}, nil
 	}
+	if r.Status == entity.Matched {
+		active, e := operation.GetRoom(s.client, r.ActiveRoom)
+		if e != nil {
+			return nil, e
+		}
+		if active == nil || active.GameInstanceID != r.GameInstanceID {
+			return nil, status.Error(codes.Aborted, "match changed")
+		}
+		r = active
+	}
 	r.Defaults()
-	return &pb.GetRoomInfoResponse{RoomId: req.RoomId, UserIds: r.UserIDs, RoomType: r.Kind, GameMode: r.Mode, MaximumSize: int32(r.MaximumSize), Status: r.Status, HostId: r.HosterID, Prepared: r.Prepared, Swaps: r.Swaps, Invites: r.Invites, Teams: r.Teams, GameInstanceId: r.GameInstanceID}, nil
+	return &pb.GetRoomInfoResponse{RoomId: r.RoomID, UserIds: r.UserIDs, RoomType: r.Kind, GameMode: r.Mode, MaximumSize: int32(r.MaximumSize), Status: r.Status, HostId: r.HosterID, Prepared: r.Prepared, Swaps: r.Swaps, Invites: r.Invites, Teams: r.Teams, GameInstanceId: r.GameInstanceID}, nil
 }
 
 func (s *RoomServer) SetPreparation(
@@ -104,6 +118,9 @@ func (s *RoomServer) SetPreparation(
 	result, err := s.idempotencyService.Run(ctx, req.GetMessageId(), func(messageID, ownerToken string) error {
 		return service.SetUserPreparation(s.client, req.GetRoomId(), req.GetUserId(), req.GetTargetStatus(), messageID, ownerToken, strconv.FormatBool(req.GetTargetStatus()))
 	})
+	if errors.Is(err, entity.ErrLobby) {
+		return nil, status.Error(codes.FailedPrecondition, err.Error())
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -134,7 +151,7 @@ func (s *RoomServer) LobbyAction(ctx context.Context, r *pb.LobbyActionRequest) 
 			return room.Action(r.UserId, r.Action, r.GameMode, r.TargetId, r.TeamId)
 		}, id, token)
 	})
-	if err == entity.ErrLobby {
+	if errors.Is(err, entity.ErrLobby) {
 		return nil, status.Error(codes.FailedPrecondition, err.Error())
 	}
 	if err != nil {

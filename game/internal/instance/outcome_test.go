@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"game/internal/resourceevent"
+	"game/internal/tile"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
 	"testing"
@@ -102,5 +104,62 @@ func TestWorkingSiteContact(t *testing.T) {
 	scoutOK(t, i.RecallProducer("b", p))
 	if i.ally("a") != "b" {
 		t.Fatal("lost contact")
+	}
+}
+
+func TestShortSoloCheckpoint(t *testing.T) {
+	for _, users := range [][]string{{"b", "a"}, {"b", "a", "c"}} {
+		cache := miniredis.RunT(t)
+		db := redis.NewClient(&redis.Options{Addr: cache.Addr(), MaxRetries: -1})
+		defer db.Close()
+		cache.Set("room:r", `{"status":"in_game","gameInstanceId":"i"}`)
+		recoverMatch := func() *Manager {
+			m := NewTimedManager(0, func(context.Context, string) error { return nil })
+			scoutOK(t, m.Recover(t.Context(), db))
+			return m
+		}
+		m := recoverMatch()
+		checkBases := func(i *GameInstance) {
+			i.mu.RLock()
+			defer i.mu.RUnlock()
+			count := 0
+			for _, cell := range i.board.Tiles {
+				if cell.Building == tile.Base {
+					count++
+				}
+			}
+			if region, _, ok := resourceevent.Select(i.board, 1, 0, nil); !ok || len(region) != 16 {
+				t.Fatal("missing event in short match")
+			}
+			if count != len(users) {
+				t.Fatalf("got %d bases for %d players", count, len(users))
+			}
+		}
+		original, err := m.CreateMatch("i", "r", "solo", users)
+		scoutOK(t, err)
+		checkBases(original)
+		saved, err := cache.Get("game_match:i")
+		scoutOK(t, err)
+		scoutOK(t, m.StopAll(t.Context()))
+		var cp checkpoint
+		scoutOK(t, json.Unmarshal([]byte(saved), &cp))
+		cp.Private.Lineup.Users[0], cp.Private.Lineup.Users[1] = "a", "b"
+		corrupt, err := json.Marshal(cp)
+		scoutOK(t, err)
+		cache.Set("game_match:i", string(corrupt))
+		bad := recoverMatch()
+		if bad.GetInstanceCount() != 0 {
+			t.Fatal("accepted reassigned seats")
+		}
+		scoutOK(t, bad.StopAll(t.Context()))
+		cache.Set("game_match:i", saved)
+		restored := recoverMatch()
+		defer restored.StopAll(t.Context())
+		i, err := restored.GetInstance("i")
+		scoutOK(t, err)
+		checkBases(i)
+		if !i.MatchesLineup("solo", users) {
+			t.Fatal("changed roster")
+		}
 	}
 }

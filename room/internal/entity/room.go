@@ -1,11 +1,13 @@
 package entity
 
 type Room struct {
-	Swaps   map[string]string `json:"swaps,omitempty"`
-	Invites []string          `json:"invites,omitempty"`
-	Kind    string            `json:"room_type,omitempty"`
-	Mode    string            `json:"game_mode,omitempty"`
-	Teams   map[string]int32  `json:"teams,omitempty"`
+	Parties    []Room            `json:"parties,omitempty"`
+	ActiveRoom string            `json:"active_room_id,omitempty"`
+	Swaps      map[string]string `json:"swaps,omitempty"`
+	Invites    []string          `json:"invites,omitempty"`
+	Kind       string            `json:"room_type,omitempty"`
+	Mode       string            `json:"game_mode,omitempty"`
+	Teams      map[string]int32  `json:"teams,omitempty"`
 	// 5 digit unique code
 	RoomID              string   `json:"roomId"`
 	MaximumSize         int64    `json:"maximumSize"`

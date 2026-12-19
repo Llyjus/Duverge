@@ -196,65 +196,91 @@ func endGame(client *redis.Client, roomID string, messageIDs []string, gameInsta
 			return err
 		}
 
-		remainingUsers := make([]string, 0, len(room.UserIDs))
-		disconnectedUsers := make(map[string]struct{})
-		userStatuses := make(map[string][]byte, len(room.UserIDs))
-		for _, userID := range room.UserIDs {
-			status := entity.UserStatus{UserID: userID, Status: entity.UserStatusInRoom, RoomID: roomID}
-			statusJSON, err := tx.Get(ctx, "user_status:"+userID).Result()
-			if err == nil {
-				if err := json.Unmarshal([]byte(statusJSON), &status); err != nil {
+		// A matched room temporarily owns the four sessions. Restore each
+		// original party (including its local team labels) in the same commit
+		// as completion, including compensating starts and orphan cleanup.
+		parties := room.Parties
+		if len(parties) == 0 {
+			parties = []entity.Room{room}
+		}
+		disconnectedUsers := map[string]bool{}
+		for _, u := range room.DisconnectedUserIDs {
+			disconnectedUsers[u] = true
+		}
+		userStatuses := map[string][]byte{}
+		updates := map[string][]byte{}
+		for _, party := range parties {
+			if party.RoomID == "" {
+				party.RoomID = roomID
+			}
+			key := "room:" + party.RoomID
+			if party.RoomID != roomID {
+				if e := tx.Watch(ctx, key).Err(); e != nil {
+					return e
+				}
+				raw, e := tx.Get(ctx, key).Bytes()
+				if e != nil {
+					return e
+				}
+				var held entity.Room
+				if json.Unmarshal(raw, &held) != nil || held.Status != entity.Matched || held.ActiveRoom != roomID || held.GameInstanceID != room.GameInstanceID {
+					return ErrGameInstanceMismatch
+				}
+			}
+			original := party.UserIDs
+			party.UserIDs = nil
+			for _, u := range original {
+				state := entity.UserStatus{UserID: u}
+				raw, e := tx.Get(ctx, "user_status:"+u).Bytes()
+				if e == nil {
+					if e = json.Unmarshal(raw, &state); e != nil {
+						return e
+					}
+				} else if e != redis.Nil {
+					return e
+				}
+				if disconnectedUsers[u] || state.ConnectionStatus == entity.UserConnectionStatusDisconnected {
+					disconnectedUsers[u] = true
+					delete(party.Teams, u)
+					continue
+				}
+				state.RoomID = party.RoomID
+				state.Status = entity.UserStatusInRoom
+				userStatuses[u], err = json.Marshal(state)
+				if err != nil {
 					return err
 				}
-			} else if err != redis.Nil {
-				return err
+				party.UserIDs = append(party.UserIDs, u)
 			}
-			if containsID(room.DisconnectedUserIDs, userID) || status.ConnectionStatus == entity.UserConnectionStatusDisconnected {
-				disconnectedUsers[userID] = struct{}{}
+			party.DisconnectedUserIDs = nil
+			party.Status = entity.RoomStatusWaiting
+			party.GameInstanceID = ""
+			party.ActiveRoom = ""
+			party.Prepared = []string{}
+			party.Swaps = nil
+			party.Invites = nil
+			if len(party.UserIDs) == 0 {
+				updates[key] = nil
 				continue
 			}
-			status.Status = entity.UserStatusInRoom
-			status.RoomID = roomID
-			encodedStatus, err := json.Marshal(status)
+			if !containsID(party.UserIDs, party.HosterID) {
+				party.HosterID = party.UserIDs[0]
+			}
+			updates[key], err = json.Marshal(party)
 			if err != nil {
 				return err
 			}
-			userStatuses[userID] = encodedStatus
-			remainingUsers = append(remainingUsers, userID)
 		}
-		for _, userID := range room.DisconnectedUserIDs {
-			disconnectedUsers[userID] = struct{}{}
-		}
-
-		room.UserIDs = remainingUsers
-		for u := range disconnectedUsers {
-			room.ForgetMember(u)
-		}
-		room.DisconnectedUserIDs = nil
-		room.Status = entity.RoomStatusWaiting
-		room.GameInstanceID = ""
-		room.Prepared = []string{}
-		if len(room.UserIDs) > 0 && !containsID(room.UserIDs, room.HosterID) {
-			var updatedRoom *entity.Room
-			updatedRoom, err = RandomHoster(&room)
-			if err != nil {
-				return err
-			}
-			room = *updatedRoom
-		}
-		updatedRoomJSON, err := json.Marshal(room)
-		if err != nil {
-			return err
-		}
-
 		_, err = tx.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
 			if leaseKey != "" {
 				pipe.Del(ctx, checkpointKey)
 			}
-			if len(room.UserIDs) == 0 {
-				pipe.Del(ctx, roomKey)
-			} else {
-				pipe.Set(ctx, roomKey, updatedRoomJSON, 0)
+			for key, value := range updates {
+				if value == nil {
+					pipe.Del(ctx, key)
+				} else {
+					pipe.Set(ctx, key, value, 0)
+				}
 			}
 			for userID, statusJSON := range userStatuses {
 				pipe.Set(ctx, "user_status:"+userID, statusJSON, 0)

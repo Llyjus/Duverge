@@ -19,20 +19,31 @@ func New(mode string, users []string) (Lineup, error) {
 	var l Lineup
 	l.Mode = mode
 	copy(l.Users[:], users)
-	if len(users) != 4 || mode == "" || !l.Valid() {
+	if len(users) != l.Len() || mode == "" || !l.Valid() {
 		return Lineup{}, errors.New("invalid match lineup")
 	}
 	return l, nil
 }
+
+// Len excludes trailing unused seats in the fixed-size checkpoint.
+func (l Lineup) Len() int {
+	n := len(l.Users)
+	for n > 0 && l.Users[n-1] == "" {
+		n--
+	}
+	return n
+}
+
 func (l Lineup) Valid() bool {
 	if l.Mode == "" {
 		return l == Lineup{}
 	}
-	if l.Mode != "solo" && l.Mode != "duo" {
+	n := l.Len()
+	if !(l.Mode == "solo" && n >= 2 || l.Mode == "duo" && n == 4) {
 		return false
 	}
 	seen := map[string]bool{}
-	for _, u := range l.Users {
+	for _, u := range l.Users[:l.Len()] {
 		if strings.TrimSpace(u) == "" || len(u) > 128 || !utf8.ValidString(u) || seen[u] {
 			return false
 		}
@@ -44,7 +55,7 @@ func (l Lineup) Team(u string) int {
 	if l.Mode == "" {
 		return 0
 	}
-	for j, v := range l.Users {
+	for j, v := range l.Users[:l.Len()] {
 		if v == u {
 			if l.Mode == "duo" {
 				return j/2 + 1
@@ -56,7 +67,7 @@ func (l Lineup) Team(u string) int {
 }
 func (l Lineup) Partner(u string) string {
 	if l.Mode == "duo" {
-		for j, v := range l.Users {
+		for j, v := range l.Users[:l.Len()] {
 			if v == u {
 				return l.Users[j^1]
 			}
@@ -75,7 +86,7 @@ func (l Lineup) Winner(eliminated []string) int {
 		gone[u] = true
 	}
 	winner := 0
-	for _, u := range l.Users {
+	for _, u := range l.Users[:l.Len()] {
 		if gone[u] {
 			continue
 		}

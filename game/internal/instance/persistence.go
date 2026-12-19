@@ -159,6 +159,9 @@ func (m *Manager) Recover(ctx context.Context, db *redis.Client) error {
 			slog.Error("invalid world left for inspection", "key", key, "error", err)
 			continue
 		}
+		if cp.Private != nil {
+			i.clearUnusedBases(cp.Private.Lineup)
+		}
 		if err := i.restoreMaps(cp.Maps); err != nil {
 			i.cancel()
 			slog.Error("invalid player maps left for inspection", "key", key, "error", err)

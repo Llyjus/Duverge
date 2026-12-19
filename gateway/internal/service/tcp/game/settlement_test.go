@@ -32,3 +32,14 @@ func TestSettlementValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestShortSoloSettlement(t *testing.T) {
+	b := &pb.Broadcast{InstanceId: "m", TargetUserIds: []string{"a", "b"}, Payload: []byte(`{"completion_id":"game-completion:m","game_mode":"solo","winner_team_id":1,"players":[{"user_id":"a","team_id":1,"rank":1},{"user_id":"b","team_id":2,"rank":2}],"eliminations":[]}`)}
+	if !validSettlement(b) {
+		t.Fatal("two-player settlement rejected")
+	}
+	b.Payload = []byte(strings.Replace(string(b.Payload), "solo", "duo", 1))
+	if validSettlement(b) {
+		t.Fatal("short duo accepted")
+	}
+}

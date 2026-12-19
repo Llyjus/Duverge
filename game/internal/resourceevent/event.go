@@ -61,7 +61,7 @@ func eligible(b *world.Map, occupied map[int]economy.ID) []bool {
 			queue = append(queue, i)
 		}
 	}
-	for _, p := range b.Bases {
+	for _, p := range b.ActiveBases() {
 		visit(p.Y*w + p.X)
 	}
 	for head := 0; head < len(queue); head++ {
@@ -98,7 +98,7 @@ func Select(b *world.Map, seed int64, index uint64, occupied map[int]economy.ID)
 	if w < size || h < size || w > 1024 || h > 1024 || len(b.Tiles) != w*h {
 		return
 	}
-	for _, p := range b.Bases {
+	for _, p := range b.ActiveBases() {
 		if _, valid := b.At(p); !valid {
 			return
 		}
@@ -127,7 +127,7 @@ func Select(b *world.Map, seed int64, index uint64, occupied map[int]economy.ID)
 			if sums[j+size]-sums[j] == sums[i+size]-sums[i] {
 				continue
 			}
-			for _, p := range b.Bases {
+			for _, p := range b.ActiveBases() {
 				if p.X >= x && p.X < x+size && p.Y >= y && p.Y < y+size {
 					continue candidate
 				}

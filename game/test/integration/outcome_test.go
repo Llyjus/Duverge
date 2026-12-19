@@ -133,3 +133,51 @@ func TestObservedElimination(t *testing.T) {
 		}
 	})
 }
+
+func TestShortSoloSiege(t *testing.T) {
+	for _, users := range [][]string{{"a", "b"}, {"a", "b", "c"}} {
+		synctest.Test(t, func(t *testing.T) {
+			m := instance.NewTimedManager(0, func(context.Context, string) error { return nil })
+			defer m.StopAll(context.Background())
+			i, err := m.CreateMatch("match", "r", "solo", users)
+			productionOK(t, err)
+			if _, ok := i.BasePosition("d"); ok {
+				t.Fatal("unoccupied base")
+			}
+			if _, err = i.Join("g", "r", "d"); err == nil {
+				t.Fatal("outsider joined")
+			}
+			for j := len(users) - 1; j >= 0; j-- {
+				_, err = i.Join("g", "r", users[j])
+				productionOK(t, err)
+			}
+			winner := users[len(users)-1]
+			if len(users) == 3 {
+				destroy6D(t, i, "b", "a", 1, 1, "1")
+				if i.GetState() != instance.StateRunning {
+					t.Fatal("premature victory")
+				}
+				if _, err = i.Spectate("g", "a", 2, "spectate", []byte(`{"target_id":"d"}`)); err == nil {
+					t.Fatal("spectating unoccupied slot")
+				}
+				_, err = i.Spectate("g", "a", 2, "spectate", []byte(`{"target_id":"c"}`))
+				productionOK(t, err)
+				destroy6D(t, i, "c", "b", 1, 3, "1")
+			} else {
+				destroy6D(t, i, "b", "a", 1, 1, "1")
+			}
+			c, created, err := i.Complete()
+			productionOK(t, err)
+			var result instance.Settlement
+			productionOK(t, json.Unmarshal([]byte(c.Settlement), &result))
+			if created || result.WinnerID != winner || result.Winner != len(users) || len(result.Players) != len(users) || len(result.Eliminations) != len(users)-1 {
+				t.Fatal(result)
+			}
+			for j, p := range result.Players {
+				if p.User != users[j] || p.Team != j+1 || p.Rank != len(users)-j {
+					t.Fatal(p)
+				}
+			}
+		})
+	}
+}
