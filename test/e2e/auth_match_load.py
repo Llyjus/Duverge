@@ -1,4 +1,5 @@
 """Test HTTP backpressure and simultaneous real TCP gameplay in disposable Docker."""
+import argparse
 import http.client
 import json
 import math
@@ -161,6 +162,7 @@ def ready():
 
 
 if __name__ == '__main__':
+    argparse.ArgumentParser(description='Run the authentication and match load test in disposable Docker containers.').parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)/'tls'
         e.generate(root)

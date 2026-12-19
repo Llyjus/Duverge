@@ -1,7 +1,7 @@
-"""Disposable six-service Docker test. Run with python3 scripts/match_e2e.py."""
+"""Disposable six-service Docker test. Run with python3 test/e2e/match_e2e.py."""
 import argparse
 import tempfile
-from service_certs import generate
+import sys
 import json
 import os
 from pathlib import Path
@@ -14,6 +14,9 @@ import time
 import urllib.error
 import urllib.request
 from contextlib import ExitStack
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts'))
+from service_certs import generate
 
 PROJECT = 'duverge-match-' + secrets.token_hex(5)
 FILE = Path(__file__).resolve().with_name('compose.match.yml')

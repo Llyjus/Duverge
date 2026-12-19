@@ -128,7 +128,7 @@ V1 增加 Private，保存规则、钱包、授权和私有版本，周期进度
 - 地形、建筑、作物、矿藏和工作者分别记录。地图层的 Assign 仅接收空闲生产角色。取水绑定后 Recall 和转岗都会失败。玩家实际派遣、取水点发现、名册更新、饥荒和生产结算在后续阶段接入。
 - traversal.Permissions 按玩家和授权来源维护渡河能力。水域可以作为搜索终点，只有具备渡河能力的玩家可以从水域向外扩展。撤销最后一个来源后立即失去通行能力。Reachable 仅供服务端使用，个人迷雾规则见阶段 4B。
 - V1 的 World 保存生成版本、种子、配置及出生位映射。旧存档缺少 World 时按玩家 ID 排序分配位置，下一次写入时保存。地图变化单独存入 Maps。V2 不写地图。无限时对局的 DeadlineMS 为零，空队列等待唤醒，招募任务照常执行。Room 仍按进程租约检查内存局。
-- 可运行 `go test -race -run 'Test(Phase4A|Unlimited|World)' ./...`，以及仓库根目录的 `python3 scripts/match_e2e.py --recruitment`，验证地图生成、授权、恢复、双人预览和无限时招募。
+- 可运行 `go test -race -run 'Test(Phase4A|Unlimited|World)' ./...`，以及仓库根目录的 `python3 test/e2e/match_e2e.py --recruitment`，验证地图生成、授权、恢复、双人预览和无限时招募。
 
 ## 阶段 4B 战争迷雾与私人地图
 
@@ -137,7 +137,7 @@ V1 增加 Private，保存规则、钱包、授权和私有版本，周期进度
 - DiscoverTile、DiscoverRegion、ScoutTile、ConcealRegion 都是服务端接口，参数使用世界坐标。ConcealRegion 只清除直接覆盖的格子，保护本方基地。SetMineRemaining 只允许扣减矿量，扣减时只向实际侦查者更新余量，耗尽时清除历史矿区情报。探索计时见阶段 4C，生产人员状态在后续接入。
 - 玩家入局时创建以基地为原点的视图。地图推送与私人属性共用订阅和分片传输，单独记录地图版本。快照只含可见格子，增量相对上次推送计算。隐藏操作只发送需删除的相对坐标。客户端协议见 README_ch.md。
 - Checkpoint 的 Maps 保存认知位集、发现记录、玩家版本、渡河授权及矿量变化。恢复时校验归属、尺寸、越界位、历史记录和出生位，允许存在与基地不连通的已侦查地块。旧存档没有 Maps 时从基地和相邻作物开始。内存模式没有新增地图 Redis 操作。
-- 在 game 和 gateway 目录运行 `go test -race -count=1 ./...`，用 `-run Phase4B` 筛选专项测试。仓库根目录的 `python3 scripts/match_e2e.py --recruitment` 同时验证两名玩家的地图隔离、相对坐标和重新连接。
+- 在 game 和 gateway 目录运行 `go test -race -count=1 ./...`，用 `-run Phase4B` 筛选专项测试。仓库根目录的 `python3 test/e2e/match_e2e.py --recruitment` 同时验证两名玩家的地图隔离、相对坐标和重新连接。
 
 ## 阶段 4C 探索计时与自动探索
 
@@ -146,7 +146,7 @@ V1 增加 Private，保存规则、钱包、授权和私有版本，周期进度
 - 切换模式和目标保持原截止时间。人口或倍率变化调用 Scheduler.UpdateInterval，保留完成比例。没有探索人口或候选格时冻结剩余时间，恢复时不补发停顿期间的探索次数。断线期间继续，淘汰时取消。计时到期和操作同时发生时先完成原目标。迟到的唤醒按原截止时间逐格处理。
 - Checkpoint 的 Private.Exploration 保存当前目标、定向终点、倍率和随机数状态，Tasks 保留截止时间和暂停进度。地图、序号、角色及探索任务同步提交，失败一起回滚。旧存档的活跃玩家在恢复时初始化随机探索。内存模式不新增局内 Redis 操作。
 - Game 和 Gateway 复用私有订阅。explorationUpdate 使用独立去重记录，仅状态改变、首次加入和重连时推送。可用 GetExplorationProgress、GetExplorationInterval 和 GetExplorationEfficiency 查询。阶段 4D 保留 famine 来源，供饥荒状态统一管理。
-- 在 game 目录运行 `go test -race -count=10 -run Phase4C ./...`。在 gateway 目录运行 `go test -race -run TestRecruitmentStream ./test/integration_test`。仓库根目录的 `python3 scripts/match_e2e.py --recruitment` 验证两名玩家的订阅和实际手动探索。
+- 在 game 目录运行 `go test -race -count=10 -run Phase4C ./...`。在 gateway 目录运行 `go test -race -run TestRecruitmentStream ./test/integration_test`。仓库根目录的 `python3 test/e2e/match_e2e.py --recruitment` 验证两名玩家的订阅和实际手动探索。
 
 ## 阶段 4D 水源与饥荒
 
@@ -156,7 +156,7 @@ V1 增加 Private，保存规则、钱包、授权和私有版本，周期进度
 - 从创建对局起 180 秒内必须开始取水。正常供水后，原格被迷雾直接覆盖会使人员被困，重新开始 180 秒倒计时。重复覆盖、重新登录或他人侦查均不重置计时。本人重新侦查原格后自动复工。被困者仍计入人口，周期性粮耗由后续生产系统结算。
 - game/water/<user> 为一次性任务。同一时间的生产、粮耗和招募点顺序见 5B。缺水和粮食债务分别记录。任一原因存在时暂停招募点增长、探索速度减半，保留原周期进度和已有点数。Permissions 为后续战斗系统提供进攻、防守、争夺权限。
 - Private.Life 与任务、角色、迷雾在同一检查点提交。恢复时重建取水绑定。内存模式无需新增 Redis 读写。订阅者在加入、重连和状态变化时收到个人 survivalUpdate。外部授权 WaterStatus 和 Famine 只允许查看状态及原因，不含位置、人员编号或截止时间。
-- 在 game 目录运行 `go test -race -run Phase4D ./...`。在 gateway 目录运行 `go test -race -run 'Phase4D|RecruitmentStream' ./test/integration_test`。在仓库根目录运行 `python3 scripts/match_e2e.py --recruitment` 验证跨服务私发及重连。
+- 在 game 目录运行 `go test -race -run Phase4D ./...`。在 gateway 目录运行 `go test -race -run 'Phase4D|RecruitmentStream' ./test/integration_test`。在仓库根目录运行 `python3 test/e2e/match_e2e.py --recruitment` 验证跨服务私发及重连。
 
 ## 阶段 4E 隐藏奖励与迷雾重置
 
@@ -167,7 +167,7 @@ V1 增加 Private，保存规则、钱包、授权和私有版本，周期进度
 - AssignProducer 与 RecallProducer 为服务端生产岗位接口。迷雾直接覆盖岗位会困住人员，仍计入人口。本人重新侦查后恢复工作。取水岗位沿用 4D 永久绑定及断水计时。实际生产见 5A，周期粮耗由 5B 处理。
 - 同一时刻先结算到期的探索和招募点，再处理区域重置及缺水。第一个实际侦查者自动获得一份整数奖励，同刻完成者按对局种子、地块和事件进度抽取一人。未领取奖励永久保留。情报发现不触发领取。
 - Private.Events 及调度任务与库存、岗位、个人地图一起保存和回滚。开启私有订阅的领取者收到 resourceClaimed。不会广播生成事件、位置、区域或领取者。重连以库存为准，不重放通知。
-- 在 game 目录运行 `go test -race -count=8 -run Phase4E ./...`，在 gateway 目录运行 `go test -race -run Phase4E ./test/integration_test`。仓库根目录的 `python3 scripts/match_e2e.py --resource-events` 用两个客户端观察首个三分钟节点。
+- 在 game 目录运行 `go test -race -count=8 -run Phase4E ./...`，在 gateway 目录运行 `go test -race -run Phase4E ./test/integration_test`。仓库根目录的 `python3 test/e2e/match_e2e.py --resource-events` 用两个客户端观察首个三分钟节点。
 
 ## 阶段 5A 资源生产
 
@@ -187,7 +187,7 @@ V1 增加 Private，保存规则、钱包、授权和私有版本，周期进度
 - 库存不足部分计入 Wallet.FoodDebt，后续周期继续扣粮，不计息。所有粮食收入先还债，只有余额进库存。库存和债务均为非负整数，不能同时为正。还清时立即解除缺粮，库存为零本身不触发饥荒。债务与缺水独立，任一仍存在时继续饥荒。缺水解除需要恢复实际供水，沿用 180 秒宽限期。服务端仅判断正常或饥荒。
 - 私有视图提供 food_debt、food_consumption、food_production。后两项为当前配置和岗位的完整周期量及周期毫秒数。查看其他玩家数据分别需要 FoodDebt、FoodConsumption、FoodProduction 授权，不附带库存或岗位明细。
 - 检查点保存个人粮耗周期、分段累计值、倍率、截止时间和债务。没有粮耗数据的旧存档从恢复时起计费，不追收历史债务。内存模式无需新增局内 Redis 请求。
-- 在 game 目录运行 `go test -race -count=10 -run Phase5B ./...`。根目录运行 `python3 scripts/match_e2e.py --food-debt` 检查双人对局中的连续扣粮、债务、隐私和招募暂停。
+- 在 game 目录运行 `go test -race -count=10 -run Phase5B ./...`。根目录运行 `python3 test/e2e/match_e2e.py --food-debt` 检查双人对局中的连续扣粮、债务、隐私和招募暂停。
 
 ## 阶段 5C 生产操作和私有同步
 
@@ -198,7 +198,7 @@ V1 增加 Private，保存规则、钱包、授权和私有版本，周期进度
 
 ### 本机负载抽测
 
-在 Unix 系统的 game 目录运行 `DUVERGE_LOAD=1 go test -v -count=1 -run TestPhase5CLoad ./internal/instance`。每局四人，每人连续派工和撤回共 20 次。以下为一次运行结果。计时覆盖 Game 进程内动作调用，后台异步生成视图，未等待全部消息送达。未包含网络、Redis、周期调度循环和客户端渲染。
+在 Unix 系统的 game 目录运行 `DUVERGE_LOAD=1 go test -v -count=1 -run TestPhase5CLoad ./test/integration/instance`。每局四人，每人连续派工和撤回共 20 次。以下为一次运行结果。计时覆盖 Game 进程内动作调用，后台异步生成视图，未等待全部消息送达。未包含网络、Redis、周期调度循环和客户端渲染。
 
 | 局数 | 每人人口 | 操作数 | P95 毫秒 | P99 毫秒 | 结束时进程堆 MiB |
 | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -226,7 +226,7 @@ V1 增加 Private，保存规则、钱包、授权和私有版本，周期进度
 - 已知占用需通过 contestResource 主动挑战，双方都需有生产人员。两个 assignProduction 请求携带相同的空闲版本，且第二名玩家在第一次派工时已侦查该地块，服务器才会在时间窗口内自动发起争夺。以服务器处理时间为准，默认 500 毫秒，SetCollisionWindow 可调整。旧客户端省略版本仍可向空地派工。版本和窗口用于判断并发，无法证明玩家的实际点击时刻。
 - 一格一场，严格双人。争夺双方的生产人员锁定到结算或取消，继续计入人口粮耗。生产私有视图显示 contested。战斗私有视图提供本人相对坐标。按 6A 的决策窗口派兵，双方确认立即结算。放弃按零兵确认，双方零兵或战力相等时地块立即无主。迷雾重置取消争夺且不消耗士兵，原工人被覆盖时受困，挑战方工人解除锁定。
 - 开战立即使该格当前周期失效，争夺期间跨过的生产周期均不产出。胜者自动工作，中途恢复仍需等一个完整周期。其他地块和玩家周期独立。获胜瞬间开始保护，截止时间为获胜方当时生产任务的下一次到期时刻加固定 60 秒。没有生产任务时在获胜时开启首个周期并保护 60 秒。后续调速、撤回不修改截止时间。每局共用一个最近到期的保护任务。空岗保护到期后恢复无主，矿区耗尽时清除控制记录。
-- 检查点恢复时核对控制记录、双人战斗、生产人员、地图状态和到期任务。内存模式无需新增 Redis 命令。可运行 `go test -race -count=8 -run 'Phase6B|Contest' ./...`。根目录的 `python3 scripts/match_e2e.py --production` 验证 Gateway 转发带版本的派工及重连。
+- 检查点恢复时核对控制记录、双人战斗、生产人员、地图状态和到期任务。内存模式无需新增 Redis 命令。可运行 `go test -race -count=8 -run 'Phase6B|Contest' ./...`。根目录的 `python3 test/e2e/match_e2e.py --production` 验证 Gateway 转发带版本的派工及重连。
 
 ## 阶段 6C 基地攻防与掠夺
 
@@ -248,7 +248,7 @@ V1 增加 Private，保存规则、钱包、授权和私有版本，周期进度
 ### 6D-3 正式结算
 solo 或 duo 不设置对局倒计时。只有基地摧毁使存活阵营减少到一个时，Game 冻结比赛并写入待确认的结果。单打以淘汰倒序排名，双打按队伍排名，先淘汰的队员共享队伍名次。结算时通过各 Gateway 向已加入的会话发送 gameSettlement，随后沿用 Room 的确认与重试流程。重试复用 completion_id。断线期间不保证收到终局通知，当前不保存个人历史战绩。
 players 和 gameSettlement 的 TargetUserIds 均按开局名单排列，人数与实际参赛人数一致，不包含空位。每人包含 rank、team_id、招募人数、军事损耗、侦查格次、生产、拾取次数、饥荒毫秒数、攻守次数、摧毁基地数、争夺次数与胜场、掠夺资源。production 与 loot 数组均按粮食、源矿、晶矿、一级核心、二级核心、三级核心、魔石排列。结果不包含基地血量。
-使用 python3 scripts/match_e2e.py --duo 验证四个真实会话逆序入局、队伍归属、接触前的地图权限及存活时禁止观战。
+使用 python3 test/e2e/match_e2e.py --duo 验证四个真实会话逆序入局、队伍归属、接触前的地图权限及存活时禁止观战。
 
 ### 6E 房间与匹配
 
@@ -272,7 +272,7 @@ Gateway 的 /room/user 接收 createRoom。room_type 默认 custom，game_mode �
 - startGame 返回 searching=true 表示已入队。等待时通过原房号查询 getRoomInfo。匹配成功后使用 active_room_id 和 game_instance_id 进行 TCP 加入。搜索期间房主可用 cancelSearch 取消，队员断线也会取消排队。
 - getRoomInfo 返回 room_type、game_mode、maximum_size、user_ids、host_id、teams、prepared、status 等。swaps 按申请人映射到目标，invites 仅成员和对应受邀者可查询。
 
-联调命令为 python3 scripts/match_e2e.py --duo 和 python3 scripts/match_e2e.py --queue match。将 match 替换为 ranked 或 league 可验证其他队列。
+联调命令为 python3 test/e2e/match_e2e.py --duo 和 python3 test/e2e/match_e2e.py --queue match。将 match 替换为 ranked 或 league 可验证其他队列。
 
 ### 7A-1 科技等级和升级费用
 

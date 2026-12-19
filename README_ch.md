@@ -697,7 +697,7 @@ Game 通过 Broadcast 按网关和已加入用户定向发送完整快照。客�
 {"version":"1.0","type":"game","data":{"type":"gameStateUpdate","instance_id":"match","state":{"revision":2,"players":{"a":{"x":1,"y":0,"sequence":1}}}}}
 ```
 
-在 gateway 目录运行 `go test -race ./test/integration_test -run TestPlayerStream -count=1`。测试需要同级 game 模块，使用临时 Game 进程、内存 Redis 和带帧协议的双向管道。
+在 gateway 目录运行 `go test -race ./test/integration_test/... -run TestPlayerStream -count=1`。测试需要同级 game 模块，使用临时 Game 进程、内存 Redis 和带帧协议的双向管道。
 
 Game 和 Gateway 通过现有的 `GameService.Connect` 双向流传递实例完成通知。Game 发送 `GameCompleted`，Gateway 调用 Room 的 `RoomService.EndGame`，再通过同一条流返回 `GameCompletionAck`。Gateway 会使用相同幂等 ID 对 `UNAVAILABLE` 错误进行有限次重试，并在 Stream 断开后退避重连；通知失败时，Game 在 `FINISHING` 状态自动重试。Room 在开始游戏时返回 `game_instance_id`，Game 将其与 room ID 关联。Game 会在发送前持久化结束事件，重启后继续投递。
 
@@ -721,7 +721,7 @@ Game 和 Gateway 通过现有的 `GameService.Connect` 双向流传递实例完�
 - 本人 `view.recruitment` 包含余额 `balance`、累计获得 `total_earned`、累计消耗 `total_spent`、每次发放量 `amount`、周期 `interval_ms`、下次发放时间 `next_at_unix_ms` 和暂停状态 `paused`。获授权的观察者只能看余额。每个职业的 `population` 为人数，`power` 为实际能力点的千分值，例如 2800 表示 2.8 点。客户端不能自行授予权限。
 - 单条更新超过 64 KiB 时，消息类型加 `Part` 后缀。按实例、类型、观察者、目标和版本分组，将每个 `data.state.data` 做 Base64 解码，按从 0 开始的 `index` 拼接。收齐 `total` 个分片后再解析完整 JSON 状态。重连时丢弃未收齐的分片。
 
-运行 `python3 scripts/match_e2e.py --recruitment` 在独立 Docker 环境中验证两名玩家的招募和数据隔离，测试用发点周期为 1 秒。
+运行 `python3 test/e2e/match_e2e.py --recruitment` 在独立 Docker 环境中验证两名玩家的招募和数据隔离，测试用发点周期为 1 秒。
 
 #### 对局状态、故障恢复和排空
 
@@ -738,7 +738,7 @@ Game 每 5 秒续租，租约有效期 15 秒。进程重启后取得全新 ID�
 
 Game 收到 SIGTERM 或 SIGINT 后拒绝新局，允许已有对局继续至结束或排空超时。请按运维窗口设置 `GAME_DRAIN_TIMEOUT`（无限时模式默认 15 秒），并为 Docker 停止过程额外预留 gRPC 关闭时间。排空期间请保持 Gateway、Room 和 Redis 运行。同时关闭整套服务可能中断结束通知。
 
-运行 `python3 scripts/match_e2e.py --memory-crash` 验证内存模式异常清理和房间复用。运行 `python3 scripts/match_e2e.py --recovery` 验证快照恢复、待确认事件重放和缺失快照清理。两者都使用独立 Docker 测试项目。负载脚本默认使用 checkpoint 模式，以便核对最终快照版本。
+运行 `python3 test/e2e/match_e2e.py --memory-crash` 验证内存模式异常清理和房间复用。运行 `python3 test/e2e/match_e2e.py --recovery` 验证快照恢复、待确认事件重放和缺失快照清理。两者都使用独立 Docker 测试项目。负载脚本默认使用 checkpoint 模式，以便核对最终快照版本。
 
 #### 对局计时与结束
 
@@ -777,7 +777,7 @@ Game 创建对局时抽取地图主题。房间成员可在锁定阵容前通过
 
 限时局到期后拒绝新加入和移动，实例从 RUNNING 进入 FINISHING。完成通知使用 8 秒上下文，失败后从 250 毫秒开始倍增退避，最长间隔 10 秒，沿用原始完成 ID 和时间。Gateway 确认后，实例进入 FINISHED 并移除。开局回滚的 STOP 不会发送正常完成事件。
 
-在 gateway 目录运行 `go test -race ./test/integration_test -run TestTimedMatchThroughGateway -count=1`，使用真实 Game 进程和模拟 Room gRPC 服务验证自动结束。
+在 gateway 目录运行 `go test -race ./test/integration_test/... -run TestTimedMatchThroughGateway -count=1`，使用真实 Game 进程和模拟 Room gRPC 服务验证自动结束。
 
 启动 Game Server：
 
@@ -1234,7 +1234,7 @@ HTTP 登录签发令牌；只有随后 TCP `auth` 成功，Gateway 才创建 `in
 在仓库根目录使用 Python 3 和 Docker Compose v2 或更新版本运行双人对局测试：
 
 ```bash
-python3 scripts/match_e2e.py
+python3 test/e2e/match_e2e.py
 ```
 
 脚本构建 Gateway、Room、Game 和 UserData，启动独立 MySQL 和 Redis，使用随机本机端口和临时数据库。两名客户端通过 HTTP 注册、登录并使用真实 TCP 连接加入同一房间，先连续玩两局，再用第三局验证断线重连，每局 5 秒。最后验证等待房主转移、10 秒测试空闲超时和空房间清理。测试校验移动广播、旧 HTTP 结束接口返回 404、到时自动结束、Room 状态复位、Game 收到确认并清理实例，以及再次开局获得新实例 ID。Redis 只用于读取验证，不写入测试夹具。脚本退出时清理本次 Compose 项目。正常部署默认不限时。
@@ -1255,10 +1255,10 @@ JWT 签发与校验（`gateway/internal/service/auth/jwt.go`）及 HTTP 鉴权�
 ```bash
 cd gateway
 go test -count=1 -coverpkg=./internal/service/auth \
-  -coverprofile=/tmp/gateway-auth-core.cover ./test/unit_test
+  -coverprofile=/tmp/gateway-auth-core.cover ./test/unit_test/...
 go test -count=1 \
   -coverpkg=./internal/service/auth,./internal/service/html/login,./internal/service/html/sessionLogin,./internal/service/tcp/auth \
-  -coverprofile=/tmp/gateway-auth-related.cover ./test/unit_test ./test/integration_test
+  -coverprofile=/tmp/gateway-auth-related.cover ./test/unit_test/... ./test/integration_test/...
 go tool cover -func=/tmp/gateway-auth-related.cover
 ```
 
@@ -1275,7 +1275,7 @@ go tool cover -func=/tmp/gateway-auth-related.cover
 cd gateway
 go test -count=1 \
   -coverpkg=./internal/client/userdata,./internal/service/html/login,./internal/service/html/sessionLogin,./internal/service/auth,./internal/function,./internal/errors \
-  -coverprofile=/tmp/gateway-integration.cover ./test/integration_test
+  -coverprofile=/tmp/gateway-integration.cover ./test/integration_test/...
 go tool cover -func=/tmp/gateway-integration.cover
 ```
 
@@ -1283,13 +1283,13 @@ go tool cover -func=/tmp/gateway-integration.cover
 
 ```bash
 cd room
-go test ./test/unit_test
-go test ./test/unit_test \
+go test ./test/unit_test/...
+go test ./test/unit_test/... \
   -coverpkg=./internal/service,./internal/operation,./internal/function \
   -coverprofile=/tmp/room-unit.cover
 go tool cover -func=/tmp/room-unit.cover
-go test ./test/integration_test -count=1 -v
-go test ./test/integration_test -count=1 \
+go test ./test/integration_test/... -count=1 -v
+go test ./test/integration_test/... -count=1 \
   -coverpkg=./internal/service,./internal/operation,./internal/function \
   -coverprofile=/tmp/room-integration.cover
 go tool cover -func=/tmp/room-integration.cover
@@ -1325,10 +1325,10 @@ go tool cover -func=/tmp/game-integration-coverage.out
 Heartbeat 黑盒脚本：
 
 ```bash
-go run scripts/heartbeat_blackbox.go
+go run test/e2e/heartbeat_blackbox.go
 ```
 
-该脚本覆盖登录、TCP auth、heartbeat、房间和聊天链路；会创建不会自动清理的测试账号和房间。可用 `BASE_URL`、`TCP_ADDRESS` 覆盖入口；`SEED_STATUS=1` 会额外直接写入 Redis 测试状态。其他 smoke 脚本为 `bash scripts/curl_api_test.sh`（覆盖 HTTP 路由并写入测试账号/房间状态）和 `bash scripts/resilience-smoke.sh`（停止并重启 UserData、Redis，以验证故障期间请求有界返回）。运行所有黑盒/压测脚本前请确认服务已启动，并只使用隔离的开发环境，勿连接生产或共享 Redis/MySQL。
+该脚本覆盖登录、TCP auth、heartbeat、房间和聊天链路；会创建不会自动清理的测试账号和房间。可用 `BASE_URL`、`TCP_ADDRESS` 覆盖入口；`SEED_STATUS=1` 会额外直接写入 Redis 测试状态。其他 smoke 脚本为 `bash test/e2e/curl_api_test.sh`（覆盖 HTTP 路由并写入测试账号/房间状态）和 `bash test/e2e/resilience-smoke.sh`（停止并重启 UserData、Redis，以验证故障期间请求有界返回）。运行所有黑盒/压测脚本前请确认服务已启动，并只使用隔离的开发环境，勿连接生产或共享 Redis/MySQL。
 
 UserData 使用 Maven Wrapper 运行测试，需要 JDK 25：
 
@@ -1369,7 +1369,7 @@ cd userData/userdata
 
 Gateway 与 Room、Game、UserData 之间的 gRPC 强制双向 TLS。Gateway 校验服务 DNS 名，服务端只信任专门签发 Gateway 证书的客户端 CA。每个容器只读挂载自己的证书目录。开发脚本不会覆盖已有的 `.duverge-tls`，签发后销毁 CA 私钥。证书有效期 365 天，更新时停服并移走旧目录，重新生成后重建四个容器。生产环境请使用受管证书。Go 服务本地启动时可将 SERVICE_TLS_DIR 指向对应子目录，默认路径为 /run/service。UserData 默认从 /run/service 加载 PEM 文件。
 
-每条 TCP 连接每秒恢复 60 条消息额度，上限 100 条。聊天另有每秒 3 条、上限 6 条的额度。认证前的消息也计入。超限返回 RATE_LIMITED 并断开。房间聊天校验当前连接归属、用户所在房间和在线成员列表，拒绝时返回 FORBIDDEN。运行 `python3 scripts/match_e2e.py` 和 `python3 scripts/match_e2e.py --recovery` 验证，测试自动生成临时证书。
+每条 TCP 连接每秒恢复 60 条消息额度，上限 100 条。聊天另有每秒 3 条、上限 6 条的额度。认证前的消息也计入。超限返回 RATE_LIMITED 并断开。房间聊天校验当前连接归属、用户所在房间和在线成员列表，拒绝时返回 FORBIDDEN。运行 `python3 test/e2e/match_e2e.py` 和 `python3 test/e2e/match_e2e.py --recovery` 验证，测试自动生成临时证书。
 
 独立运行 Java 的 UserData 测试工具时，需要能够解析并访问 `userdata:26530`，并将 `USERDATA_TEST_TLS_DIR` 指向受信任的客户端证书目录，包含 `ca.pem`、`cert.pem` 和 `key.pem`。
 
@@ -1379,9 +1379,9 @@ Gateway 与 Room、Game、UserData 之间的 gRPC 强制双向 TLS。Gateway 校
 
 ```bash
 # 4 和 32 房间的突发测试，各 3 轮，每房间每轮 160 次操作
-python3 scripts/match_load.py
+python3 test/e2e/match_load.py
 # 每房间每秒计划 100 步，持续 20 秒
-python3 scripts/match_load.py --rate 100 --moves 2000 --repeat 1
+python3 test/e2e/match_load.py --rate 100 --moves 2000 --repeat 1
 ```
 
 突发模式统计发送到收到两份广播的耗时，定速模式从计划发送时间开始计时，包含积压和压测端调度延迟。wire_ 从实际发送计时，lag_ 记录客户端发包延误。moves_s 为所有房间的总操作数/秒。登录、开局、预热和最终 Redis 快照检查不计入吞吐。Redis 计数覆盖整个测试实例，包括 Lua 内部读取和后台清理。保留限流，每轮突发使用令牌桶积累的额度，不能把突发吞吐当作持续容量。测试栈 Redis 使用 tmpfs，生产环境 AOF 和公网延迟需单独测量。
@@ -1392,4 +1392,4 @@ Gateway 通过 Redis 共享 60 秒滑动窗口。登录每个来源 IP 默认 12
 
 HTTP 429 携带距下次可尝试的秒数，UserData 过载或限流 Redis 故障返回 503 和 Retry-After。客户端应等待指定时间并加入随机退避，注册重试沿用原 Idempotency-Key。注册和登录共享每个 Gateway 最多 210 个在途请求（AUTH_MAX_INFLIGHT），超出直接返回 503。数据库许可在开事务前获取，事务内的同步调用复用该许可，提交或回滚后释放。两个等待队列默认各 200，执行许可仍各 10，长队列可能增加响应时间。
 
-运行 `python3 scripts/auth_match_load.py` 先检查默认限流，再在独立测试栈内把两个 IP 额度提高到每分钟 10000，模拟同一台压测机上的多个用户。账号限制保持启用。每阶段 32 个双人房间，每房间每秒 80 步，持续 10 秒。输出延迟数组依次为 P50、P95、P99（毫秒）。auth_tps 只计窗口内完成的请求，认证延迟包括窗口结束后排空的请求。最后连续三轮分别用 300 个并发注册和登录请求验证过载及恢复。测试依赖同上。可用 TEST_HASH_WORKERS=6 复测较小的 BCrypt 并发度，正式默认值仍为 10。
+运行 `python3 test/e2e/auth_match_load.py` 先检查默认限流，再在独立测试栈内把两个 IP 额度提高到每分钟 10000，模拟同一台压测机上的多个用户。账号限制保持启用。每阶段 32 个双人房间，每房间每秒 80 步，持续 10 秒。输出延迟数组依次为 P50、P95、P99（毫秒）。auth_tps 只计窗口内完成的请求，认证延迟包括窗口结束后排空的请求。最后连续三轮分别用 300 个并发注册和登录请求验证过载及恢复。测试依赖同上。可用 TEST_HASH_WORKERS=6 复测较小的 BCrypt 并发度，正式默认值仍为 10。

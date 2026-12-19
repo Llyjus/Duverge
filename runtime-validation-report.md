@@ -18,8 +18,8 @@ Heartbeat itself works. The unmodified end-to-end flow is blocked by the status-
 
 ## Test Evidence
 
-- Runnable test: [`scripts/heartbeat_blackbox.go`](scripts/heartbeat_blackbox.go)
-- Final command: `SEED_STATUS=1 go run scripts/heartbeat_blackbox.go`
+- Runnable test: [`test/e2e/heartbeat_blackbox.go`](test/e2e/heartbeat_blackbox.go)
+- Final command: `SEED_STATUS=1 go run test/e2e/heartbeat_blackbox.go`
 - Final result: exit code `0`
 - Heartbeat cadence: two users, every 10 seconds for 20 seconds before joining; one additional heartbeat per user while in the room
 - Redis evidence immediately after the final run: both `user_status:*` keys had TTL `26` seconds, confirming renewal from the 30-second expiry window

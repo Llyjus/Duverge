@@ -18,7 +18,7 @@ services:
     tmpfs: [/data]
   userdata:
     volumes: ["${TEST_CERTS:?}/userdata:/run/service:ro"]
-    build: ../userData
+    build: ../../userData
     environment:
       MYSQL_DATABASE: duverge
       MYSQL_USER: player
@@ -29,12 +29,12 @@ services:
       redis: {condition: service_started}
   room:
     volumes: ["${TEST_CERTS:?}/room:/run/service:ro"]
-    build: ../room
+    build: ../../room
     environment: {REDIS_ADDR: "redis:6379", ROOM_ORPHAN_GRACE: "4s"}
     depends_on: [redis]
   game:
     volumes: ["${TEST_CERTS:?}/game:/run/service:ro"]
-    build: ../game
+    build: ../../game
     depends_on: [redis]
     environment:
       GAME_STATE_MODE: "${TEST_STATE_MODE:-checkpoint}"
@@ -43,7 +43,7 @@ services:
       GAME_REDIS_ADDR: "redis:6379"
   gateway:
     volumes: ["${TEST_CERTS:?}/gateway:/run/service:ro", "./probe.go:/tmp/probe.go:ro"]
-    build: ../gateway
+    build: ../../gateway
     ports: ["127.0.0.1::26526", "127.0.0.1::26527"]
     environment:
       REGISTER_IP_RPM: ${TEST_REGISTER_RPM:-30}

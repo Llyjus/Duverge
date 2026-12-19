@@ -1,0 +1,1 @@
+../../../internal/instance/survival_views.go

@@ -1,6 +1,7 @@
-package trade
+package trade_test
 
 import (
+	"game/internal/trade"
 	"math"
 	"strings"
 	"testing"
@@ -17,8 +18,8 @@ func TestMarketActionShapes(t *testing.T) {
 		"systemSell":    `{"give":{"resources":[1,0,0,0,0,0,0]}}`,
 		"auctionBid":    `{"id":"t1","price":9223372036854775807}`,
 	} {
-		a, err := ParseAction(kind, []byte(body))
-		if !IsAction(kind) || err != nil {
+		a, err := trade.ParseAction(kind, []byte(body))
+		if !trade.IsAction(kind) || err != nil {
 			t.Fatal(kind, err)
 		}
 		if kind == "tradeCreate" && (a.Target != "p" || len(a.Give.Military) != 2 || a.Give.Resources[6] != 7 || a.Want.Count != 2) {
@@ -28,10 +29,10 @@ func TestMarketActionShapes(t *testing.T) {
 			t.Fatal(a)
 		}
 	}
-	if _, err := ParseAction("tradeAccept", []byte(`{"id":"t1"}`)); err != nil {
+	if _, err := trade.ParseAction("tradeAccept", []byte(`{"id":"t1"}`)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ParseAction("tradeCreate", []byte(`{"target":"p","give":{"military":["1"]}}`)); err != nil {
+	if _, err := trade.ParseAction("tradeCreate", []byte(`{"target":"p","give":{"military":["1"]}}`)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -39,11 +40,11 @@ func TestMarketActionShapes(t *testing.T) {
 func TestMarketActionStrictInput(t *testing.T) {
 	reject := func(kind, body string) {
 		t.Helper()
-		if _, err := ParseAction(kind, []byte(body)); err == nil {
+		if _, err := trade.ParseAction(kind, []byte(body)); err == nil {
 			t.Errorf("%s accepted %.120s", kind, body)
 		}
 	}
-	if IsAction("bid") {
+	if trade.IsAction("bid") {
 		t.Fatal("unknown action")
 	}
 	reject("bid", `{"id":"t1"}`)

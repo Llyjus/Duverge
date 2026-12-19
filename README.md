@@ -424,7 +424,7 @@ Use the instance ID from the join response. Movement and recruitment share one s
 - The owner's `view.recruitment` includes `balance`, `total_earned`, `total_spent`, `amount`, `interval_ms`, `next_at_unix_ms` and `paused`. A stopped timer has no next payment. An authorized observer sees only the balance. Each profession has a population count and a separate effective power in thousandths, so 2800 represents 2.8. Clients cannot grant visibility.
 - If an update exceeds the 64 KiB TCP frame limit, its type gains a `Part` suffix. Group parts by instance, type, viewer, target and revision. Decode each `data.state.data` from base64 and concatenate in zero-based `index` order. Only parse and apply the JSON state after all `total` parts arrive. Discard incomplete groups on reconnect.
 
-Run `python3 scripts/match_e2e.py --recruitment` for a two-client test with a one-second recruitment period in a disposable Docker project.
+Run `python3 test/e2e/match_e2e.py --recruitment` for a two-client test with a one-second recruitment period in a disposable Docker project.
 
 ## TCP disconnect handling
 
@@ -699,7 +699,7 @@ With `private_updates: true`, track `survivalUpdate` revisions independently. Th
 
 Each actual character consumes 10 food per 10 seconds by default, starting on first admission. Idle, trapped and water workers count. Heroes and unused recruitment points do not. Changes to population and rates are prorated, with a single rounding at settlement. When harvest and consumption coincide, food arrives first. Any unmet cost accumulates as interest-free food debt. All food credits pay debt before adding to stock. Finishing a cycle with exactly zero stock and no debt is sufficient.
 
-Subscribed private views include `food_debt`, `food_consumption` and `food_production`. The latter two contain `amount` and `interval_ms` at current staffing. Each field can be granted independently. Run `python3 scripts/match_e2e.py --food-debt` to check two clients across six real consumption cycles.
+Subscribed private views include `food_debt`, `food_consumption` and `food_production`. The latter two contain `amount` and `interval_ms` at current staffing. Each field can be granted independently. Run `python3 test/e2e/match_e2e.py --food-debt` to check two clients across six real consumption cycles.
 
 Water shortage or outstanding food debt pauses recruitment income and halves exploration speed once. Saved recruitment points remain spendable. The famine record lists active reasons. Both shortages must clear to lift the penalty.
 
@@ -719,7 +719,7 @@ The first assignment starts the player's production cycle. Each crop or mine mus
 
 With `private_updates: true`, consume `productionUpdate` as a full owner snapshot with its own revision cursor. Reset the cursor when rejoining. Reassemble oversized `productionUpdatePart` messages in index order. The `production` and `consumption` clocks include `interval_ms`, `remaining_ms`, `paused` and an active `due_unix_ms`. Use the deadline for local countdowns. The snapshot includes food debt, current full-cycle consumption and production rates, and a `workers` list. Efficiency uses integer percentages. Check `eligible` for current-cycle continuity. Only scouted map cells can carry `occupied: true`. Replace each patched cell, clearing any previous occupancy when absent.
 
-Run `python3 scripts/match_e2e.py --production` for a two-client Docker check.
+Run `python3 test/e2e/match_e2e.py --production` for a two-client Docker check.
 
 ### Resource contests
 
@@ -758,7 +758,7 @@ Both deployed armies are consumed. Whole points of excess attack after defense r
 
 A fog reset clears known empty plains. Previously scouted hills, water, crops, mines and occupied tiles become discovered, with a frozen report. Unknown tiles stay unknown. Reset regions avoid every base. Only the worker's owner can reactivate a covered site by scouting it again.
 
-The first player to scout a hidden reward automatically receives one item. The server keeps spawn locations and reset regions private. A subscribed winner receives `resourceClaimed` with `viewer_id`, a separate increasing `revision`, `resource` and `amount`. Use the inventory snapshot after reconnect. The server sends no public announcement. Run `python3 scripts/match_e2e.py --resource-events` to watch two clients through the first three-minute boundary.
+The first player to scout a hidden reward automatically receives one item. The server keeps spawn locations and reset regions private. A subscribed winner receives `resourceClaimed` with `viewer_id`, a separate increasing `revision`, `resource` and `amount`. Use the inventory snapshot after reconnect. The server sends no public announcement. Run `python3 test/e2e/match_e2e.py --resource-events` to watch two clients through the first three-minute boundary.
 
 ### Match lifecycle and recovery
 
@@ -775,11 +775,11 @@ Game renews its process lease every 5 seconds with a 15-second TTL. Room checks 
 
 On SIGTERM or SIGINT, Game rejects new matches while existing matches finish. Choose `GAME_DRAIN_TIMEOUT` for the deployment window and allow extra time for gRPC shutdown in Docker. The default is 15 seconds plus the configured match duration. Keep Gateway, Room and Redis running while draining Game. A simultaneous full-stack shutdown can interrupt completion delivery.
 
-Use `python3 scripts/match_e2e.py --memory-crash` to verify lost-match cleanup and room reuse. Use `python3 scripts/match_e2e.py --recovery` to check snapshot recovery, pending-event replay and missing-record cleanup. Both use a disposable Docker project. The load scripts default to checkpoint mode for their revision assertions.
+Use `python3 test/e2e/match_e2e.py --memory-crash` to verify lost-match cleanup and room reuse. Use `python3 test/e2e/match_e2e.py --recovery` to check snapshot recovery, pending-event replay and missing-record cleanup. Both use a disposable Docker project. The load scripts default to checkpoint mode for their revision assertions.
 
 ## Development and tests
 
-Run `python3 scripts/match_e2e.py` from the repository root with Docker Compose v2 or newer. The isolated six-service stack uses temporary MySQL and Redis storage and random loopback ports. Two clients play two consecutive five-second rounds and a third reconnect scenario over real HTTP and TCP connections. The script checks state broadcasts, automatic completion, ACK and cleanup, room reset and distinct instance IDs. It also verifies that the removed HTTP callback returns 404. Restrict the internal Room gRPC service to trusted callers.
+Run `python3 test/e2e/match_e2e.py` from the repository root with Docker Compose v2 or newer. The isolated six-service stack uses temporary MySQL and Redis storage and random loopback ports. Two clients play two consecutive five-second rounds and a third reconnect scenario over real HTTP and TCP connections. The script checks state broadcasts, automatic completion, ACK and cleanup, room reset and distinct instance IDs. It also verifies that the removed HTTP callback returns 404. Restrict the internal Room gRPC service to trusted callers.
 
 Go services are separate modules:
 
@@ -803,7 +803,7 @@ To measure integration coverage for the main HTTP, authentication, and UserData 
 cd gateway
 go test -count=1 \
   -coverpkg=./internal/client/userdata,./internal/service/html/login,./internal/service/html/sessionLogin,./internal/service/auth,./internal/function,./internal/errors \
-  -coverprofile=/tmp/gateway-integration.cover ./test/integration_test
+  -coverprofile=/tmp/gateway-integration.cover ./test/integration_test/...
 go tool cover -func=/tmp/gateway-integration.cover
 ```
 
@@ -811,13 +811,13 @@ This is scoped coverage for the listed packages, not total Gateway coverage. Roo
 
 ```bash
 cd room
-go test ./test/unit_test
-go test ./test/unit_test \
+go test ./test/unit_test/...
+go test ./test/unit_test/... \
   -coverpkg=./internal/service,./internal/operation,./internal/function \
   -coverprofile=/tmp/room-unit.cover
 go tool cover -func=/tmp/room-unit.cover
-go test ./test/integration_test -count=1 -v
-go test ./test/integration_test -count=1 \
+go test ./test/integration_test/... -count=1 -v
+go test ./test/integration_test/... -count=1 \
   -coverpkg=./internal/service,./internal/operation,./internal/function \
   -coverprofile=/tmp/room-integration.cover
 go tool cover -func=/tmp/room-integration.cover
@@ -828,10 +828,10 @@ Room unit and integration tests use an in-process Redis emulator by default and 
 The heartbeat black-box script is:
 
 ```bash
-go run scripts/heartbeat_blackbox.go
+go run test/e2e/heartbeat_blackbox.go
 ```
 
-The heartbeat script creates persistent test accounts and a room and does not clean them up. It accepts `BASE_URL` and `TCP_ADDRESS`; `SEED_STATUS=1` additionally writes test status fixtures directly to Redis. Other repository smoke scripts are `bash scripts/curl_api_test.sh` (exercises HTTP routes and writes test accounts/room state) and `bash scripts/resilience-smoke.sh` (stops and restarts UserData and Redis to check bounded outage behavior). Run all black-box and load tests only against an isolated development stack; do not use production or shared Redis/MySQL data.
+The heartbeat script creates persistent test accounts and a room and does not clean them up. It accepts `BASE_URL` and `TCP_ADDRESS`; `SEED_STATUS=1` additionally writes test status fixtures directly to Redis. Other repository smoke scripts are `bash test/e2e/curl_api_test.sh` (exercises HTTP routes and writes test accounts/room state) and `bash test/e2e/resilience-smoke.sh` (stops and restarts UserData and Redis to check bounded outage behavior). Run all black-box and load tests only against an isolated development stack; do not use production or shared Redis/MySQL data.
 
 The K6 script's full default scenario ramps through 10, 25 and 50 VUs; it can be shortened with its environment variables such as `ITERATIONS` and scenario start times. It requires a k6 build with the `k6/x/tcp` extension and creates persistent test accounts. See [`gateway/test/k6/baseline.md`](gateway/test/k6/baseline.md) for recorded run conditions and interpretation notes.
 
@@ -873,6 +873,6 @@ The standalone Java UserData test clients require DNS access to `userdata:26530`
 
 ### Match load test
 
-Run `python3 scripts/match_load.py` for three closed-loop bursts at 4 and 32 two-player rooms. Run `python3 scripts/match_load.py --rate 100 --moves 2000 --repeat 1` for 20 seconds at 100 scheduled moves per room per second. Requires Python 3.9+, OpenSSL 3+ and Docker Compose v2. Each run creates a disposable six-service project. Each move must be acknowledged, broadcast identically to both players and reflected in the final checkpoint revision. JSON latency percentiles measure time until both updates arrive, starting at actual send for bursts or scheduled send for paced tests. wire_ measures actual send to both receipts and lag_ measures send delay against schedule. Setup and warmup are excluded. Bursts use accumulated rate-limit tokens. Local tmpfs Redis results do not predict sustained capacity with production disk persistence.
+Run `python3 test/e2e/match_load.py` for three closed-loop bursts at 4 and 32 two-player rooms. Run `python3 test/e2e/match_load.py --rate 100 --moves 2000 --repeat 1` for 20 seconds at 100 scheduled moves per room per second. Requires Python 3.9+, OpenSSL 3+ and Docker Compose v2. Each run creates a disposable six-service project. Each move must be acknowledged, broadcast identically to both players and reflected in the final checkpoint revision. JSON latency percentiles measure time until both updates arrive, starting at actual send for bursts or scheduled send for paced tests. wire_ measures actual send to both receipts and lag_ measures send delay against schedule. Setup and warmup are excluded. Bursts use accumulated rate-limit tokens. Local tmpfs Redis results do not predict sustained capacity with production disk persistence.
 
-Run `python3 scripts/auth_match_load.py` for default throttle checks, mixed authentication and gameplay, and overload recovery. Only the disposable stack increases both IP limits to 10000 after checking defaults. Account limits stay enabled. Each latency array contains P50, P95 and P99 in milliseconds.
+Run `python3 test/e2e/auth_match_load.py` for default throttle checks, mixed authentication and gameplay, and overload recovery. Only the disposable stack increases both IP limits to 10000 after checking defaults. Account limits stay enabled. Each latency array contains P50, P95 and P99 in milliseconds.

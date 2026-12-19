@@ -1,0 +1,1 @@
+../../../internal/service/html/login/register.go

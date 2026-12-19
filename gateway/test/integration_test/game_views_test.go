@@ -250,6 +250,7 @@ func TestRecruitmentStream(t *testing.T) {
 					Deadline int64 `json:"deadline_unix_ms"`
 				}
 				Famine   struct{ Active *bool }
+				Paused   bool
 				Mode     string `json:"mode"`
 				Due      int64  `json:"due_unix_ms"`
 				Interval int64  `json:"interval_ms"`
@@ -292,7 +293,7 @@ func TestRecruitmentStream(t *testing.T) {
 				waterSnapshots++
 			}
 			if msg.Data.Type == "explorationUpdate" {
-				if msg.Data.State.Viewer != "a" || msg.Data.State.Interval != 10000 || msg.Data.State.Due == 0 {
+				if msg.Data.State.Viewer != "a" || msg.Data.State.Interval != 10000 || msg.Data.State.Paused != (msg.Data.State.Due == 0) {
 					t.Fatal("invalid scout push", msg)
 				}
 				scout = msg
@@ -315,14 +316,29 @@ func TestRecruitmentStream(t *testing.T) {
 	if waterSnapshots == 0 {
 		readUntil("survivalUpdate")
 	}
+	if scout.Data.Type == "" {
+		readUntil("explorationUpdate")
+	}
+	if !scout.Data.State.Paused {
+		t.Fatal("exploration should start paused")
+	}
+	for j, id := range []string{"military-1", "production-1", "exploration-1"} {
+		send(fmt.Sprintf(`{"type":"playerAction","room_id":"r","instance_id":"m","action_type":"recruit","sequence":%d,"payload":{"template_id":"%s","quantity":1}}`, j+1, id))
+		if !readUntil("actionResponse").Data.Accepted {
+			t.Fatal("opening recruit denied", id)
+		}
+	}
+	for scout.Data.State.Paused {
+		readUntil("explorationUpdate")
+	}
 	for last.Data.State.View.Recruitment.Balance < 6 {
 		readUntil("privateStateUpdate")
 	}
-	send(`{"type":"playerAction","room_id":"r","instance_id":"m","action_type":"move","sequence":1,"payload":{"dx":1}}`)
+	send(`{"type":"playerAction","room_id":"r","instance_id":"m","action_type":"move","sequence":4,"payload":{"dx":1}}`)
 	if !readUntil("actionResponse").Data.Accepted {
 		t.Fatal("move denied")
 	}
-	const recruit = `{"type":"playerAction","room_id":"r","instance_id":"m","action_type":"recruit","sequence":2,"payload":{"profession":"military","cost":3,"quantity":2}}`
+	const recruit = `{"type":"playerAction","room_id":"r","instance_id":"m","action_type":"recruit","sequence":5,"payload":{"profession":"military","cost":3,"quantity":2}}`
 	send(recruit)
 	if !readUntil("actionResponse").Data.Accepted {
 		t.Fatal("recruit denied")
@@ -341,7 +357,7 @@ func TestRecruitmentStream(t *testing.T) {
 	beforeReconnect := waterSnapshots
 	send(`{"type":"playerReconnect","room_id":"r","instance_id":"m","private_updates":true}`)
 	resumed := readUntil("reconnectResponse")
-	if !resumed.Data.Accepted || resumed.Data.State.Players["a"].Sequence != 2 {
+	if !resumed.Data.Accepted || resumed.Data.State.Players["a"].Sequence != 5 {
 		t.Fatal(resumed)
 	}
 	if readUntil("privateStateUpdate").Data.State.View.Recruitment.Spent != 6 {
@@ -350,19 +366,19 @@ func TestRecruitmentStream(t *testing.T) {
 	if waterSnapshots == beforeReconnect {
 		readUntil("survivalUpdate")
 	}
-	send(`{"type":"playerAction","room_id":"r","instance_id":"m","action_type":"assignWater","sequence":3,"payload":{"character_id":"2"}}`)
-	if reply := readUntil("actionResponse"); reply.Data.Accepted || reply.Data.Sequence != 3 {
+	send(`{"type":"playerAction","room_id":"r","instance_id":"m","action_type":"assignWater","sequence":6,"payload":{"character_id":"2"}}`)
+	if reply := readUntil("actionResponse"); reply.Data.Accepted || reply.Data.Sequence != 6 {
 		t.Fatal("assignment without a water source", reply)
 	}
 	if scout.Data.State.Mode != "random" {
 		t.Fatal("missing automatic exploration")
 	}
 	due := scout.Data.State.Due
-	send(`{"type":"playerAction","room_id":"r","instance_id":"m","action_type":"explore","sequence":3,"payload":{"mode":"manual","x":0,"y":0}}`)
+	send(`{"type":"playerAction","room_id":"r","instance_id":"m","action_type":"explore","sequence":6,"payload":{"mode":"manual","x":0,"y":0}}`)
 	if readUntil("actionResponse").Data.Accepted {
 		t.Fatal("accepted invalid target")
 	}
-	send(`{"type":"playerAction","room_id":"r","instance_id":"m","action_type":"explore","sequence":3,"payload":{"mode":"directional","x":9999,"y":0}}`)
+	send(`{"type":"playerAction","room_id":"r","instance_id":"m","action_type":"explore","sequence":6,"payload":{"mode":"directional","x":9999,"y":0}}`)
 	if !readUntil("actionResponse").Data.Accepted {
 		t.Fatal("rejected direction or consumed rejected sequence")
 	}

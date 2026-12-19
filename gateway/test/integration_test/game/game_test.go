@@ -1,7 +1,8 @@
-package game
+package game_test
 
 import (
 	"context"
+	"gateway/internal/service/tcp/game"
 	"testing"
 
 	gameclient "gateway/internal/client/game"
@@ -19,7 +20,7 @@ func TestRejectMissingOrReplacedOwner(t *testing.T) {
 	m.Claim = func(context.Context, string, string) (string, string, error) { return "", "", nil }
 	s := &connection.Session{UserID: "u", ConnectionID: "current"}
 	m.Add(s)
-	Bind(m, store, &gameclient.Client{})
+	game.Bind(m, store, &gameclient.Client{})
 	db.Set("room:r", `{"status":"in_game","gameInstanceId":"i","userIds":["u"]}`)
 	for _, owner := range []string{"", "session:replacement"} {
 		if owner != "" {

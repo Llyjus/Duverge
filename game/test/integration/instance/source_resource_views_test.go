@@ -1,0 +1,1 @@
+../../../internal/instance/resource_views.go
