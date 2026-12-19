@@ -8,6 +8,7 @@ import com.duverge.userdata.error.MessageIdStateException;
 import com.duverge.userdata.error.MessageIdProcessingException;
 import com.duverge.userdata.error.PasswordHashUnavailableException;
 import com.duverge.userdata.service.MatchResultService;
+import com.duverge.userdata.service.ProgressRules;
 import com.example.userdata.grpc.MatchResultRequest;
 import com.example.userdata.grpc.MatchResultResponse;
 import com.duverge.userdata.service.PlayerProgressService;
@@ -35,9 +36,11 @@ public class UserServer extends UserDataServiceGrpc.UserDataServiceImplBase {
     private final PlayerProgressService progressService;
 
     private final MatchResultService matchResults;
+    private final ProgressRules progressRules;
 
     public UserServer(UserService userService, MeterRegistry meterRegistry, PlayerProgressService progressService,
-            MatchResultService matchResults) {
+            MatchResultService matchResults, ProgressRules progressRules) {
+        this.progressRules = progressRules;
         this.matchResults = matchResults;
         this.progressService = progressService;
         this.userService = userService;
@@ -84,14 +87,15 @@ public class UserServer extends UserDataServiceGrpc.UserDataServiceImplBase {
                 return;
             }
             var row = progress.get();
-            observer.onNext(PlayerProgressResponse.newBuilder()
+            var response = PlayerProgressResponse.newBuilder()
                     .setPlayerId(request.getPlayerId())
                     .setLevel(row.getLevel())
                     .setExperience(row.getExperience())
                     .setRankedPoints(row.getRankedPoints())
                     .setSoloLeaguePoints(row.getSoloLeaguePoints())
-                    .setDuoLeaguePoints(row.getDuoLeaguePoints())
-                    .build());
+                    .setDuoLeaguePoints(row.getDuoLeaguePoints());
+            progressRules.nextLevel(row.getLevel()).ifPresent(response::setExperienceToNextLevel);
+            observer.onNext(response.build());
             observer.onCompleted();
         } catch (DatabaseCapacityUnavailableException e) {
             observer.onError(Status.RESOURCE_EXHAUSTED

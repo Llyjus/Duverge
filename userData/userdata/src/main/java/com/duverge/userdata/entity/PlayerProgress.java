@@ -61,4 +61,22 @@ public class PlayerProgress {
     public int getDuoLeaguePoints() {
         return duoLeaguePoints;
     }
+
+    public void addProgress(int gained, int ranked, int solo, int duo) {
+        if (gained < 0) {
+            throw new IllegalArgumentException("Negative experience");
+        }
+        experience = Math.addExact(experience, gained);
+        rankedPoints = Math.max(0, Math.addExact(rankedPoints, ranked));
+        soloLeaguePoints = Math.max(0, Math.addExact(soloLeaguePoints, solo));
+        duoLeaguePoints = Math.max(0, Math.addExact(duoLeaguePoints, duo));
+    }
+
+    public void levelUp(int cost) {
+        if (cost <= 0 || experience < cost) {
+            throw new IllegalArgumentException("Insufficient experience");
+        }
+        experience -= cost;
+        level = Math.incrementExact(level);
+    }
 }

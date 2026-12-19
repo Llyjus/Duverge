@@ -31,4 +31,8 @@ public interface UserRepository extends JpaRepository<User, Long> {
     @Modifying
     @Query("update User u set u.playerId = ?2 where u.id = ?1 and u.playerId is null")
     int assignPlayerIdIfAbsent(Long id, String playerId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select u from User u where u.accountId = ?1")
+    Optional<User> lockByAccountId(String accountId);
 }

@@ -79,4 +79,11 @@ public class MatchResult {
                 && winnerTeamId == other.winnerTeamId && settlementJson.equals(other.settlementJson)
                 && players.equals(other.players);
     }
+
+    public String getCompletionId() { return completionId; }
+    public String getRoomType() { return roomType; }
+    public String getGameMode() { return gameMode; }
+    public String getSettlementJson() { return settlementJson; }
+    public long getCompletedAtUnixMillis() { return completedAtUnixMillis; }
+    public Set<Player> getPlayers() { return Set.copyOf(players); }
 }
