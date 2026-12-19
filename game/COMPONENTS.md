@@ -341,3 +341,6 @@ checkpoint 恢复会检查成员、重复关系、位置和原因。旧版双打
 通过 Gateway 的 game.playerAction 使用已有操作序号，失败不消耗序号。tradeCreate 发送 target、give 和可选 want。资源 resources 为七项非负整数数组，依次为粮食、原矿、精矿、一级核心、二级核心、三级核心、魔石。give.military 使用本人局内角色序号字符串数组，want.count 表示要求的军事人口数量。tradeAccept 发送 id，需要支付军事角色时附 give.military。tradeReject、tradeCancel、auctionCancel 只传 id。auctionCreate 和 systemSell 只传 give，auctionBid 传 id 和整数 price。
 
 启用 private_updates 后接收 tradeUpdate.offers 与 tradeResult.results（位于 state 中），按 revision 替换各自快照。等待中的事件没有 deadline_unix_ms，拍卖不透露交易双方身份，未出价时最低报价为 1，leading 仅标记本人领先。最近 16 条结果随重连恢复。本人和获准的观战视角还可从私人视图的 offers 与 trade_results 获取快照。
+
+### 7D-1 随机事件定义
+internal/event 只提供接口和校验工具。默认注册表为空，不主动抽取。未来由调用方提供条件和相对权重、对局种子与抽取序号。同一组候选按 ID 排序，避免依赖注册顺序。冷却、叠加与时长仅作配置声明。
