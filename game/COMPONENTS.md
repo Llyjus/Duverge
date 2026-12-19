@@ -273,3 +273,16 @@ Gateway 的 /room/user 接收 createRoom。room_type 默认 custom，game_mode �
 - getRoomInfo 返回 room_type、game_mode、maximum_size、user_ids、host_id、teams、prepared、status 等。swaps 按申请人映射到目标，invites 仅成员和对应受邀者可查询。
 
 联调命令为 python3 scripts/match_e2e.py --duo 和 python3 scripts/match_e2e.py --queue match。将 match 替换为 ranked 或 league 可验证其他队列。
+
+### 7A-1 科技等级和升级费用
+
+每位玩家独立从 Lv.0 起步，按顺序即时升级，最高 Lv.4。科技不占用人口或招募点。源矿和晶矿沿用现有的 origin_ore、crystal_ore 标识。
+
+| 目标等级 | 源矿 | 晶矿 | 额外材料 |
+| --- | ---: | ---: | --- |
+| 1 | 30 | 0 | 无 |
+| 2 | 30 | 15 | 一级核心或魔石 ×1 |
+| 3 | 60 | 30 | 二级核心或魔石 ×1 |
+| 4 | 60 | 30 | 三级核心或魔石 ×1 |
+
+升级时玩家明确指定核心或魔石。库存不足时拒绝请求，不自动换料。扣费、等级、升级记录和操作序号同时提交，失败后原序号可重试。

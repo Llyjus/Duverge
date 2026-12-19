@@ -9,6 +9,7 @@ import (
 	"game/internal/scheduler"
 	"game/internal/survival"
 	"game/internal/team"
+	"game/internal/technology"
 	"game/internal/tile"
 	"game/internal/visibility"
 	"maps"
@@ -23,6 +24,7 @@ type Wallet struct {
 	Recruitment recruitment.Account
 }
 type privateState struct {
+	Technologies    map[string]technology.State `json:",omitempty"` // Copy on write. Missing entries start at Lv.0.
 	Scores          [4]tally
 	Watching        map[string]string
 	Eliminations    []Elimination
