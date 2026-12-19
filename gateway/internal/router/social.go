@@ -12,6 +12,7 @@ import (
 	"google.golang.org/grpc/status"
 	"io"
 	"net/http"
+	"strings"
 )
 
 func decodePost(w http.ResponseWriter, r *http.Request, target any) bool {
@@ -57,7 +58,7 @@ func friendList(users *userdata.Client, db *redis.Client, kind string) http.Hand
 		if !decodePost(w, r, &in) {
 			return
 		}
-		if in.Offset < 0 || in.Offset > 1000000 || in.Limit < 0 || in.Limit > 20 || (in.Outgoing && kind == "friends") {
+		if in.Offset < 0 || in.Offset > 1000000 || in.Limit < 0 || in.Limit > 20 || (in.Outgoing && kind != "incoming") {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
@@ -65,6 +66,9 @@ func friendList(users *userdata.Client, db *redis.Client, kind string) http.Hand
 			in.Limit = 20
 		}
 		listKind := kind
+		if kind == "presence" {
+			listKind = "friends"
+		}
 		if in.Outgoing {
 			listKind = "outgoing"
 		}
@@ -82,21 +86,47 @@ func friendList(users *userdata.Client, db *redis.Client, kind string) http.Hand
 			playerError(w, err)
 			return
 		}
-		entries := make([]directoryEntry, 0, len(ids))
+		entries := make([]friendEntry, 0, len(ids))
+		keys := make([]string, 0, 2*len(ids))
 		for _, other := range ids {
 			account, err := users.ResolveAccountID(ctx, other)
 			if err != nil {
 				playerError(w, err)
 				return
 			}
-			entry, err := readDirectoryEntry(ctx, users, db, account, other)
+			entry := directoryEntry{PlayerID: other}
+			if kind != "presence" {
+				entry, err = readDirectoryEntry(ctx, users, db, account, other)
+				if err != nil {
+					playerError(w, err)
+					return
+				}
+			}
+			entries = append(entries, friendEntry{directoryEntry: entry})
+			if listKind == "friends" {
+				keys = append(keys, "user_status:"+account, "session_account:"+account)
+			}
+		}
+		if len(keys) > 0 {
+			values, err := db.MGet(ctx, keys...).Result()
 			if err != nil {
 				playerError(w, err)
 				return
 			}
-			entries = append(entries, entry)
+			for i := range entries {
+				account := strings.TrimPrefix(keys[2*i], "user_status:")
+				entries[i].Status = friendStatus(account, values[2*i], values[2*i+1])
+			}
 		}
 		w.Header().Set("Content-Type", "application/json")
+		if kind == "presence" {
+			items := make([]presenceItem, 0, len(entries))
+			for _, e := range entries {
+				items = append(items, presenceItem{PlayerID: e.PlayerID, Status: e.Status})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": items})
+			return
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"items": entries})
 	}
 }
@@ -145,5 +175,40 @@ func friendChange(users *userdata.Client, store *redisstore.HTTPStore, operation
 					return core.Response{}, err
 				}
 			}, func(error) core.Response { return core.Response{Status: http.StatusServiceUnavailable} })
+	}
+}
+
+type friendEntry struct {
+	directoryEntry
+	Status int `json:"status"`
+}
+type presenceItem struct {
+	PlayerID string `json:"playerId"`
+	Status   int    `json:"status"`
+}
+
+// Ordinals follow LobbyView.Presence. Never expose a session or room ID.
+func friendStatus(account string, raw, session any) int {
+	key, ok := session.(string)
+	if !ok || !strings.HasPrefix(key, "session:") || len(key) == len("session:") {
+		return 0
+	}
+	var p struct {
+		User       string `json:"user_id"`
+		Status     string `json:"status"`
+		Room       string `json:"room_id"`
+		Connection string `json:"connection_status"`
+	}
+	text, ok := raw.(string)
+	if !ok || json.Unmarshal([]byte(text), &p) != nil || (p.User != "" && p.User != account) || p.Connection == "disconnected" {
+		return 0
+	}
+	switch {
+	case p.Status == "in_lobby" && p.Room == "", p.Status == "in_room" && p.Room != "":
+		return 1
+	case p.Status == "in_game" && p.Room != "":
+		return 2
+	default:
+		return 0
 	}
 }
