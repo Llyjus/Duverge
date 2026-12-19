@@ -538,6 +538,7 @@ type StartGameRequest struct {
 	RoomId        string                 `protobuf:"bytes,1,opt,name=room_id,json=roomId,proto3" json:"room_id,omitempty"`
 	UserId        string                 `protobuf:"bytes,2,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
 	MessageId     string                 `protobuf:"bytes,3,opt,name=message_id,json=messageId,proto3" json:"message_id,omitempty"`
+	GameMode      string                 `protobuf:"bytes,4,opt,name=game_mode,json=gameMode,proto3" json:"game_mode,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -593,10 +594,19 @@ func (x *StartGameRequest) GetMessageId() string {
 	return ""
 }
 
+func (x *StartGameRequest) GetGameMode() string {
+	if x != nil {
+		return x.GameMode
+	}
+	return ""
+}
+
 type StartGameResponse struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	Result         bool                   `protobuf:"varint,1,opt,name=result,proto3" json:"result,omitempty"`
 	GameInstanceId string                 `protobuf:"bytes,2,opt,name=game_instance_id,json=gameInstanceId,proto3" json:"game_instance_id,omitempty"`
+	GameMode       string                 `protobuf:"bytes,3,opt,name=game_mode,json=gameMode,proto3" json:"game_mode,omitempty"`
+	UserIds        []string               `protobuf:"bytes,4,rep,name=user_ids,json=userIds,proto3" json:"user_ids,omitempty"` // Frozen at start in room join order.
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -643,6 +653,20 @@ func (x *StartGameResponse) GetGameInstanceId() string {
 		return x.GameInstanceId
 	}
 	return ""
+}
+
+func (x *StartGameResponse) GetGameMode() string {
+	if x != nil {
+		return x.GameMode
+	}
+	return ""
+}
+
+func (x *StartGameResponse) GetUserIds() []string {
+	if x != nil {
+		return x.UserIds
+	}
+	return nil
 }
 
 type EndGameRequest struct {
@@ -1004,15 +1028,18 @@ const file_proto_room_room_4_gateway_proto_rawDesc = "" +
 	"\n" +
 	"message_id\x18\x04 \x01(\tR\tmessageId\"0\n" +
 	"\x16SetPreparationResponse\x12\x16\n" +
-	"\x06status\x18\x01 \x01(\bR\x06status\"c\n" +
+	"\x06status\x18\x01 \x01(\bR\x06status\"\x80\x01\n" +
 	"\x10StartGameRequest\x12\x17\n" +
 	"\aroom_id\x18\x01 \x01(\tR\x06roomId\x12\x17\n" +
 	"\auser_id\x18\x02 \x01(\tR\x06userId\x12\x1d\n" +
 	"\n" +
-	"message_id\x18\x03 \x01(\tR\tmessageId\"U\n" +
+	"message_id\x18\x03 \x01(\tR\tmessageId\x12\x1b\n" +
+	"\tgame_mode\x18\x04 \x01(\tR\bgameMode\"\x8d\x01\n" +
 	"\x11StartGameResponse\x12\x16\n" +
 	"\x06result\x18\x01 \x01(\bR\x06result\x12(\n" +
-	"\x10game_instance_id\x18\x02 \x01(\tR\x0egameInstanceId\"\xab\x01\n" +
+	"\x10game_instance_id\x18\x02 \x01(\tR\x0egameInstanceId\x12\x1b\n" +
+	"\tgame_mode\x18\x03 \x01(\tR\bgameMode\x12\x19\n" +
+	"\buser_ids\x18\x04 \x03(\tR\auserIds\"\xab\x01\n" +
 	"\x0eEndGameRequest\x12\x17\n" +
 	"\aroom_id\x18\x01 \x01(\tR\x06roomId\x12\x1d\n" +
 	"\n" +

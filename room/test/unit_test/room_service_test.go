@@ -397,3 +397,30 @@ func TestEndRoomGameNormalizesFinishedRoomAndIgnoresMissingOrWaitingRoom(t *test
 		t.Fatalf("disconnected user's status lookup error = %v, want redis.Nil", err)
 	}
 }
+
+func TestStartRejectsInvalidModeAndRoster(t *testing.T) {
+	users := []string{"host", "z", "b", "a"}
+	for _, tt := range []struct {
+		name, mode        string
+		members, prepared []string
+	}{
+		{"invalid mode", "team", users, users},
+		{"small solo", "solo", users[:3], users[:3]},
+		{"small duo", "duo", users[:2], users[:2]},
+		{"duplicate member", "duo", []string{"host", "z", "z", "a"}, users},
+		{"spoofed readiness", "solo", users, []string{"host", "z", "b", "fake"}},
+		{"duplicate readiness", "duo", users, []string{"host", "z", "b", "b"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			client := newTestRedis(t)
+			room := entity.Room{RoomID: "r", HosterID: "host", UserIDs: tt.members, Prepared: tt.prepared, Status: entity.RoomStatusWaiting}
+			storeJSON(t, client, "room:r", room)
+			if err := service.StartRoomGameWithMode(client, "r", "host", "match", tt.mode); err == nil {
+				t.Fatal("invalid start accepted")
+			}
+			if got := loadRoom(t, client, "r"); !reflect.DeepEqual(got, room) {
+				t.Fatalf("room changed: %+v", got)
+			}
+		})
+	}
+}

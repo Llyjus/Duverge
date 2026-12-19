@@ -176,7 +176,7 @@ func (h *GameHandler) control(c *gamev1.GameControl) *gamev1.InstanceStatus {
 	}
 	switch c.Action {
 	case gamev1.ControlAction_CONTROL_ACTION_START:
-		i, err := h.instances.CreateInstanceForRoom(c.InstanceId, c.RoomId)
+		i, err := h.instances.CreateMatch(c.InstanceId, c.RoomId, c.GetGameMode(), c.GetUserIds())
 		if errors.Is(err, instance.ErrInstanceExists) {
 			i, err = h.instances.GetInstance(c.InstanceId)
 		}
@@ -184,7 +184,7 @@ func (h *GameHandler) control(c *gamev1.GameControl) *gamev1.InstanceStatus {
 			r.Detail = err.Error()
 			return r
 		}
-		if i.RoomID() != c.RoomId || i.GetState() != instance.StateRunning {
+		if i.RoomID() != c.RoomId || i.GetState() != instance.StateRunning || !i.MatchesLineup(c.GetGameMode(), c.GetUserIds()) {
 			r.Detail = "instance conflict"
 			return r
 		}

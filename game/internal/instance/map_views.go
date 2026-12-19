@@ -32,7 +32,7 @@ func (i *GameInstance) MapView(user string) (MapView, bool) {
 	if !ok {
 		return MapView{}, false
 	}
-	return i.mapViewLocked(user, known), true
+	return i.teamMap(user, known), true
 }
 
 // Keep live control out of fog history and derive ownership for this viewer only.
@@ -105,12 +105,12 @@ func (i *GameInstance) publishMap(d *dispatch, user string, sent map[string]sent
 		prev = sentMap{}
 	}
 	known := i.knowledge[user]
-	if !ok || known.Revision == prev.view.Revision || !i.acceptsInput() {
+	if !ok || i.teamMapRevision(user) == prev.view.Revision || !i.acceptsInput() {
 		i.mu.RUnlock()
 		return
 	}
 	gateway := i.players[user].Gateway
-	now := i.mapViewLocked(user, known)
+	now := i.teamMap(user, known)
 	i.mu.RUnlock()
 	topic, patch := mapPatch(prev.view, now)
 	if topic == "" {
@@ -122,7 +122,7 @@ func (i *GameInstance) publishMap(d *dispatch, user string, sent map[string]sent
 	}
 	i.mu.RLock()
 	current, active := d.ready[user]
-	valid := active && current == session && i.knowledge[user].Revision == now.Revision && i.acceptsInput()
+	valid := active && current == session && i.teamMapRevision(user) == now.Revision && i.acceptsInput()
 	i.mu.RUnlock()
 	if valid {
 		d.send(Delivery{gateway, i.id, user, topic, raw})

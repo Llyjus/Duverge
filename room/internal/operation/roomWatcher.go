@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	"room/internal/entity"
 	"room/internal/message"
@@ -11,12 +12,32 @@ import (
 	redis "github.com/redis/go-redis/v9"
 )
 
+type StartResult struct {
+	Result         bool     `json:"result"`
+	GameInstanceID string   `json:"game_instance_id"`
+	GameMode       string   `json:"game_mode,omitempty"`
+	UserIDs        []string `json:"user_ids,omitempty"`
+	RoomID         string   `json:"room_id"`
+	HostID         string   `json:"host_id"`
+	RequestedMode  string   `json:"requested_mode,omitempty"`
+}
+
+var ErrInvalidMode = errors.New("game_mode must be solo or duo")
+var ErrInvalidRoster = errors.New("game mode requires four distinct prepared room members including the host")
+
 func StartGame(
 	client *redis.Client,
 	roomID string,
 	userId string,
 	messageIDs ...string,
 ) error {
+	return StartGameWithMode(client, roomID, userId, "", "", messageIDs...)
+}
+
+func StartGameWithMode(client *redis.Client, roomID, userId, instanceID, mode string, messageIDs ...string) error {
+	if mode != "" && mode != "solo" && mode != "duo" {
+		return ErrInvalidMode
+	}
 	ctx := context.Background()
 	roomKey := "room:" + roomID
 	messageKey := messageKeyFromIDs(messageIDs)
@@ -64,12 +85,38 @@ func StartGame(
 			return errors.New("not enough players to start the game")
 		}
 
-		// Update room status
+		// Freeze the roster in the same watched transaction as the start.
+		result := StartResult{Result: true, RoomID: roomID, HostID: userId, GameInstanceID: instanceID, RequestedMode: mode, GameMode: mode}
+		if mode != "" || len(room.UserIDs) >= 4 {
+			if len(room.UserIDs) != 4 {
+				return ErrInvalidRoster
+			}
+			members := make(map[string]bool, 4)
+			for _, id := range room.UserIDs {
+				if strings.TrimSpace(id) == "" || members[id] {
+					return ErrInvalidRoster
+				}
+				members[id] = true
+			}
+			if !members[userId] {
+				return ErrInvalidRoster
+			}
+			for _, id := range room.Prepared {
+				if !members[id] {
+					return ErrInvalidRoster
+				}
+				delete(members, id)
+			}
+			if mode == "" {
+				result.GameMode = "solo"
+			}
+			result.UserIDs = room.UserIDs
+		}
 		room.Status = entity.RoomStatusInGame
-		// RPC callers append the generated GameInstance ID after the existing
-		// message-id idempotency tuple. Internal legacy callers may omit it.
-		if len(messageIDs) > 3 {
-			room.GameInstanceID = messageIDs[3]
+		room.GameInstanceID = instanceID
+		response, err := json.Marshal(result)
+		if err != nil {
+			return err
 		}
 
 		newRoomJSON, err := json.Marshal(room)
@@ -111,7 +158,7 @@ func StartGame(
 					0,
 				)
 			}
-			message.QueueCompletion(ctx, pipe, messageKey, message.ResponseFromIDs(messageIDs))
+			message.QueueCompletion(ctx, pipe, messageKey, string(response))
 
 			return nil
 		})

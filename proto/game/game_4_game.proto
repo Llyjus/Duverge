@@ -117,6 +117,8 @@ message GameControl {
   ControlAction action = 2;
   string reason = 3;
   string room_id = 4; // Required for START and compensating STOP.
+  string game_mode = 5;
+  repeated string user_ids = 6; // Room join order. Duo pairs seats 0-1 and 2-3.
 }
 
 enum ControlAction {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"game/internal/config"
+	"game/internal/team"
 	"github.com/redis/go-redis/v9"
 	"sort"
 	"strings"
@@ -49,6 +50,13 @@ func (m *Manager) CreateInstance(id string) (*GameInstance, error) {
 }
 
 func (m *Manager) CreateInstanceForRoom(id, roomID string) (*GameInstance, error) {
+	return m.CreateMatch(id, roomID, "", nil)
+}
+func (m *Manager) CreateMatch(id, roomID, mode string, users []string) (*GameInstance, error) {
+	lineup, e := team.New(mode, users)
+	if e != nil {
+		return nil, e
+	}
 	id = strings.TrimSpace(id)
 	instance, err := NewGameInstanceForRoom(id, roomID)
 	if err != nil {
@@ -71,13 +79,18 @@ func (m *Manager) CreateInstanceForRoom(id, roomID string) (*GameInstance, error
 		return nil, fmt.Errorf("%w: %s", ErrInstanceExists, id)
 	}
 	instance.private.Rules = m.rules
+	instance.initSchedule(m.handler)
+	if err := instance.seedLineup(lineup); err != nil {
+		m.mu.Unlock()
+		instance.cancel()
+		return nil, err
+	}
 	if m.finish != nil && instance.roomID != "" {
 		if m.duration > 0 {
 			instance.deadline = time.Now().Add(m.duration)
 		}
 		instance.db = m.db
 		instance.lease = m.lease
-		instance.initSchedule(m.handler)
 		if err := instance.persistLocked(); err != nil {
 			m.mu.Unlock()
 			instance.cancel()

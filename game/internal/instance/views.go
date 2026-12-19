@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"game/internal/character"
+	"game/internal/player"
 	"game/internal/recruitment"
 	"game/internal/visibility"
 	"strings"
@@ -91,6 +92,14 @@ func (i *GameInstance) viewLocked(viewer, target string, now time.Time) View {
 		}
 	}
 	if viewer == target {
+		if l := i.private.Lineup; l.Mode != "" {
+			fields["game_mode"] = l.Mode
+			fields["team_id"] = l.Team(viewer)
+			if teammate := l.Partner(viewer); teammate != "" {
+				fields["teammate_id"] = teammate
+				fields["map_shared"] = i.ally(viewer) != "" && i.gameplay[teammate].Status() == player.Active
+			}
+		}
 		fields["base_hp"] = s.BaseHP()
 		fields["base_max_hp"] = s.MaxBaseHP()
 		fields["base_defense"] = s.BaseDefense()

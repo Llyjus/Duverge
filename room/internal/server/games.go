@@ -19,26 +19,29 @@ func (s *RoomServer) StartGame(ctx context.Context, req *pb.StartGameRequest) (*
 	if err != nil {
 		return nil, err
 	}
-	responseJSON, err := json.Marshal(&pb.StartGameResponse{Result: true, GameInstanceId: instanceID})
-	if err != nil {
-		return nil, err
-	}
 	result, err := s.idempotencyService.Run(ctx, req.GetMessageId(), func(messageID, ownerToken string) error {
-		return service.StartRoomGame(s.client, req.GetRoomId(), req.GetUserId(), messageID, ownerToken, string(responseJSON), instanceID)
+		return service.StartRoomGameWithMode(s.client, req.GetRoomId(), req.GetUserId(), instanceID, req.GetGameMode(), messageID, ownerToken)
 	})
+	if errors.Is(err, operation.ErrInvalidMode) {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	if errors.Is(err, operation.ErrInvalidRoster) {
+		return nil, status.Error(codes.FailedPrecondition, err.Error())
+	}
 	if err != nil {
 		return nil, err
 	}
-	response := new(pb.StartGameResponse)
-	if err := json.Unmarshal(result, response); err != nil {
-		// Support replay of successful StartGame results cached before the
-		// GameInstance ID was added to this response.
-		if string(result) != "true" {
-			return nil, err
-		}
-		response.Result = true
+	var cached operation.StartResult
+	if string(result) == "true" {
+		cached.Result = true
+	} else if err := json.Unmarshal(result, &cached); err != nil {
+		return nil, err
 	}
-	return response, nil
+	// Older cached starts do not contain the room and host fields.
+	if cached.RequestedMode != req.GetGameMode() || (cached.RoomID != "" && (cached.RoomID != req.GetRoomId() || cached.HostID != req.GetUserId())) {
+		return nil, status.Error(codes.InvalidArgument, "start request differs from the original")
+	}
+	return &pb.StartGameResponse{Result: cached.Result, GameInstanceId: cached.GameInstanceID, GameMode: cached.GameMode, UserIds: cached.UserIDs}, nil
 }
 
 func (s *RoomServer) EndGame(ctx context.Context, req *pb.EndGameRequest) (*pb.EndGameResponse, error) {

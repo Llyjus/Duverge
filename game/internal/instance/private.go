@@ -8,6 +8,7 @@ import (
 	"game/internal/recruitment"
 	"game/internal/scheduler"
 	"game/internal/survival"
+	"game/internal/team"
 	"game/internal/tile"
 	"game/internal/visibility"
 	"maps"
@@ -22,6 +23,8 @@ type Wallet struct {
 	Recruitment recruitment.Account
 }
 type privateState struct {
+	Lineup          team.Lineup
+	Linked          [2]bool
 	Controls        map[int]siteControl
 	CollisionWindow time.Duration
 	Battles         battleState
@@ -168,6 +171,7 @@ func (i *GameInstance) commitPrivate() error {
 	if i.private.Revision == math.MaxUint64 {
 		return ErrInvalidState
 	}
+	i.checkContacts()
 	i.private.Revision++
 	if err := i.persistLocked(); err != nil {
 		return err
@@ -300,6 +304,11 @@ func (i *GameInstance) Revoke(viewer, target string, source visibility.Source) e
 	})
 }
 func (i *GameInstance) stopPlayer(user string, at time.Time) error {
+	if i.ally(user) != "" {
+		k := i.knowledge[user]
+		k.Revision++
+		i.knowledge[user] = k
+	}
 	_ = i.tasks.Cancel(shieldPrefix + user)
 	if err := i.releaseControls(user, at); err != nil {
 		return err
@@ -357,6 +366,9 @@ func (i *GameInstance) restorePrivate(saved *privateState, defaults config.Rules
 	p := i.private
 	if p.Rules.InitialFood < 0 || p.Rules.Interval < time.Millisecond || p.Rules.Amount < 0 || p.Wallets == nil || p.Grants == nil || len(p.Wallets) != len(i.players) || p.Revision == math.MaxUint64 {
 		return ErrInvalidState
+	}
+	if err := i.validateLineup(); err != nil {
+		return err
 	}
 	expected := map[string]bool{}
 	if err := i.restoreExploration(now, expected); err != nil {

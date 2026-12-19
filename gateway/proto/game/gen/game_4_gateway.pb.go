@@ -1001,6 +1001,8 @@ type GameControl struct {
 	Action        ControlAction          `protobuf:"varint,2,opt,name=action,proto3,enum=game.ControlAction" json:"action,omitempty"`
 	Reason        string                 `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
 	RoomId        string                 `protobuf:"bytes,4,opt,name=room_id,json=roomId,proto3" json:"room_id,omitempty"` // Required for START and compensating STOP.
+	GameMode      string                 `protobuf:"bytes,5,opt,name=game_mode,json=gameMode,proto3" json:"game_mode,omitempty"`
+	UserIds       []string               `protobuf:"bytes,6,rep,name=user_ids,json=userIds,proto3" json:"user_ids,omitempty"` // Room join order. Duo pairs seats 0-1 and 2-3.
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1061,6 +1063,20 @@ func (x *GameControl) GetRoomId() string {
 		return x.RoomId
 	}
 	return ""
+}
+
+func (x *GameControl) GetGameMode() string {
+	if x != nil {
+		return x.GameMode
+	}
+	return ""
+}
+
+func (x *GameControl) GetUserIds() []string {
+	if x != nil {
+		return x.UserIds
+	}
+	return nil
 }
 
 type Heartbeat struct {
@@ -1960,13 +1976,15 @@ const file_proto_game_game_4_gateway_proto_rawDesc = "" +
 	"\vinstance_id\x18\x02 \x01(\tR\n" +
 	"instanceId\x12'\n" +
 	"\x0freconnect_token\x18\x03 \x01(\tR\x0ereconnectToken\x12,\n" +
-	"\x12last_seen_sequence\x18\x04 \x01(\x04R\x10lastSeenSequence\"\x8c\x01\n" +
+	"\x12last_seen_sequence\x18\x04 \x01(\x04R\x10lastSeenSequence\"\xc4\x01\n" +
 	"\vGameControl\x12\x1f\n" +
 	"\vinstance_id\x18\x01 \x01(\tR\n" +
 	"instanceId\x12+\n" +
 	"\x06action\x18\x02 \x01(\x0e2\x13.game.ControlActionR\x06action\x12\x16\n" +
 	"\x06reason\x18\x03 \x01(\tR\x06reason\x12\x17\n" +
-	"\aroom_id\x18\x04 \x01(\tR\x06roomId\"F\n" +
+	"\aroom_id\x18\x04 \x01(\tR\x06roomId\x12\x1b\n" +
+	"\tgame_mode\x18\x05 \x01(\tR\bgameMode\x12\x19\n" +
+	"\buser_ids\x18\x06 \x03(\tR\auserIds\"F\n" +
 	"\tHeartbeat\x12\x14\n" +
 	"\x05nonce\x18\x01 \x01(\tR\x05nonce\x12#\n" +
 	"\rlease_seconds\x18\x02 \x01(\rR\fleaseSeconds\"\xde\x01\n" +

@@ -114,10 +114,14 @@ func StartRoomGame(
 	userId string,
 	messageIDs ...string,
 ) error {
+	return StartRoomGameWithMode(client, roomID, userId, "", "", messageIDs...)
+}
+
+func StartRoomGameWithMode(client *redis.Client, roomID, userId, instanceID, mode string, messageIDs ...string) error {
 	var err error
 
 	for i := 0; i < 3; i++ {
-		err = operation.StartGame(client, roomID, userId, messageIDs...)
+		err = operation.StartGameWithMode(client, roomID, userId, instanceID, mode, messageIDs...)
 
 		if err == nil {
 			return nil

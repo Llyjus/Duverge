@@ -18,7 +18,7 @@ func (i *GameInstance) restoreBattles(expected map[string]bool) error {
 		return true
 	}
 	for id, m := range state.Active {
-		if !validID(id) || m.ID != id || !m.Valid() || m.Ready() {
+		if !validID(id) || m.ID != id || !m.Valid() || m.Ready() || i.private.Lineup.Partner(m.Sides[0].User) == m.Sides[1].User {
 			return ErrInvalidState
 		}
 		for _, s := range m.Sides {

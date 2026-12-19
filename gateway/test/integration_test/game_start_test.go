@@ -23,7 +23,7 @@ type startRoom struct {
 }
 
 func (s *startRoom) StartGame(ctx context.Context, r *roompb.StartGameRequest) (*roompb.StartGameResponse, error) {
-	return &roompb.StartGameResponse{Result: r.RoomId == "r" && r.UserId == "host", GameInstanceId: "match"}, nil
+	return &roompb.StartGameResponse{Result: r.RoomId == "r" && r.UserId == "host", GameInstanceId: "match", GameMode: r.GameMode, UserIds: []string{"host", "z", "a", "b"}}, nil
 }
 func (s *startRoom) EndGame(ctx context.Context, r *roompb.EndGameRequest) (*roompb.EndGameResponse, error) {
 	s.rollback <- r
@@ -99,14 +99,14 @@ func TestStartGameHTTPStream(t *testing.T) {
 			if e != nil {
 				t.Fatal(e)
 			}
-			req := httptest.NewRequest("POST", "/room/room", strings.NewReader(`{"type":"startGame","roomId":"r"}`))
+			req := httptest.NewRequest("POST", "/room/room", strings.NewReader(`{"type":"startGame","roomId":"r","game_mode":"duo"}`))
 			req.Header.Set("Authorization", "Bearer "+tok.Value)
 			w := httptest.NewRecorder()
 			middleware.JWT(tokens, handler.NewHandler(rooms, startIDs{}, games)).ServeHTTP(w, req)
 			if len(peer.controls) == 0 {
 				t.Fatalf("no START: %d %s", w.Code, w.Body)
 			}
-			if c := <-peer.controls; c.RoomId != "r" || c.InstanceId != "match" || c.Action != gamepb.ControlAction_CONTROL_ACTION_START {
+			if c := <-peer.controls; c.GameMode != "duo" || strings.Join(c.UserIds, ",") != "host,z,a,b" || c.RoomId != "r" || c.InstanceId != "match" || c.Action != gamepb.ControlAction_CONTROL_ACTION_START {
 				t.Fatal(c)
 			}
 			if mode == "success" {

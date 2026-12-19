@@ -86,9 +86,9 @@ func startGame(
 	ctx context.Context,
 	roomID string,
 	userID string,
-	messageID string,
+	messageID, mode string,
 ) (*gen.StartGameResponse, error) {
-	req := &gen.StartGameRequest{
+	req := &gen.StartGameRequest{GameMode: mode,
 		RoomId:    roomID,
 		UserId:    userID,
 		MessageId: messageID,

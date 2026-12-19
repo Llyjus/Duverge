@@ -26,6 +26,7 @@ const (
 )
 
 type TileView struct {
+	Shared         bool           `json:"shared,omitempty"`
 	BaseStatus     string         `json:"base_status,omitempty"`
 	Control        string         `json:"control,omitempty"`
 	TileRevision   uint64         `json:"tile_revision,omitempty"`

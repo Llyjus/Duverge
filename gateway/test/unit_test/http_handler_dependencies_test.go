@@ -353,3 +353,21 @@ func TestRoomHandlersUseInjectedInterfacesAndPropagateContext(t *testing.T) {
 		})
 	}
 }
+
+func TestStartRejectsUntrustedFieldsBeforeDispatch(t *testing.T) {
+	tokens := testTokenService(t)
+	token, err := tokens.Issue("host")
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := middleware.JWT(tokens, roomhandler.NewHandler(&roomServiceFake{}, &httpStoreFake{}))
+	for _, field := range []string{`"game_mode":"squad"`, `"game_mode":null`, `"game_mode":""`, `"gameMode":"duo"`, `"user_ids":["host"]`, `"userIds":[]`, `"teams":[]`, `"userId":"host"`} {
+		req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"type":"startGame","roomId":"r",`+field+`}`))
+		req.Header.Set("Authorization", "Bearer "+token.Value)
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, req)
+		if response.Code != http.StatusBadRequest {
+			t.Errorf("%s returned %d", field, response.Code)
+		}
+	}
+}

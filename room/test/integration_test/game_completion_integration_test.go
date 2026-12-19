@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -129,5 +130,41 @@ func TestGameCompletionRPCPropagatesRedisFailure(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("EndGame completion hid a Redis outage")
+	}
+}
+
+func TestStartFreezesJoinOrderAndMode(t *testing.T) {
+	for _, mode := range []string{"", "solo", "duo"} {
+		t.Run("mode="+mode, func(t *testing.T) {
+			client := resilienceRedis(t)
+			id := fmt.Sprint(time.Now().UnixNano())
+			users := []string{"host" + id, "z" + id, "b" + id, "a" + id}
+			room := entity.Room{RoomID: id, HosterID: users[0], UserIDs: users, Prepared: []string{users[3], users[1], users[0], users[2]}, Status: entity.RoomStatusWaiting}
+			storeRoomForCompletionTest(t, client, room)
+			reserveCompletionTestMessages(t, client, id)
+			rpc := newRoomRPCClient(t, client)
+			req := &pb.StartGameRequest{RoomId: id, UserId: users[0], MessageId: id, GameMode: mode}
+			first, err := rpc.StartGame(context.Background(), req)
+			want := mode
+			if want == "" {
+				want = "solo"
+			}
+			if err != nil || first.GetGameMode() != want || !slices.Equal(first.GetUserIds(), users) {
+				t.Fatalf("start: %v %v", first, err)
+			}
+			room.UserIDs = []string{users[0], "replacement"}
+			storeRoomForCompletionTest(t, client, room)
+			again, err := rpc.StartGame(context.Background(), req)
+			if err != nil || first.GameInstanceId != again.GetGameInstanceId() || again.GetGameMode() != want || !slices.Equal(again.GetUserIds(), users) {
+				t.Fatalf("replay: %v %v", again, err)
+			}
+			req.GameMode = "duo"
+			if mode == "duo" {
+				req.GameMode = "solo"
+			}
+			if _, err := rpc.StartGame(context.Background(), req); err == nil {
+				t.Fatal("changed mode accepted on replay")
+			}
+		})
 	}
 }

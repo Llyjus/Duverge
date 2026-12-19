@@ -253,10 +253,10 @@ type command struct {
 	deliver func(*gamev1.GameMessage)
 }
 
-func (c *Client) control(ctx context.Context, room, id string, action gamev1.ControlAction) (*gamev1.InstanceStatus, error) {
+func (c *Client) control(ctx context.Context, control *gamev1.GameControl) (*gamev1.InstanceStatus, error) {
 	msg := c.baseMessage()
 	msg.RequestId = uuid.NewString()
-	msg.Body = &gamev1.GatewayMessage_GameControl{GameControl: &gamev1.GameControl{InstanceId: id, RoomId: room, Action: action}}
+	msg.Body = &gamev1.GatewayMessage_GameControl{GameControl: control}
 	result, err := c.exchange(ctx, msg, nil)
 	return result.GetInstanceStatus(), err
 }
@@ -279,12 +279,18 @@ func (c *Client) exchange(ctx context.Context, msg *gamev1.GatewayMessage, deliv
 	}
 }
 
-// StartInstance compensates an already committed Room.StartGame. A lost reply
-// can mean Game created the instance, so send an ordered STOP in that case.
+// StartInstance supports legacy starts without a fixed roster.
 func (c *Client) StartInstance(parent context.Context, room, id string) error {
+	return c.StartRoomInstance(parent, room, &roomv1.StartGameResponse{GameInstanceId: id})
+}
+
+// StartRoomInstance compensates an already committed Room.StartGame. A lost reply
+// can mean Game created the instance, so send an ordered STOP in that case.
+func (c *Client) StartRoomInstance(parent context.Context, room string, start *roomv1.StartGameResponse) error {
+	id := start.GetGameInstanceId()
 	ctx, cancel := context.WithTimeout(parent, 3*time.Second)
 	defer cancel()
-	res, err := c.control(ctx, room, id, gamev1.ControlAction_CONTROL_ACTION_START)
+	res, err := c.control(ctx, &gamev1.GameControl{InstanceId: id, RoomId: room, Action: gamev1.ControlAction_CONTROL_ACTION_START, GameMode: start.GetGameMode(), UserIds: start.GetUserIds()})
 	if err == nil && res.State == gamev1.InstanceState_INSTANCE_STATE_RUNNING {
 		return nil
 	}
@@ -296,7 +302,7 @@ func (c *Client) StartInstance(parent context.Context, room, id string) error {
 	defer stop()
 	if res == nil {
 		short, done := context.WithTimeout(cleanup, time.Second)
-		stopped, e := c.control(short, room, id, gamev1.ControlAction_CONTROL_ACTION_STOP)
+		stopped, e := c.control(short, &gamev1.GameControl{InstanceId: id, RoomId: room, Action: gamev1.ControlAction_CONTROL_ACTION_STOP})
 		done()
 		if e != nil || stopped.GetState() != gamev1.InstanceState_INSTANCE_STATE_STOPPED {
 			slog.Error("game cleanup unconfirmed", "instance", id, "error", e)

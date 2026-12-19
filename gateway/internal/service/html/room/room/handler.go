@@ -1,6 +1,7 @@
 package room
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -11,6 +12,9 @@ import (
 	serverresponse "gateway/internal/service/html/serverResponse"
 	coreidempotency "gateway/internal/service/httpidempotency"
 	gen "gateway/proto/room/gen"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"io"
 	"net/http"
 )
 
@@ -47,7 +51,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Type   string `json:"type"`
 		RoomID string `json:"roomId"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	var raw json.RawMessage
+	dec := json.NewDecoder(r.Body)
+	if dec.Decode(&raw) != nil || dec.Decode(new(any)) != io.EOF || json.Unmarshal(raw, &req) != nil {
 		coreidempotency.Write(w, coreidempotency.Response{Status: http.StatusBadRequest, Body: []byte("Invalid request body\n"), ContentType: "text/plain; charset=utf-8"})
 		return
 	}
@@ -94,14 +100,31 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return coreidempotency.JSONResponse(http.StatusOK, serverresponse.LeaveRoomResponse{Result: true}), nil
 		}, "Error occurred while leaving room")
 	case "startGame":
+		var start struct {
+			Type      string          `json:"type"`
+			RoomID    string          `json:"roomId"`
+			SessionID string          `json:"sessionId"`
+			Mode      json.RawMessage `json:"game_mode"`
+		}
+		strict := json.NewDecoder(bytes.NewReader(raw))
+		strict.DisallowUnknownFields()
+		var mode string
+		if strict.Decode(&start) != nil || (start.Mode != nil && (json.Unmarshal(start.Mode, &mode) != nil || (mode != "solo" && mode != "duo"))) {
+			writeText(w, http.StatusBadRequest, "Invalid start request")
+			return
+		}
 		if h.game == nil {
 			writeText(w, http.StatusServiceUnavailable, "Game unavailable")
 			return
 		}
 		h.runMutation(w, r, userID, req.Type, struct {
 			RoomID string `json:"roomId"`
-		}{req.RoomID}, func(messageID string) (coreidempotency.Response, error) {
-			result, callErr := startGame(h.rooms, r.Context(), req.RoomID, userID, messageID)
+			Mode   string `json:"game_mode,omitempty"`
+		}{req.RoomID, mode}, func(messageID string) (coreidempotency.Response, error) {
+			result, callErr := startGame(h.rooms, r.Context(), req.RoomID, userID, messageID, mode)
+			if status.Code(callErr) == codes.InvalidArgument || status.Code(callErr) == codes.FailedPrecondition {
+				return textResponse(http.StatusBadRequest, "Invalid game mode or room roster"), nil
+			}
 			if callErr != nil {
 				return coreidempotency.Response{}, callErr
 			}
@@ -111,7 +134,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if result.GetGameInstanceId() == "" {
 				return textResponse(http.StatusBadGateway, "Room did not provide instance ID"), nil
 			}
-			if err := h.game.StartInstance(r.Context(), req.RoomID, result.GetGameInstanceId()); err != nil {
+			if err := h.game.StartRoomInstance(r.Context(), req.RoomID, result); err != nil {
 				return textResponse(http.StatusServiceUnavailable, "Game start failed; check room before starting again"), nil
 			}
 			return coreidempotency.JSONResponse(http.StatusOK, serverresponse.StartGameResponse{Result: true, GameInstanceID: result.GetGameInstanceId()}), nil

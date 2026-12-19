@@ -30,7 +30,10 @@ func (i *GameInstance) Join(gateway, room, user string) (Update, error) {
 func (i *GameInstance) JoinWithLoadout(gateway, room, user string, preset loadout.Locked) (Update, error) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	if !i.acceptsInput() || room == "" || i.roomID != room || gateway == "" || user == "" || len(user) > 128 {
+	return i.joinLocked(gateway, room, user, preset, false)
+}
+func (i *GameInstance) joinLocked(gateway, room, user string, preset loadout.Locked, seeding bool) (Update, error) {
+	if !i.acceptsInput() || room == "" || i.roomID != room || gateway == "" && !seeding || user == "" || len(user) > 128 || i.private.Lineup.Mode != "" && i.private.Lineup.Team(user) == 0 {
 		return Update{}, errors.New("invalid player, room or instance")
 	}
 	if i.players == nil {
@@ -154,7 +157,9 @@ func (i *GameInstance) snapshotPlayers() Update {
 	i.updatedAt = time.Now().UTC()
 	targets := map[string][]string{}
 	for user, p := range i.players {
-		targets[p.Gateway] = append(targets[p.Gateway], user)
+		if p.Gateway != "" {
+			targets[p.Gateway] = append(targets[p.Gateway], user)
+		}
 	}
 	data, _ := json.Marshal(struct {
 		Revision uint64            `json:"revision"`

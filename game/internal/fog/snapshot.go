@@ -47,7 +47,7 @@ func Restore(b *world.Map, user string, base tile.Position, s Snapshot) (*Fog, e
 	for i, v := range s.History {
 		p, ok := f.Absolute(tile.Position{X: v.X, Y: v.Y})
 		if !ok || f.index(p) != i || f.Knowledge(p) != Discovered || v.Occupied ||
-			v.BaseStatus != "" || v.Control != "" || v.TileRevision != 0 || v.ProtectedUntil != 0 || v.MineOwner || v.Knowledge != Discovered || !v.Terrain.Valid() ||
+			v.Shared || v.BaseStatus != "" || v.Control != "" || v.TileRevision != 0 || v.ProtectedUntil != 0 || v.MineOwner || v.Knowledge != Discovered || !v.Terrain.Valid() ||
 			(v.Building != "" && v.Building != tile.Base) || v.OriginOre < 0 || v.CrystalOre < 0 || v.OriginOre > b.Config.OriginOre || v.CrystalOre > b.Config.CrystalOre ||
 			(v.Terrain == tile.Water && (v.InfiniteCrop || v.OriginOre != 0 || v.CrystalOre != 0)) {
 			return nil, ErrInvalid

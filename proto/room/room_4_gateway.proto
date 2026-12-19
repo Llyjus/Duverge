@@ -69,11 +69,14 @@ message StartGameRequest {
   string room_id = 1;
   string user_id = 2;
   string message_id = 3;
+  string game_mode = 4;
 }
 
 message StartGameResponse {
   bool result = 1;
   string game_instance_id = 2;
+  string game_mode = 3;
+  repeated string user_ids = 4; // Frozen at start in room join order.
 }
 
 message EndGameRequest {
