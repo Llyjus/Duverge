@@ -18,7 +18,7 @@ type Rates struct {
 	CrystalOre int64 `json:"crystalOre"`
 }
 
-func Defaults() Rates       { return Rates{Food: 15, OriginOre: 5, CrystalOre: 3} }
+func Defaults() Rates       { return Rates{Food: 15, OriginOre: 3, CrystalOre: 2} }
 func (r Rates) Valid() bool { return r.Food > 0 && r.OriginOre > 0 && r.CrystalOre > 0 }
 
 var ErrInvalid = errors.New("invalid or overflowing production")

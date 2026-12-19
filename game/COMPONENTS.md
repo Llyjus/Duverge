@@ -172,7 +172,7 @@ V1 增加 Private，保存规则、钱包、授权和私有版本，周期进度
 ## 阶段 5A 资源生产
 
 - 每个玩家首次派工时启动一个 `game/production/<user>` 循环任务，默认每 10 秒结算。最后一人撤回后，完成本轮结算即取消空闲任务。招募点、探索和取水不会创建额外生产任务。
-- 作物块无限生产，每周期基础产量为 15 粮食。源矿每周期 5 单位，晶矿每周期 3 单位。新地图两种矿初始储量均为 30，存档沿用原生成配置和已扣减的数量。
+- 作物块无限生产，每周期基础产量为 15 粮食。源矿每周期 3 单位，晶矿每周期 2 单位。新地图两种矿初始储量均为 30，存档沿用原生成配置和已扣减的数量。
 - 每名角色的默认生产效率为 100%，独立于费用和生产点数。SetProductionEfficiency 调整个人效率，SetProductionTileMultiplier 调整该玩家在指定格的倍率，AddProductionModifier 和 RemoveProductionModifier 按来源管理玩家倍率。以整数百分比传入，100 表示无变化。SetProductionRates 设置基础产量。SetProductionInterval 调整生产周期并保留完成比例。
 - AssignProducer、RecallProducer、TransferProducer 仅供可信服务端调用。单格全局限一人。作物和两类矿都按地块判断整周期连续工作。中途派工、撤回再派、调离或被困均取消当期产量。ReplaceProducer 允许空闲角色接替，SwapProducers 允许同玩家的两格直接互换，按各人工作时间加权。未记录连续性的旧存档跳过当前未完成周期，保留原截止时间。调岗失败时保留旧岗位和进度。取水不产出库存资源。
 - 周期结束按玩家、资源类型合并四舍五入，按最大小数余数分配到各格，同余数按行优先。同一矿区由不同玩家先后接手时，按到期顺序扣减。每格最多发放剩余储量，超出部分不转给其他矿区。
@@ -335,10 +335,10 @@ checkpoint 恢复会检查成员、重复关系、位置和原因。旧版双打
 仅饥荒玩家可发起，每人一场，所有存活玩家参与排队，无需接触。拍品不含粮食。首价最低 1 粮食，每次有效加价重置 5 秒，仅托管最高报价。服务器按对局内接收顺序串行处理，精确同一时刻同价按种子、拍卖 ID、轮次和用户确定可复现顺序。排队中恢复则取消，开始后继续。有人出价后不允许主动撤销。最高出价人被掠夺或淘汰时清除报价，重新开放 5 秒。
 
 ### 7C-4 系统回收和军事角色转移
-原矿、精矿、一级至三级核心、魔石分别回收 5、10、100、200、400、500 粮食，军事人口每人 10。系统回收即时执行，不返招募点。锁定期间角色保留在卖方，成交前计算双方已累计粮耗，成交后以买方的新编号加入，保留模板及固有被动，清除原持有人的临时修正。定向交易可按数量请求军事角色，由接受方选择支付的角色。
+源矿、晶矿、一级至三级核心、魔石分别回收 5、10、100、200、400、500 粮食，军事人口每人 10。系统回收即时执行，不返招募点。锁定期间角色保留在卖方，成交前计算双方已累计粮耗，成交后以买方的新编号加入，保留模板及固有被动，清除原持有人的临时修正。定向交易可按数量请求军事角色，由接受方选择支付的角色。
 
 ### 7C-5 交易协议
-通过 Gateway 的 game.playerAction 使用已有操作序号，失败不消耗序号。tradeCreate 发送 target、give 和可选 want。资源 resources 为七项非负整数数组，依次为粮食、原矿、精矿、一级核心、二级核心、三级核心、魔石。give.military 使用本人局内角色序号字符串数组，want.count 表示要求的军事人口数量。tradeAccept 发送 id，需要支付军事角色时附 give.military。tradeReject、tradeCancel、auctionCancel 只传 id。auctionCreate 和 systemSell 只传 give，auctionBid 传 id 和整数 price。
+通过 Gateway 的 game.playerAction 使用已有操作序号，失败不消耗序号。tradeCreate 发送 target、give 和可选 want。资源 resources 为七项非负整数数组，依次为粮食、源矿、晶矿、一级核心、二级核心、三级核心、魔石。give.military 使用本人局内角色序号字符串数组，want.count 表示要求的军事人口数量。tradeAccept 发送 id，需要支付军事角色时附 give.military。tradeReject、tradeCancel、auctionCancel 只传 id。auctionCreate 和 systemSell 只传 give，auctionBid 传 id 和整数 price。
 
 启用 private_updates 后接收 tradeUpdate.offers 与 tradeResult.results（位于 state 中），按 revision 替换各自快照。等待中的事件没有 deadline_unix_ms，拍卖不透露交易双方身份，未出价时最低报价为 1，leading 仅标记本人领先。最近 16 条结果随重连恢复。本人和获准的观战视角还可从私人视图的 offers 与 trade_results 获取快照。
 

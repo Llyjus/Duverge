@@ -13,7 +13,7 @@ import (
 
 func TestPhase5ALedgerTiming(t *testing.T) {
 	r := production.Defaults()
-	if !r.Valid() || r != (production.Rates{Food: 15, OriginOre: 5, CrystalOre: 3}) || (production.Rates{}).Valid() {
+	if !r.Valid() || r != (production.Rates{Food: 15, OriginOre: 3, CrystalOre: 2}) || (production.Rates{}).Valid() {
 		t.Fatal(r)
 	}
 	var l production.Ledger

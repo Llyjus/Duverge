@@ -86,7 +86,7 @@ Each secret region hides one random reward for the first player to scout its cel
 
 ### Production and famine
 
-Start with 150 food and zero other resources. One worker per site produces 15 food, 5 Origin Ore or 3 Crystal Ore per 10 seconds by default. Crops are unlimited. Both mines start with 30 units and return to empty ground on depletion, clearing stale fog markers. Efficiency starts at 1 independently of cost. Round output to whole units. A full uninterrupted cycle is required. Atomic swaps qualify. Recall followed by reassignment or a contest forfeits the cycle.
+Start with 150 food and zero other resources. One worker per site produces 15 food, 3 Origin Ore or 2 Crystal Ore per 10 seconds by default. Crops are unlimited. At default rates, depletion takes 100 seconds for Origin Ore and 150 seconds for Crystal Ore. Both mines start with 30 units and return to empty ground on depletion, clearing stale fog markers. Efficiency starts at 1 independently of cost. Round output to whole units. A full uninterrupted cycle is required. Atomic swaps qualify. Recall followed by reassignment or a contest forfeits the cycle.
 
 The first personally scouted fresh water fixes the collection point. Sea water cannot supply it. Start collection within three minutes of opening or losing the source to fog. Manually bind one producer permanently. Every 10 seconds charge 10 food per actual population. Shortfalls accumulate as debt and food income repays debt first. Famine ends once debt and any active water shortage are both cleared.
 

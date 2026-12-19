@@ -107,7 +107,7 @@ func TestPhase5ATransferAndTrap(t *testing.T) {
 		balance5(t, i, "a", economy.OriginOre, 0)
 		time.Sleep(10 * time.Second)
 		scoutOK(t, i.RecallProducer("a", mine))
-		balance5(t, i, "a", economy.OriginOre, 5)
+		balance5(t, i, "a", economy.OriginOre, 3)
 	})
 }
 func TestPhase5ADepletion(t *testing.T) {
@@ -129,7 +129,7 @@ func TestPhase5ADepletion(t *testing.T) {
 		if i.AssignProducer("d", "d:2", mine) == nil {
 			t.Fatal("shared mine")
 		}
-		scoutOK(t, i.SetMineRemaining(mine, tile.Deposit{OriginOre: 7}))
+		scoutOK(t, i.SetMineRemaining(mine, tile.Deposit{OriginOre: 5}))
 		before, _ := i.MapView("b")
 		unknown, _ := i.MapView("c")
 		time.Sleep(10 * time.Second)
@@ -138,10 +138,10 @@ func TestPhase5ADepletion(t *testing.T) {
 		if !reflect.DeepEqual(before, after) {
 			t.Fatal("historical amount leaked")
 		}
-		balance5(t, i, "a", economy.OriginOre, 5)
+		balance5(t, i, "a", economy.OriginOre, 3)
 		time.Sleep(10 * time.Second)
 		scoutOK(t, i.flushResources(time.Now()))
-		balance5(t, i, "a", economy.OriginOre, 7)
+		balance5(t, i, "a", economy.OriginOre, 5)
 		if cell, _ := i.board.At(mine); cell != (tile.Tile{Terrain: tile.Plains}) {
 			t.Fatal(cell)
 		}
@@ -181,13 +181,13 @@ func TestPhase5ACrystalAndModifiers(t *testing.T) {
 			scoutOK(t, i.AssignProducer("a", "a:2", p))
 			time.Sleep(15 * time.Second)
 			scoutOK(t, i.AddProductionModifier("a", "tech", 200))
-			balance5(t, i, "a", economy.CrystalOre, 3)
+			balance5(t, i, "a", economy.CrystalOre, 2)
 			time.Sleep(5 * time.Second)
 			scoutOK(t, i.SetProductionRates("a", production.Rates{Food: 12, OriginOre: 4, CrystalOre: 1}))
-			balance5(t, i, "a", economy.CrystalOre, 8)
+			balance5(t, i, "a", economy.CrystalOre, 5)
 			time.Sleep(10 * time.Second)
 			scoutOK(t, i.TransitionPlayer("a", player.Eliminated))
-			balance5(t, i, "a", economy.CrystalOre, 10)
+			balance5(t, i, "a", economy.CrystalOre, 7)
 			if _, ok := i.GetTask(productionPrefix + "a"); ok || i.board.Tiles[n].Occupant.CharacterID != "" {
 				t.Fatal("eliminated owner")
 			}
@@ -272,7 +272,7 @@ func TestPhase5AMultipleWorkersAndFoodRecovery(t *testing.T) {
 			t.Fatal(w)
 		}
 		scoutOK(t, i.ApplyResources("a", economy.Change{Resource: economy.Food, Delta: 17}))
-		balance5(t, i, "a", economy.OriginOre, 5)
+		balance5(t, i, "a", economy.OriginOre, 3)
 		if state, _ := i.Survival("a"); state.Shortages != 0 {
 			t.Fatal("food did not recover")
 		}
@@ -365,4 +365,43 @@ func TestPhase5AConcurrentMatches(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestDefaultMineDuration(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		duration time.Duration
+	}{{"origin", 100 * time.Second}, {"crystal", 150 * time.Second}} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				i := eventMatch(t, "a")
+				defer i.Stop()
+				base, _ := i.BasePosition("a")
+				for n, c := range i.board.Tiles {
+					p := i.position(n)
+					id, rate, stock := economy.OriginOre, int64(3), c.Mine.OriginOre
+					if tc.name == "crystal" {
+						id, rate, stock = economy.CrystalOre, 2, c.Mine.CrystalOre
+					}
+					if stock != 30 || base.Distance(p) > 4 {
+						continue
+					}
+					approachReward(t, i, "a", p)
+					scoutOK(t, i.ScoutTile("a", p))
+					scoutOK(t, i.AssignProducer("a", "a:2", p))
+					time.Sleep(tc.duration - time.Millisecond)
+					scoutOK(t, i.flushResources(time.Now()))
+					balance5(t, i, "a", id, 30-rate)
+					time.Sleep(time.Millisecond)
+					scoutOK(t, i.flushResources(time.Now()))
+					balance5(t, i, "a", id, 30)
+					if cell, _ := i.board.At(p); cell != (tile.Tile{Terrain: tile.Plains}) {
+						t.Fatal(cell)
+					}
+					return
+				}
+				t.Fatal("missing mine")
+			})
+		})
+	}
 }
