@@ -531,6 +531,218 @@ func (x *PlayerProgressResponse) GetRankedPosition() int32 {
 	return 0
 }
 
+type MatchParticipant struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	AccountId     string                 `protobuf:"bytes,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	TeamId        int32                  `protobuf:"varint,2,opt,name=team_id,json=teamId,proto3" json:"team_id,omitempty"`
+	Rank          int32                  `protobuf:"varint,3,opt,name=rank,proto3" json:"rank,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MatchParticipant) Reset() {
+	*x = MatchParticipant{}
+	mi := &file_proto_user_info_login_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MatchParticipant) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MatchParticipant) ProtoMessage() {}
+
+func (x *MatchParticipant) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_user_info_login_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MatchParticipant.ProtoReflect.Descriptor instead.
+func (*MatchParticipant) Descriptor() ([]byte, []int) {
+	return file_proto_user_info_login_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *MatchParticipant) GetAccountId() string {
+	if x != nil {
+		return x.AccountId
+	}
+	return ""
+}
+
+func (x *MatchParticipant) GetTeamId() int32 {
+	if x != nil {
+		return x.TeamId
+	}
+	return 0
+}
+
+func (x *MatchParticipant) GetRank() int32 {
+	if x != nil {
+		return x.Rank
+	}
+	return 0
+}
+
+type MatchResultRequest struct {
+	state                 protoimpl.MessageState `protogen:"open.v1"`
+	CompletionId          string                 `protobuf:"bytes,1,opt,name=completion_id,json=completionId,proto3" json:"completion_id,omitempty"`
+	InstanceId            string                 `protobuf:"bytes,2,opt,name=instance_id,json=instanceId,proto3" json:"instance_id,omitempty"`
+	RoomId                string                 `protobuf:"bytes,3,opt,name=room_id,json=roomId,proto3" json:"room_id,omitempty"`
+	RoomType              string                 `protobuf:"bytes,4,opt,name=room_type,json=roomType,proto3" json:"room_type,omitempty"`
+	GameMode              string                 `protobuf:"bytes,5,opt,name=game_mode,json=gameMode,proto3" json:"game_mode,omitempty"`
+	CompletedAtUnixMillis int64                  `protobuf:"varint,6,opt,name=completed_at_unix_millis,json=completedAtUnixMillis,proto3" json:"completed_at_unix_millis,omitempty"`
+	WinnerTeamId          int32                  `protobuf:"varint,7,opt,name=winner_team_id,json=winnerTeamId,proto3" json:"winner_team_id,omitempty"`
+	SettlementJson        string                 `protobuf:"bytes,8,opt,name=settlement_json,json=settlementJson,proto3" json:"settlement_json,omitempty"`
+	Players               []*MatchParticipant    `protobuf:"bytes,9,rep,name=players,proto3" json:"players,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
+}
+
+func (x *MatchResultRequest) Reset() {
+	*x = MatchResultRequest{}
+	mi := &file_proto_user_info_login_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MatchResultRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MatchResultRequest) ProtoMessage() {}
+
+func (x *MatchResultRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_user_info_login_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MatchResultRequest.ProtoReflect.Descriptor instead.
+func (*MatchResultRequest) Descriptor() ([]byte, []int) {
+	return file_proto_user_info_login_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *MatchResultRequest) GetCompletionId() string {
+	if x != nil {
+		return x.CompletionId
+	}
+	return ""
+}
+
+func (x *MatchResultRequest) GetInstanceId() string {
+	if x != nil {
+		return x.InstanceId
+	}
+	return ""
+}
+
+func (x *MatchResultRequest) GetRoomId() string {
+	if x != nil {
+		return x.RoomId
+	}
+	return ""
+}
+
+func (x *MatchResultRequest) GetRoomType() string {
+	if x != nil {
+		return x.RoomType
+	}
+	return ""
+}
+
+func (x *MatchResultRequest) GetGameMode() string {
+	if x != nil {
+		return x.GameMode
+	}
+	return ""
+}
+
+func (x *MatchResultRequest) GetCompletedAtUnixMillis() int64 {
+	if x != nil {
+		return x.CompletedAtUnixMillis
+	}
+	return 0
+}
+
+func (x *MatchResultRequest) GetWinnerTeamId() int32 {
+	if x != nil {
+		return x.WinnerTeamId
+	}
+	return 0
+}
+
+func (x *MatchResultRequest) GetSettlementJson() string {
+	if x != nil {
+		return x.SettlementJson
+	}
+	return ""
+}
+
+func (x *MatchResultRequest) GetPlayers() []*MatchParticipant {
+	if x != nil {
+		return x.Players
+	}
+	return nil
+}
+
+type MatchResultResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	CompletionId  string                 `protobuf:"bytes,1,opt,name=completion_id,json=completionId,proto3" json:"completion_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MatchResultResponse) Reset() {
+	*x = MatchResultResponse{}
+	mi := &file_proto_user_info_login_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MatchResultResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MatchResultResponse) ProtoMessage() {}
+
+func (x *MatchResultResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_user_info_login_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MatchResultResponse.ProtoReflect.Descriptor instead.
+func (*MatchResultResponse) Descriptor() ([]byte, []int) {
+	return file_proto_user_info_login_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *MatchResultResponse) GetCompletionId() string {
+	if x != nil {
+		return x.CompletionId
+	}
+	return ""
+}
+
 var File_proto_user_info_login_proto protoreflect.FileDescriptor
 
 const file_proto_user_info_login_proto_rawDesc = "" +
@@ -581,8 +793,27 @@ const file_proto_user_info_login_proto_rawDesc = "" +
 	"\x18experience_to_next_level\x18\a \x01(\x05H\x00R\x15experienceToNextLevel\x88\x01\x01\x12,\n" +
 	"\x0franked_position\x18\b \x01(\x05H\x01R\x0erankedPosition\x88\x01\x01B\x1b\n" +
 	"\x19_experience_to_next_levelB\x12\n" +
-	"\x10_ranked_position2\xe4\x02\n" +
-	"\x0fUserDataService\x12Z\n" +
+	"\x10_ranked_position\"^\n" +
+	"\x10MatchParticipant\x12\x1d\n" +
+	"\n" +
+	"account_id\x18\x01 \x01(\tR\taccountId\x12\x17\n" +
+	"\ateam_id\x18\x02 \x01(\x05R\x06teamId\x12\x12\n" +
+	"\x04rank\x18\x03 \x01(\x05R\x04rank\"\xec\x02\n" +
+	"\x12MatchResultRequest\x12#\n" +
+	"\rcompletion_id\x18\x01 \x01(\tR\fcompletionId\x12\x1f\n" +
+	"\vinstance_id\x18\x02 \x01(\tR\n" +
+	"instanceId\x12\x17\n" +
+	"\aroom_id\x18\x03 \x01(\tR\x06roomId\x12\x1b\n" +
+	"\troom_type\x18\x04 \x01(\tR\broomType\x12\x1b\n" +
+	"\tgame_mode\x18\x05 \x01(\tR\bgameMode\x127\n" +
+	"\x18completed_at_unix_millis\x18\x06 \x01(\x03R\x15completedAtUnixMillis\x12$\n" +
+	"\x0ewinner_team_id\x18\a \x01(\x05R\fwinnerTeamId\x12'\n" +
+	"\x0fsettlement_json\x18\b \x01(\tR\x0esettlementJson\x125\n" +
+	"\aplayers\x18\t \x03(\v2\x1b.user_info.MatchParticipantR\aplayers\":\n" +
+	"\x13MatchResultResponse\x12#\n" +
+	"\rcompletion_id\x18\x01 \x01(\tR\fcompletionId2\xba\x03\n" +
+	"\x0fUserDataService\x12T\n" +
+	"\x11RecordMatchResult\x12\x1d.user_info.MatchResultRequest\x1a\x1e.user_info.MatchResultResponse\"\x00\x12Z\n" +
 	"\x11GetPlayerProgress\x12 .user_info.PlayerProgressRequest\x1a!.user_info.PlayerProgressResponse\"\x00\x12L\n" +
 	"\x0fResolvePlayerId\x12\x1a.user_info.PlayerIdRequest\x1a\x1b.user_info.PlayerIdResponse\"\x00\x12]\n" +
 	"\x10UserRegistration\x12\".user_info.UserRegistrationRequest\x1a#.user_info.UserRegistrationResponse\"\x00\x12H\n" +
@@ -601,7 +832,7 @@ func file_proto_user_info_login_proto_rawDescGZIP() []byte {
 	return file_proto_user_info_login_proto_rawDescData
 }
 
-var file_proto_user_info_login_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
+var file_proto_user_info_login_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
 var file_proto_user_info_login_proto_goTypes = []any{
 	(*UserRegistrationRequest)(nil),  // 0: user_info.UserRegistrationRequest
 	(*UserRegistrationResponse)(nil), // 1: user_info.UserRegistrationResponse
@@ -611,21 +842,27 @@ var file_proto_user_info_login_proto_goTypes = []any{
 	(*PlayerIdResponse)(nil),         // 5: user_info.PlayerIdResponse
 	(*PlayerProgressRequest)(nil),    // 6: user_info.PlayerProgressRequest
 	(*PlayerProgressResponse)(nil),   // 7: user_info.PlayerProgressResponse
+	(*MatchParticipant)(nil),         // 8: user_info.MatchParticipant
+	(*MatchResultRequest)(nil),       // 9: user_info.MatchResultRequest
+	(*MatchResultResponse)(nil),      // 10: user_info.MatchResultResponse
 }
 var file_proto_user_info_login_proto_depIdxs = []int32{
-	6, // 0: user_info.UserDataService.GetPlayerProgress:input_type -> user_info.PlayerProgressRequest
-	4, // 1: user_info.UserDataService.ResolvePlayerId:input_type -> user_info.PlayerIdRequest
-	0, // 2: user_info.UserDataService.UserRegistration:input_type -> user_info.UserRegistrationRequest
-	2, // 3: user_info.UserDataService.UserLogin:input_type -> user_info.UserLoginRequest
-	7, // 4: user_info.UserDataService.GetPlayerProgress:output_type -> user_info.PlayerProgressResponse
-	5, // 5: user_info.UserDataService.ResolvePlayerId:output_type -> user_info.PlayerIdResponse
-	1, // 6: user_info.UserDataService.UserRegistration:output_type -> user_info.UserRegistrationResponse
-	3, // 7: user_info.UserDataService.UserLogin:output_type -> user_info.UserLoginResponse
-	4, // [4:8] is the sub-list for method output_type
-	0, // [0:4] is the sub-list for method input_type
-	0, // [0:0] is the sub-list for extension type_name
-	0, // [0:0] is the sub-list for extension extendee
-	0, // [0:0] is the sub-list for field type_name
+	8,  // 0: user_info.MatchResultRequest.players:type_name -> user_info.MatchParticipant
+	9,  // 1: user_info.UserDataService.RecordMatchResult:input_type -> user_info.MatchResultRequest
+	6,  // 2: user_info.UserDataService.GetPlayerProgress:input_type -> user_info.PlayerProgressRequest
+	4,  // 3: user_info.UserDataService.ResolvePlayerId:input_type -> user_info.PlayerIdRequest
+	0,  // 4: user_info.UserDataService.UserRegistration:input_type -> user_info.UserRegistrationRequest
+	2,  // 5: user_info.UserDataService.UserLogin:input_type -> user_info.UserLoginRequest
+	10, // 6: user_info.UserDataService.RecordMatchResult:output_type -> user_info.MatchResultResponse
+	7,  // 7: user_info.UserDataService.GetPlayerProgress:output_type -> user_info.PlayerProgressResponse
+	5,  // 8: user_info.UserDataService.ResolvePlayerId:output_type -> user_info.PlayerIdResponse
+	1,  // 9: user_info.UserDataService.UserRegistration:output_type -> user_info.UserRegistrationResponse
+	3,  // 10: user_info.UserDataService.UserLogin:output_type -> user_info.UserLoginResponse
+	6,  // [6:11] is the sub-list for method output_type
+	1,  // [1:6] is the sub-list for method input_type
+	1,  // [1:1] is the sub-list for extension type_name
+	1,  // [1:1] is the sub-list for extension extendee
+	0,  // [0:1] is the sub-list for field type_name
 }
 
 func init() { file_proto_user_info_login_proto_init() }
@@ -644,7 +881,7 @@ func file_proto_user_info_login_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_user_info_login_proto_rawDesc), len(file_proto_user_info_login_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   8,
+			NumMessages:   11,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

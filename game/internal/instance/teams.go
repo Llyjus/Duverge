@@ -8,6 +8,12 @@ import (
 	"game/internal/tile"
 )
 
+func (i *GameInstance) RoomType() string {
+	i.mu.RLock()
+	defer i.mu.RUnlock()
+	return i.private.RoomType
+}
+
 func (i *GameInstance) MatchesLineup(mode string, users []string) bool {
 	l, err := team.New(mode, users)
 	i.mu.RLock()

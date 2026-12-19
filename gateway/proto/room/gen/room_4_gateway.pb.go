@@ -720,6 +720,7 @@ type StartGameResponse struct {
 	GameMode       string                 `protobuf:"bytes,3,opt,name=game_mode,json=gameMode,proto3" json:"game_mode,omitempty"`
 	UserIds        []string               `protobuf:"bytes,4,rep,name=user_ids,json=userIds,proto3" json:"user_ids,omitempty"` // Frozen at start, grouped by team for duo.
 	Searching      bool                   `protobuf:"varint,5,opt,name=searching,proto3" json:"searching,omitempty"`
+	RoomType       string                 `protobuf:"bytes,6,opt,name=room_type,json=roomType,proto3" json:"room_type,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -787,6 +788,13 @@ func (x *StartGameResponse) GetSearching() bool {
 		return x.Searching
 	}
 	return false
+}
+
+func (x *StartGameResponse) GetRoomType() string {
+	if x != nil {
+		return x.RoomType
+	}
+	return ""
 }
 
 type EndGameRequest struct {
@@ -1313,13 +1321,14 @@ const file_proto_room_room_4_gateway_proto_rawDesc = "" +
 	"\auser_id\x18\x02 \x01(\tR\x06userId\x12\x1d\n" +
 	"\n" +
 	"message_id\x18\x03 \x01(\tR\tmessageId\x12\x1b\n" +
-	"\tgame_mode\x18\x04 \x01(\tR\bgameMode\"\xab\x01\n" +
+	"\tgame_mode\x18\x04 \x01(\tR\bgameMode\"\xc8\x01\n" +
 	"\x11StartGameResponse\x12\x16\n" +
 	"\x06result\x18\x01 \x01(\bR\x06result\x12(\n" +
 	"\x10game_instance_id\x18\x02 \x01(\tR\x0egameInstanceId\x12\x1b\n" +
 	"\tgame_mode\x18\x03 \x01(\tR\bgameMode\x12\x19\n" +
 	"\buser_ids\x18\x04 \x03(\tR\auserIds\x12\x1c\n" +
-	"\tsearching\x18\x05 \x01(\bR\tsearching\"\xab\x01\n" +
+	"\tsearching\x18\x05 \x01(\bR\tsearching\x12\x1b\n" +
+	"\troom_type\x18\x06 \x01(\tR\broomType\"\xab\x01\n" +
 	"\x0eEndGameRequest\x12\x17\n" +
 	"\aroom_id\x18\x01 \x01(\tR\x06roomId\x12\x1d\n" +
 	"\n" +

@@ -14,6 +14,7 @@ import (
 )
 
 type StartResult struct {
+	RoomType       string   `json:"room_type,omitempty"`
 	Searching      bool     `json:"searching,omitempty"`
 	Result         bool     `json:"result"`
 	GameInstanceID string   `json:"game_instance_id"`
@@ -82,7 +83,7 @@ func StartGameWithMode(client *redis.Client, roomID, userId, instanceID, mode st
 			return fmt.Errorf("%w: not all users are prepared", ErrInvalidRoster)
 		}
 
-		result := StartResult{Result: true, RoomID: roomID, HostID: userId, GameInstanceID: instanceID, RequestedMode: mode, GameMode: mode}
+		result := StartResult{RoomType: room.Kind, Result: true, RoomID: roomID, HostID: userId, GameInstanceID: instanceID, RequestedMode: mode, GameMode: mode}
 		if room.Kind != "" && room.Kind != entity.Custom {
 			return search(ctx, tx, room, result, messageKey)
 		}

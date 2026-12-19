@@ -118,6 +118,7 @@ message GameControl {
   string reason = 3;
   string room_id = 4; // Required for START and compensating STOP.
   string game_mode = 5;
+  string room_type = 7;
   repeated string user_ids = 6; // Room join order. Duo pairs seats 0-1 and 2-3.
 }
 
@@ -201,6 +202,7 @@ message GameCompleted {
   string instance_id = 2;
   string room_id = 3;
   int64 completed_at_unix_millis = 4;
+  bytes settlement = 5;
 }
 
 message GameCompletionAck {

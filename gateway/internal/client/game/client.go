@@ -27,13 +27,14 @@ type RoomEndGame interface {
 }
 
 type Client struct {
-	conn        *grpc.ClientConn
-	gatewayID   string
-	rooms       RoomEndGame
-	logger      *slog.Logger
-	closeOnce   sync.Once
-	commands    chan command
-	OnBroadcast func(*gamev1.Broadcast) // Set before Run. Must not block.
+	conn              *grpc.ClientConn
+	gatewayID         string
+	rooms             RoomEndGame
+	logger            *slog.Logger
+	closeOnce         sync.Once
+	commands          chan command
+	RecordMatchResult func(context.Context, *gamev1.GameCompleted) error
+	OnBroadcast       func(*gamev1.Broadcast) // Set before Run. Must not block.
 }
 
 func NewClient(address, gatewayID string, rooms RoomEndGame, logger *slog.Logger) (*Client, error) {
@@ -185,6 +186,24 @@ func (c *Client) handleCompletion(ctx context.Context, stream gamev1.GameService
 	}
 	rpcCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
+	// Persist first. A room cleanup retry can replay the same immutable completion.
+	if len(completed.GetSettlement()) > 0 {
+		var saveErr error
+		if c.RecordMatchResult == nil {
+			saveErr = status.Error(codes.Unavailable, "result recorder unavailable")
+		} else {
+			saveErr = c.RecordMatchResult(rpcCtx, completed)
+		}
+		if saveErr != nil {
+			ack.Retryable = true
+			ack.ErrorCode = errorCode(saveErr)
+			ack.ErrorMessage = "match result not recorded"
+			if sendErr := stream.Send(c.acknowledgement(ack)); sendErr != nil {
+				return errors.Join(saveErr, sendErr)
+			}
+			return saveErr
+		}
+	}
 	response, err := c.rooms.EndGame(rpcCtx, request)
 	if err != nil {
 		ack.Retryable = status.Code(err) == codes.Unavailable
@@ -290,7 +309,7 @@ func (c *Client) StartRoomInstance(parent context.Context, room string, start *r
 	id := start.GetGameInstanceId()
 	ctx, cancel := context.WithTimeout(parent, 3*time.Second)
 	defer cancel()
-	res, err := c.control(ctx, &gamev1.GameControl{InstanceId: id, RoomId: room, Action: gamev1.ControlAction_CONTROL_ACTION_START, GameMode: start.GetGameMode(), UserIds: start.GetUserIds()})
+	res, err := c.control(ctx, &gamev1.GameControl{InstanceId: id, RoomId: room, Action: gamev1.ControlAction_CONTROL_ACTION_START, RoomType: start.GetRoomType(), GameMode: start.GetGameMode(), UserIds: start.GetUserIds()})
 	if err == nil && res.State == gamev1.InstanceState_INSTANCE_STATE_RUNNING {
 		return nil
 	}

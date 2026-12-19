@@ -33,6 +33,7 @@ type privateState struct {
 	Watching        map[string]string
 	Eliminations    []Elimination
 	Lineup          team.Lineup
+	RoomType        string `json:",omitempty"`
 	Linked          [2]bool
 	Controls        map[int]siteControl
 	CollisionWindow time.Duration

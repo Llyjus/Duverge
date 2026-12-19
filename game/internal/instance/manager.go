@@ -53,6 +53,15 @@ func (m *Manager) CreateInstanceForRoom(id, roomID string) (*GameInstance, error
 	return m.CreateMatch(id, roomID, "", nil)
 }
 func (m *Manager) CreateMatch(id, roomID, mode string, users []string) (*GameInstance, error) {
+	return m.CreateRoomMatch(id, roomID, "", mode, users)
+}
+
+func (m *Manager) CreateRoomMatch(id, roomID, kind, mode string, users []string) (*GameInstance, error) {
+	switch kind {
+	case "", "custom", "match", "league", "ranked":
+	default:
+		return nil, fmt.Errorf("unknown room type %q", kind)
+	}
 	lineup, e := team.New(mode, users)
 	if e != nil {
 		return nil, e
@@ -78,6 +87,7 @@ func (m *Manager) CreateMatch(id, roomID, mode string, users []string) (*GameIns
 		_ = instance.Stop()
 		return nil, fmt.Errorf("%w: %s", ErrInstanceExists, id)
 	}
+	instance.private.RoomType = kind
 	instance.private.Rules = m.rules
 	instance.initSchedule(m.handler)
 	if err := instance.seedLineup(lineup); err != nil {

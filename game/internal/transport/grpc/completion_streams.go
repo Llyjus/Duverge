@@ -127,6 +127,7 @@ func (h *CompletionStreams) NotifyGameCompleted(ctx context.Context, completion 
 			InstanceId:            completion.InstanceID,
 			RoomId:                completion.RoomID,
 			CompletedAtUnixMillis: completion.CompletedAt.UnixMilli(),
+			Settlement:            []byte(completion.Settlement),
 		}},
 	}
 	if err := session.Send(message); err != nil {

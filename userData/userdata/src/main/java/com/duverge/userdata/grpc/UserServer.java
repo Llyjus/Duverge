@@ -7,6 +7,9 @@ import com.duverge.userdata.error.DuplicateMessageIdException;
 import com.duverge.userdata.error.MessageIdStateException;
 import com.duverge.userdata.error.MessageIdProcessingException;
 import com.duverge.userdata.error.PasswordHashUnavailableException;
+import com.duverge.userdata.service.MatchResultService;
+import com.example.userdata.grpc.MatchResultRequest;
+import com.example.userdata.grpc.MatchResultResponse;
 import com.duverge.userdata.service.PlayerProgressService;
 import com.duverge.userdata.service.UserService;
 import com.example.userdata.grpc.PlayerProgressRequest;
@@ -31,10 +34,40 @@ public class UserServer extends UserDataServiceGrpc.UserDataServiceImplBase {
 
     private final PlayerProgressService progressService;
 
-    public UserServer(UserService userService, MeterRegistry meterRegistry, PlayerProgressService progressService) {
+    private final MatchResultService matchResults;
+
+    public UserServer(UserService userService, MeterRegistry meterRegistry, PlayerProgressService progressService,
+            MatchResultService matchResults) {
+        this.matchResults = matchResults;
         this.progressService = progressService;
         this.userService = userService;
         this.meterRegistry = meterRegistry;
+    }
+
+    @Override
+    public void recordMatchResult(MatchResultRequest request, StreamObserver<MatchResultResponse> observer) {
+        try {
+            recordLatency("recordMatchResult", () -> {
+                var players = request.getPlayersList().stream()
+                        .map(p -> new MatchResultService.Participant(p.getAccountId(), p.getTeamId(), p.getRank()))
+                        .toList();
+                matchResults.record(request.getCompletionId(), request.getInstanceId(), request.getRoomId(),
+                        request.getRoomType(), request.getGameMode(), request.getCompletedAtUnixMillis(),
+                        request.getWinnerTeamId(), request.getSettlementJson(), players);
+                return true;
+            });
+        } catch (IllegalArgumentException e) {
+            observer.onError(Status.INVALID_ARGUMENT.withDescription("Invalid match result").asRuntimeException());
+            return;
+        } catch (MatchResultService.ConflictException e) {
+            observer.onError(Status.ALREADY_EXISTS.withDescription("Conflicting match result").asRuntimeException());
+            return;
+        } catch (DatabaseCapacityUnavailableException e) {
+            observer.onError(Status.RESOURCE_EXHAUSTED.withDescription("Database busy").asRuntimeException());
+            return;
+        }
+        observer.onNext(MatchResultResponse.newBuilder().setCompletionId(request.getCompletionId()).build());
+        observer.onCompleted();
     }
 
     @Override

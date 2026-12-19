@@ -43,10 +43,10 @@ func TestSearchAndReturn(t *testing.T) {
 				if e != nil {
 					t.Fatal(e)
 				}
-				if start.Searching != (j < len(tc.sizes)-1) || start.Searching != (start.GameInstanceId == "") {
+				if start.RoomType != tc.kind || start.Searching != (j < len(tc.sizes)-1) || start.Searching != (start.GameInstanceId == "") {
 					t.Fatal(start)
 				}
-				if again, e := rpc.StartGame(ctx, req); e != nil || again.GameInstanceId != start.GameInstanceId || again.Searching != start.Searching {
+				if again, e := rpc.StartGame(ctx, req); e != nil || again.RoomType != tc.kind || again.GameInstanceId != start.GameInstanceId || again.Searching != start.Searching {
 					t.Fatal(again, e)
 				}
 			}

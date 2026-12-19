@@ -34,6 +34,9 @@ func TestSettlementBeforeRoomAck(t *testing.T) {
 					if count != 2 {
 						t.Fatal("premature room reset")
 					}
+					if string(msg.GetGameCompleted().GetSettlement()) != string(raw) {
+						t.Fatal("completion lost settlement")
+					}
 					h.Acknowledge(stream, &pb.GameCompletionAck{CompletionId: result.ID, Handled: true, RoomUpdated: true})
 				}
 				return nil
@@ -63,6 +66,11 @@ func TestShortSoloControl(t *testing.T) {
 				t.Fatal(s)
 			}
 		}
+		c.RoomType = "ranked"
+		if h.control(c).State != instance.StateFailed {
+			t.Fatal("changed room type on retry")
+		}
+		c.RoomType = ""
 		c.UserIds[0], c.UserIds[1] = c.UserIds[1], c.UserIds[0]
 		if h.control(c).State != instance.StateFailed {
 			t.Fatal("changed seats on retry")

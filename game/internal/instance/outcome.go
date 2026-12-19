@@ -76,6 +76,7 @@ type Standing struct {
 	Score
 }
 type Settlement struct {
+	RoomType     string        `json:"room_type,omitempty"`
 	ID           string        `json:"completion_id"`
 	Mode         string        `json:"game_mode"`
 	Winner       int           `json:"winner_team_id"`
@@ -102,7 +103,7 @@ func (i *GameInstance) freeze(winner int) error {
 	p := &i.private
 	l := p.Lineup
 	now := time.UnixMilli(p.Eliminations[len(p.Eliminations)-1].At).UTC()
-	result := Settlement{ID: "game-completion:" + i.id, Mode: l.Mode, Winner: winner, Duration: max(0, now.Sub(i.createdAt).Milliseconds()), Eliminations: p.Eliminations}
+	result := Settlement{RoomType: p.RoomType, ID: "game-completion:" + i.id, Mode: l.Mode, Winner: winner, Duration: max(0, now.Sub(i.createdAt).Milliseconds()), Eliminations: p.Eliminations}
 	result.Players = make([]Standing, l.Len())
 	for j, u := range l.Users[:l.Len()] {
 		team := l.Team(u)

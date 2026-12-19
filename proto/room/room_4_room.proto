@@ -93,6 +93,7 @@ message StartGameResponse {
   string game_mode = 3;
   repeated string user_ids = 4; // Frozen at start, grouped by team for duo.
   bool searching = 5;
+  string room_type = 6;
 }
 
 message EndGameRequest {

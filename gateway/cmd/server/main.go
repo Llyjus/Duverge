@@ -110,6 +110,7 @@ func main() {
 			fmt.Println("Error creating Game stream client:", err)
 			return
 		}
+		gameStream.RecordMatchResult = userDataClient.RecordMatchResult
 		tcpgame.Bind(manager, redisClient, gameStream)
 		gameContext, stopGame := context.WithCancel(context.Background())
 		cancelGame = stopGame

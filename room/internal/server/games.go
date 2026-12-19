@@ -41,7 +41,7 @@ func (s *RoomServer) StartGame(ctx context.Context, req *pb.StartGameRequest) (*
 	if cached.RequestedMode != req.GetGameMode() || (cached.RoomID != "" && (cached.RoomID != req.GetRoomId() || cached.HostID != req.GetUserId())) {
 		return nil, status.Error(codes.InvalidArgument, "start request differs from the original")
 	}
-	return &pb.StartGameResponse{Result: cached.Result, Searching: cached.Searching, GameInstanceId: cached.GameInstanceID, GameMode: cached.GameMode, UserIds: cached.UserIDs}, nil
+	return &pb.StartGameResponse{RoomType: cached.RoomType, Result: cached.Result, Searching: cached.Searching, GameInstanceId: cached.GameInstanceID, GameMode: cached.GameMode, UserIds: cached.UserIDs}, nil
 }
 
 func (s *RoomServer) EndGame(ctx context.Context, req *pb.EndGameRequest) (*pb.EndGameResponse, error) {
