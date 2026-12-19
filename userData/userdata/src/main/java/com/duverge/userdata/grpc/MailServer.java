@@ -10,6 +10,7 @@ import com.example.userdata.grpc.Inbox;
 import com.example.userdata.grpc.Letter;
 import com.example.userdata.grpc.MailChange;
 import com.example.userdata.grpc.MailPage;
+import com.example.userdata.grpc.MailReward;
 import com.example.userdata.grpc.MailSelection;
 import com.example.userdata.grpc.MailServiceGrpc;
 
@@ -41,6 +42,22 @@ public class MailServer extends MailServiceGrpc.MailServiceImplBase {
     public void readMail(MailSelection request, StreamObserver<MailChange> observer) {
         respond(observer, () -> MailChange.newBuilder().setPlayerId(request.getPlayerId())
                 .setChanged(mail.markRead(request.getPlayerId(), request.getMailIdsList(), request.getAll())).build());
+    }
+
+    @Override
+    public void claimMail(MailSelection request, StreamObserver<MailReward> observer) {
+        respond(observer, () -> {
+            var result = mail.claim(request.getPlayerId(), request.getMailIdsList(), request.getAll());
+            return MailReward.newBuilder().setPlayerId(request.getPlayerId()).addAllMailIds(result.mailIds())
+                    .setGold(result.gold()).setOre(result.ore()).setBalanceGold(result.balanceGold())
+                    .setBalanceOre(result.balanceOre()).build();
+        });
+    }
+
+    @Override
+    public void deleteRead(MailSelection request, StreamObserver<MailChange> observer) {
+        respond(observer, () -> MailChange.newBuilder().setPlayerId(request.getPlayerId())
+                .setChanged(mail.deleteRead(request.getPlayerId(), request.getMailIdsList(), request.getAll())).build());
     }
 
     private static <T> void respond(StreamObserver<T> observer, Supplier<T> action) {

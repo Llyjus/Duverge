@@ -361,6 +361,90 @@ func (x *Letter) GetOre() int64 {
 	return 0
 }
 
+type MailReward struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	PlayerId      string                 `protobuf:"bytes,1,opt,name=player_id,json=playerId,proto3" json:"player_id,omitempty"`
+	MailIds       []string               `protobuf:"bytes,2,rep,name=mail_ids,json=mailIds,proto3" json:"mail_ids,omitempty"`
+	Gold          int64                  `protobuf:"varint,3,opt,name=gold,proto3" json:"gold,omitempty"`
+	Ore           int64                  `protobuf:"varint,4,opt,name=ore,proto3" json:"ore,omitempty"`
+	BalanceGold   int64                  `protobuf:"varint,5,opt,name=balance_gold,json=balanceGold,proto3" json:"balance_gold,omitempty"`
+	BalanceOre    int64                  `protobuf:"varint,6,opt,name=balance_ore,json=balanceOre,proto3" json:"balance_ore,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MailReward) Reset() {
+	*x = MailReward{}
+	mi := &file_proto_user_info_mail_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MailReward) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MailReward) ProtoMessage() {}
+
+func (x *MailReward) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_user_info_mail_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MailReward.ProtoReflect.Descriptor instead.
+func (*MailReward) Descriptor() ([]byte, []int) {
+	return file_proto_user_info_mail_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *MailReward) GetPlayerId() string {
+	if x != nil {
+		return x.PlayerId
+	}
+	return ""
+}
+
+func (x *MailReward) GetMailIds() []string {
+	if x != nil {
+		return x.MailIds
+	}
+	return nil
+}
+
+func (x *MailReward) GetGold() int64 {
+	if x != nil {
+		return x.Gold
+	}
+	return 0
+}
+
+func (x *MailReward) GetOre() int64 {
+	if x != nil {
+		return x.Ore
+	}
+	return 0
+}
+
+func (x *MailReward) GetBalanceGold() int64 {
+	if x != nil {
+		return x.BalanceGold
+	}
+	return 0
+}
+
+func (x *MailReward) GetBalanceOre() int64 {
+	if x != nil {
+		return x.BalanceOre
+	}
+	return 0
+}
+
 var File_proto_user_info_mail_proto protoreflect.FileDescriptor
 
 const file_proto_user_info_mail_proto_rawDesc = "" +
@@ -393,9 +477,21 @@ const file_proto_user_info_mail_proto_rawDesc = "" +
 	"\x04read\x18\x06 \x01(\bR\x04read\x12\x18\n" +
 	"\aclaimed\x18\a \x01(\bR\aclaimed\x12\x12\n" +
 	"\x04gold\x18\b \x01(\x03R\x04gold\x12\x10\n" +
-	"\x03ore\x18\t \x01(\x03R\x03ore2\x81\x01\n" +
+	"\x03ore\x18\t \x01(\x03R\x03ore\"\xae\x01\n" +
+	"\n" +
+	"MailReward\x12\x1b\n" +
+	"\tplayer_id\x18\x01 \x01(\tR\bplayerId\x12\x19\n" +
+	"\bmail_ids\x18\x02 \x03(\tR\amailIds\x12\x12\n" +
+	"\x04gold\x18\x03 \x01(\x03R\x04gold\x12\x10\n" +
+	"\x03ore\x18\x04 \x01(\x03R\x03ore\x12!\n" +
+	"\fbalance_gold\x18\x05 \x01(\x03R\vbalanceGold\x12\x1f\n" +
+	"\vbalance_ore\x18\x06 \x01(\x03R\n" +
+	"balanceOre2\x82\x02\n" +
 	"\vMailService\x123\n" +
-	"\bListMail\x12\x13.user_info.MailPage\x1a\x10.user_info.Inbox\"\x00\x12=\n" +
+	"\bListMail\x12\x13.user_info.MailPage\x1a\x10.user_info.Inbox\"\x00\x12>\n" +
+	"\tClaimMail\x12\x18.user_info.MailSelection\x1a\x15.user_info.MailReward\"\x00\x12?\n" +
+	"\n" +
+	"DeleteRead\x12\x18.user_info.MailSelection\x1a\x15.user_info.MailChange\"\x00\x12=\n" +
 	"\bReadMail\x12\x18.user_info.MailSelection\x1a\x15.user_info.MailChange\"\x00B9\n" +
 	"\x19com.example.userdata.grpcP\x01Z\x1agateway/proto/userdata/genb\x06proto3"
 
@@ -411,22 +507,27 @@ func file_proto_user_info_mail_proto_rawDescGZIP() []byte {
 	return file_proto_user_info_mail_proto_rawDescData
 }
 
-var file_proto_user_info_mail_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
+var file_proto_user_info_mail_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
 var file_proto_user_info_mail_proto_goTypes = []any{
 	(*MailPage)(nil),      // 0: user_info.MailPage
 	(*MailSelection)(nil), // 1: user_info.MailSelection
 	(*MailChange)(nil),    // 2: user_info.MailChange
 	(*Inbox)(nil),         // 3: user_info.Inbox
 	(*Letter)(nil),        // 4: user_info.Letter
+	(*MailReward)(nil),    // 5: user_info.MailReward
 }
 var file_proto_user_info_mail_proto_depIdxs = []int32{
 	4, // 0: user_info.Inbox.letters:type_name -> user_info.Letter
 	0, // 1: user_info.MailService.ListMail:input_type -> user_info.MailPage
-	1, // 2: user_info.MailService.ReadMail:input_type -> user_info.MailSelection
-	3, // 3: user_info.MailService.ListMail:output_type -> user_info.Inbox
-	2, // 4: user_info.MailService.ReadMail:output_type -> user_info.MailChange
-	3, // [3:5] is the sub-list for method output_type
-	1, // [1:3] is the sub-list for method input_type
+	1, // 2: user_info.MailService.ClaimMail:input_type -> user_info.MailSelection
+	1, // 3: user_info.MailService.DeleteRead:input_type -> user_info.MailSelection
+	1, // 4: user_info.MailService.ReadMail:input_type -> user_info.MailSelection
+	3, // 5: user_info.MailService.ListMail:output_type -> user_info.Inbox
+	5, // 6: user_info.MailService.ClaimMail:output_type -> user_info.MailReward
+	2, // 7: user_info.MailService.DeleteRead:output_type -> user_info.MailChange
+	2, // 8: user_info.MailService.ReadMail:output_type -> user_info.MailChange
+	5, // [5:9] is the sub-list for method output_type
+	1, // [1:5] is the sub-list for method input_type
 	1, // [1:1] is the sub-list for extension type_name
 	1, // [1:1] is the sub-list for extension extendee
 	0, // [0:1] is the sub-list for field type_name
@@ -443,7 +544,7 @@ func file_proto_user_info_mail_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_user_info_mail_proto_rawDesc), len(file_proto_user_info_mail_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   5,
+			NumMessages:   6,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

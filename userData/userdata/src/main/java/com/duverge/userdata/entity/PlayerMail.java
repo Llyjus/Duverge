@@ -48,6 +48,9 @@ public class PlayerMail {
     private boolean claimed;
 
     @Column(nullable = false)
+    private boolean deleted;
+
+    @Column(nullable = false)
     private long gold;
 
     @Column(nullable = false)
@@ -71,6 +74,15 @@ public class PlayerMail {
     public boolean matches(String title, String sender, long sentAtUnix, String body, long gold, long ore) {
         return this.title.equals(title) && this.sender.equals(sender) && this.sentAtUnix == sentAtUnix
                 && this.body.equals(body) && this.gold == gold && this.ore == ore;
+    }
+
+    public boolean claimReward() {
+        if (deleted || claimed || (gold == 0 && ore == 0)) {
+            return false;
+        }
+        claimed = true;
+        read = true;
+        return true;
     }
 
     public String getMailId() { return mailId; }

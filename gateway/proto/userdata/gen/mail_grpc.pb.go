@@ -19,8 +19,10 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	MailService_ListMail_FullMethodName = "/user_info.MailService/ListMail"
-	MailService_ReadMail_FullMethodName = "/user_info.MailService/ReadMail"
+	MailService_ListMail_FullMethodName   = "/user_info.MailService/ListMail"
+	MailService_ClaimMail_FullMethodName  = "/user_info.MailService/ClaimMail"
+	MailService_DeleteRead_FullMethodName = "/user_info.MailService/DeleteRead"
+	MailService_ReadMail_FullMethodName   = "/user_info.MailService/ReadMail"
 )
 
 // MailServiceClient is the client API for MailService service.
@@ -28,6 +30,8 @@ const (
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 type MailServiceClient interface {
 	ListMail(ctx context.Context, in *MailPage, opts ...grpc.CallOption) (*Inbox, error)
+	ClaimMail(ctx context.Context, in *MailSelection, opts ...grpc.CallOption) (*MailReward, error)
+	DeleteRead(ctx context.Context, in *MailSelection, opts ...grpc.CallOption) (*MailChange, error)
 	ReadMail(ctx context.Context, in *MailSelection, opts ...grpc.CallOption) (*MailChange, error)
 }
 
@@ -49,6 +53,26 @@ func (c *mailServiceClient) ListMail(ctx context.Context, in *MailPage, opts ...
 	return out, nil
 }
 
+func (c *mailServiceClient) ClaimMail(ctx context.Context, in *MailSelection, opts ...grpc.CallOption) (*MailReward, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(MailReward)
+	err := c.cc.Invoke(ctx, MailService_ClaimMail_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *mailServiceClient) DeleteRead(ctx context.Context, in *MailSelection, opts ...grpc.CallOption) (*MailChange, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(MailChange)
+	err := c.cc.Invoke(ctx, MailService_DeleteRead_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *mailServiceClient) ReadMail(ctx context.Context, in *MailSelection, opts ...grpc.CallOption) (*MailChange, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(MailChange)
@@ -64,6 +88,8 @@ func (c *mailServiceClient) ReadMail(ctx context.Context, in *MailSelection, opt
 // for forward compatibility.
 type MailServiceServer interface {
 	ListMail(context.Context, *MailPage) (*Inbox, error)
+	ClaimMail(context.Context, *MailSelection) (*MailReward, error)
+	DeleteRead(context.Context, *MailSelection) (*MailChange, error)
 	ReadMail(context.Context, *MailSelection) (*MailChange, error)
 	mustEmbedUnimplementedMailServiceServer()
 }
@@ -77,6 +103,12 @@ type UnimplementedMailServiceServer struct{}
 
 func (UnimplementedMailServiceServer) ListMail(context.Context, *MailPage) (*Inbox, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListMail not implemented")
+}
+func (UnimplementedMailServiceServer) ClaimMail(context.Context, *MailSelection) (*MailReward, error) {
+	return nil, status.Error(codes.Unimplemented, "method ClaimMail not implemented")
+}
+func (UnimplementedMailServiceServer) DeleteRead(context.Context, *MailSelection) (*MailChange, error) {
+	return nil, status.Error(codes.Unimplemented, "method DeleteRead not implemented")
 }
 func (UnimplementedMailServiceServer) ReadMail(context.Context, *MailSelection) (*MailChange, error) {
 	return nil, status.Error(codes.Unimplemented, "method ReadMail not implemented")
@@ -120,6 +152,42 @@ func _MailService_ListMail_Handler(srv interface{}, ctx context.Context, dec fun
 	return interceptor(ctx, in, info, handler)
 }
 
+func _MailService_ClaimMail_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(MailSelection)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MailServiceServer).ClaimMail(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MailService_ClaimMail_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MailServiceServer).ClaimMail(ctx, req.(*MailSelection))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MailService_DeleteRead_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(MailSelection)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MailServiceServer).DeleteRead(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MailService_DeleteRead_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MailServiceServer).DeleteRead(ctx, req.(*MailSelection))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _MailService_ReadMail_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(MailSelection)
 	if err := dec(in); err != nil {
@@ -148,6 +216,14 @@ var MailService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListMail",
 			Handler:    _MailService_ListMail_Handler,
+		},
+		{
+			MethodName: "ClaimMail",
+			Handler:    _MailService_ClaimMail_Handler,
+		},
+		{
+			MethodName: "DeleteRead",
+			Handler:    _MailService_DeleteRead_Handler,
 		},
 		{
 			MethodName: "ReadMail",

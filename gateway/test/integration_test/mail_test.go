@@ -95,4 +95,28 @@ func TestMailAuthenticatedActions(t *testing.T) {
 	if got := request("list", `{"unreadOnly":true}`, "", 200); !strings.Contains(got, `"items":[]`) {
 		t.Fatal(got)
 	}
+
+	before := mail.changes.Load()
+	for i := 0; i < 2; i++ {
+		got := request("claim", body, "claim-a", 200)
+		if !strings.Contains(got, `"balance":{"gold":30`) || !strings.Contains(got, `"mailIds":["a"]`) {
+			t.Fatal(got)
+		}
+	}
+	if mail.changes.Load() != before+1 {
+		t.Fatal("duplicate claim")
+	}
+	request("claim", `{"all":true,"gold":500}`, "", 400)
+	request("claim", `{"all":true}`, "", 200)
+	request("delete-read", `{"all":true}`, "", 200)
+	request("delete-read", "{}", "", 400)
+}
+
+func (s *mailBackend) ClaimMail(_ context.Context, r *pb.MailSelection) (*pb.MailReward, error) {
+	s.changes.Add(1)
+	return &pb.MailReward{PlayerId: r.PlayerId, MailIds: []string{"a"}, Gold: 15, BalanceGold: 30}, nil
+}
+
+func (s *mailBackend) DeleteRead(ctx context.Context, r *pb.MailSelection) (*pb.MailChange, error) {
+	return s.ReadMail(ctx, r)
 }

@@ -8,6 +8,8 @@ option java_package = "com.example.userdata.grpc";
 
 service MailService {
   rpc ListMail(MailPage) returns (Inbox) {}
+  rpc ClaimMail(MailSelection) returns (MailReward) {}
+  rpc DeleteRead(MailSelection) returns (MailChange) {}
   rpc ReadMail(MailSelection) returns (MailChange) {}
 }
 
@@ -44,4 +46,13 @@ message Letter {
   bool claimed = 7;
   int64 gold = 8;
   int64 ore = 9;
+}
+
+message MailReward {
+  string player_id = 1;
+  repeated string mail_ids = 2;
+  int64 gold = 3;
+  int64 ore = 4;
+  int64 balance_gold = 5;
+  int64 balance_ore = 6;
 }

@@ -93,7 +93,25 @@ func mailChange(users *userdata.Client, store *redisstore.HTTPStore, action stri
 			func() (string, error) { return store.GenerateMessageID(ctx) },
 			func(string) (core.Response, error) {
 				req := &gen.MailSelection{PlayerId: id, MailIds: in.IDs, All: in.All}
-				changed, err := users.ReadMail(ctx, req)
+				var changed int32
+				var err error
+				switch action {
+				case "claim":
+					var result *gen.MailReward
+					result, err = users.ClaimMail(ctx, req)
+					if err == nil {
+						return core.JSONResponse(http.StatusOK, map[string]any{
+							"mailIds": append([]string{}, result.MailIds...), "gold": result.Gold, "ore": result.Ore,
+							"balance": map[string]int64{"gold": result.BalanceGold, "ore": result.BalanceOre},
+						}), nil
+					}
+				case "delete-read":
+					changed, err = users.DeleteRead(ctx, req)
+				case "read":
+					changed, err = users.ReadMail(ctx, req)
+				default:
+					return core.Response{Status: http.StatusNotFound}, nil
+				}
 				if status.Code(err) == codes.InvalidArgument {
 					return core.JSONResponse(http.StatusBadRequest, map[string]bool{"success": false}), nil
 				}

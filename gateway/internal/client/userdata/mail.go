@@ -35,3 +35,25 @@ func (c *Client) ReadMail(ctx context.Context, req *gen.MailSelection) (int32, e
 	}
 	return res.Changed, nil
 }
+
+func (c *Client) DeleteRead(ctx context.Context, req *gen.MailSelection) (int32, error) {
+	res, err := gen.NewMailServiceClient(c.conn).DeleteRead(ctx, req)
+	if err != nil {
+		return 0, err
+	}
+	if res.GetPlayerId() != req.PlayerId || res.Changed < 0 {
+		return 0, fmt.Errorf("invalid mail response")
+	}
+	return res.Changed, nil
+}
+
+func (c *Client) ClaimMail(ctx context.Context, req *gen.MailSelection) (*gen.MailReward, error) {
+	res, err := gen.NewMailServiceClient(c.conn).ClaimMail(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	if res.GetPlayerId() != req.PlayerId || res.Gold < 0 || res.Ore < 0 || res.BalanceGold < res.Gold || res.BalanceOre < res.Ore {
+		return nil, fmt.Errorf("invalid claim response")
+	}
+	return res, nil
+}

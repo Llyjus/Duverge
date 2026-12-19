@@ -1,5 +1,6 @@
 package com.duverge.userdata.service;
 
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 
@@ -17,14 +18,19 @@ public class MailService {
     public record Letter(String mailId, String title, String sender, long sentAtUnix, String body,
             boolean read, boolean claimed, long gold, long ore) { }
 
+    public record Claim(List<String> mailIds, long gold, long ore, long balanceGold, long balanceOre) { }
+
+    private final WalletService wallets;
     private final MailRepository mail;
     private final UserRepository users;
     private final LimitedDatabaseExecutor database;
     private final TransactionTemplate transactions;
 
-    public MailService(MailRepository mail, UserRepository users, LimitedDatabaseExecutor database,
+    public MailService(MailRepository mail, UserRepository users, WalletService wallets,
+            LimitedDatabaseExecutor database,
             PlatformTransactionManager transactionManager) {
         this.mail = mail;
+        this.wallets = wallets;
         this.users = users;
         this.database = database;
         this.transactions = new TransactionTemplate(transactionManager);
@@ -47,22 +53,66 @@ public class MailService {
     }
 
     public int markRead(String playerId, List<String> mailIds, boolean all) {
+        validateSelection(playerId, mailIds, all);
+        return database.execute(() -> transactions.execute(status -> {
+            Long owner = lockOwner(playerId);
+            if (all) {
+                return mail.markAllRead(owner);
+            }
+            lockSelected(owner, mailIds);
+            return mail.markSelectedRead(owner, mailIds);
+        }));
+    }
+
+    public Claim claim(String playerId, List<String> mailIds, boolean all) {
+        validateSelection(playerId, mailIds, all);
+        return database.execute(() -> transactions.execute(status -> {
+            Long owner = lockOwner(playerId);
+            var rows = all ? mail.lockClaimable(owner) : lockSelected(owner, mailIds);
+            var claimed = new ArrayList<String>();
+            long gold = 0;
+            long ore = 0;
+            for (var row : rows) {
+                if (!row.claimReward()) {
+                    continue;
+                }
+                wallets.change(playerId, "mail:" + row.getMailId(), row.getGold(), row.getOre());
+                claimed.add(row.getMailId());
+                gold = Math.addExact(gold, row.getGold());
+                ore = Math.addExact(ore, row.getOre());
+            }
+            var balance = wallets.balance(playerId);
+            return new Claim(List.copyOf(claimed), gold, ore, balance.gold(), balance.ore());
+        }));
+    }
+
+    public int deleteRead(String playerId, List<String> mailIds, boolean all) {
+        validateSelection(playerId, mailIds, all);
+        return database.execute(() -> transactions.execute(status -> {
+            Long owner = lockOwner(playerId);
+            if (all) {
+                return mail.deleteAllRead(owner);
+            }
+            lockSelected(owner, mailIds);
+            return mail.deleteSelectedRead(owner, mailIds);
+        }));
+    }
+
+    private List<PlayerMail> lockSelected(Long owner, List<String> mailIds) {
+        var rows = mail.lockSelected(owner, mailIds);
+        if (rows.size() != mailIds.size()) {
+            throw new IllegalArgumentException("Unknown mail");
+        }
+        return rows;
+    }
+
+    private static void validateSelection(String playerId, List<String> mailIds, boolean all) {
         validatePlayer(playerId);
         if (mailIds == null || all != mailIds.isEmpty() || mailIds.size() > 100
                 || mailIds.stream().anyMatch(id -> id == null || id.isBlank() || id.length() > 36)
                 || new HashSet<>(mailIds).size() != mailIds.size()) {
             throw new IllegalArgumentException("Invalid mail selection");
         }
-        return database.execute(() -> transactions.execute(status -> {
-            Long owner = lockOwner(playerId);
-            if (all) {
-                return mail.markAllRead(owner);
-            }
-            if (mail.lockSelected(owner, mailIds).size() != mailIds.size()) {
-                throw new IllegalArgumentException("Unknown mail");
-            }
-            return mail.markSelectedRead(owner, mailIds);
-        }));
     }
 
     public String deliver(String playerId, String batchId, String title, String sender,

@@ -46,7 +46,9 @@ func NewHTTPRouter(userDataClient *userdata.Client,
 	RegisterRoute(mux, "/auth/logout", authhttp.NewLogoutHandler(refreshTokens, connections), policy)
 
 	RegisterRoute(mux, "/mail/list", middleware.JWT(tokens, mailList(userDataClient)), policy)
-	RegisterRoute(mux, "/mail/read", middleware.JWT(tokens, mailChange(userDataClient, sessions, "read")), policy)
+	for _, action := range []string{"read", "claim", "delete-read"} {
+		RegisterRoute(mux, "/mail/"+action, middleware.JWT(tokens, mailChange(userDataClient, sessions, action)), policy)
+	}
 	RegisterRoute(mux, "/inventory/list", middleware.JWT(tokens, inventoryList(userDataClient)), policy)
 	RegisterRoute(mux, "/wallet/balance", middleware.JWT(tokens, walletBalance(userDataClient)), policy)
 	RegisterRoute(mux, "/friends/presence", middleware.JWT(tokens, friendList(userDataClient, redisClient, "presence")), policy)
