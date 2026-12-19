@@ -57,7 +57,7 @@ func TestPhase6CTimeout(t *testing.T) {
 		_, e := i.AttackBase("g", "a", 1, data)
 		scoutOK(t, e)
 		scoutOK(t, fight6(i, "a", "deployBattle", 2))
-		time.Sleep(10 * time.Second)
+		time.Sleep(DefaultBattleWindow)
 		if _, e = i.BattleAction("g", "a", 3, "confirmBattle", []byte(`{"battle_id":"1"}`)); e == nil {
 			t.Fatal("late commit")
 		}

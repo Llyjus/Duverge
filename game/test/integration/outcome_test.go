@@ -82,7 +82,7 @@ func TestDuoTimeoutAndDelivery(t *testing.T) {
 		productionOK(t, e)
 		productionOK(t, order6(i, "b", 1, id, "deployBattle", "1"))
 		productionOK(t, order6(i, "b", 2, id, "confirmBattle"))
-		time.Sleep(11 * time.Second)
+		time.Sleep(instance.DefaultBattleWindow + time.Second)
 		synctest.Wait()
 		if calls != 2 || i.GetState() != instance.StateFinished || m.GetInstanceCount() != 0 {
 			t.Fatal(calls, i.GetState())

@@ -72,7 +72,7 @@ func TestPhase6BConcurrent(t *testing.T) {
 		if i.RecallProducer(w.OwnerID, p) == nil {
 			t.Fatal("defender unlocked")
 		}
-		time.Sleep(10 * time.Second)
+		time.Sleep(DefaultBattleWindow)
 		scoutOK(t, i.flushResources(time.Now()))
 		state, _, owner, until := i.controlAt(i.cell(p), time.Now())
 		if state != "unclaimed" || owner != "" || !until.IsZero() || i.reservedProducer(c.Worker) {
@@ -143,15 +143,15 @@ func TestPhase6BProtection(t *testing.T) {
 		_, e := i.ProductionAction("g", "b", 1, "contestResource", payload6(i, "b", p, 2))
 		scoutOK(t, e)
 		scoutOK(t, fight6(i, "a", "deployBattle", 1))
-		time.Sleep(10 * time.Second)
+		time.Sleep(DefaultBattleWindow)
 		scoutOK(t, i.flushResources(time.Now()))
 		n := i.cell(p)
 		state, _, u, d := i.controlAt(n, time.Now())
-		if state != "protected" || u != "a" || d.Sub(start) != 76*time.Second {
+		if state != "protected" || u != "a" || d.Sub(start) != 84*time.Second {
 			t.Fatal(state, u, d.Sub(start))
 		}
 		balance5(t, i, "a", economy.Food, 150)
-		time.Sleep(2 * time.Second)
+		time.Sleep(5 * time.Second)
 		scoutOK(t, i.flushResources(time.Now()))
 		balance5(t, i, "a", economy.Food, 150)
 		time.Sleep(8 * time.Second)

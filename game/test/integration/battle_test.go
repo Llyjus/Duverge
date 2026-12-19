@@ -6,6 +6,7 @@ import (
 	"game/internal/character"
 	"game/internal/economy"
 	"game/internal/instance"
+	"game/internal/player"
 	"game/internal/scheduler"
 	"game/internal/visibility"
 	"strings"
@@ -32,7 +33,7 @@ func TestPhase6AImmediate(t *testing.T) {
 		id, err := i.StartBattle("siege", "a", "b", 0)
 		productionOK(t, err)
 		task := i.GetTasksByOwner(scheduler.Battle, id)
-		if len(task) != 1 || task[0].Due.Sub(time.Now()) != 10*time.Second || i.CancelTask(task[0].ID) == nil {
+		if len(task) != 1 || task[0].Due.Sub(time.Now()) != 15*time.Second || i.CancelTask(task[0].ID) == nil {
 			t.Fatal(task)
 		}
 		if order6(i, "c", 1, id, "confirmBattle") == nil || order6(i, "a", 1, id, "deployBattle", "2") == nil {
@@ -112,7 +113,7 @@ func TestPhase6ARecruitAndTimeout(t *testing.T) {
 		productionOK(t, e)
 		productionOK(t, order6(i, "a", 2, id, "deployBattle", "4"))
 		productionOK(t, order6(i, "b", 1, id, "deployBattle", "1"))
-		time.Sleep(9 * time.Second)
+		time.Sleep(14 * time.Second)
 		synctest.Wait()
 		r, ok := i.BattleResult(id)
 		if !ok || r.Winner != "" || r.Losses != [2]int{1, 1} {
@@ -133,7 +134,7 @@ func TestPhase6AFamine(t *testing.T) {
 		productionOK(t, order6(i, "a", 1, id, "deployBattle", "1"))
 		productionOK(t, order6(i, "a", 2, id, "confirmBattle"))
 		productionOK(t, order6(i, "b", 1, id, "deployBattle", "1"))
-		time.Sleep(10 * time.Second)
+		time.Sleep(15 * time.Second)
 		synctest.Wait()
 		r, ok := i.BattleResult(id)
 		if !ok || r.Winner != "b" || r.Losses != [2]int{0, 1} {
@@ -212,4 +213,46 @@ func TestPhase6ASimultaneousConfirmations(t *testing.T) {
 	if r, ok := i.BattleResult(y); !ok || r.Power[0] != 4000 || r.Winner != "a" {
 		t.Fatal(r)
 	}
+}
+
+func TestParallelBattleElimination(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		i := gameplayMatch(t, "a", "b", "c")
+		_, err := i.AddCharacter("a", character.Military, 1)
+		productionOK(t, err)
+		scoutBase6C(t, i, "a", "b")
+		siege, err := i.StartBattle("siege", "a", "b", 0)
+		productionOK(t, err)
+		contest, err := i.StartBattle("contest", "c", "a", 0)
+		productionOK(t, err)
+		other, err := i.StartBattle("contest", "b", "c", 0)
+		productionOK(t, err)
+		productionOK(t, order6(i, "a", 1, siege, "deployBattle", "1"))
+		productionOK(t, order6(i, "b", 1, siege, "deployBattle", "1"))
+		if order6(i, "a", 2, contest, "deployBattle", "4", "1") == nil {
+			t.Fatal("attacker reused in defense")
+		}
+		productionOK(t, order6(i, "a", 2, contest, "deployBattle", "4"))
+		productionOK(t, order6(i, "c", 1, contest, "deployBattle", "1"))
+		time.Sleep(10 * time.Second)
+		synctest.Wait()
+		productionOK(t, i.TransitionPlayer("a", player.Eliminated))
+		for _, id := range []string{siege, contest} {
+			if len(i.GetTasksByOwner(scheduler.Battle, id)) != 0 {
+				t.Fatal("orphaned battle", id)
+			}
+		}
+		productionOK(t, order6(i, "b", 2, other, "deployBattle", "1"))
+		productionOK(t, order6(i, "c", 2, other, "deployBattle", "1"))
+		time.Sleep(5 * time.Second)
+		synctest.Wait()
+		for _, id := range []string{siege, contest} {
+			if _, ok := i.BattleResult(id); ok {
+				t.Fatal("cancelled battle settled", id)
+			}
+		}
+		if r, ok := i.BattleResult(other); !ok || r.Losses != [2]int{1, 1} {
+			t.Fatal("unrelated contest", r)
+		}
+	})
 }

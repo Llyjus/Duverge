@@ -7,6 +7,7 @@ import (
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -108,4 +109,23 @@ func TestPhase6ARejectInvalidLocks(t *testing.T) {
 	if i.restoreBattles(map[string]bool{}) == nil {
 		t.Fatal("missing deadline")
 	}
+}
+
+func TestBattleWindowOverride(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		i := eventMatch(t, "a", "b", "c")
+		defer i.Stop()
+		for _, tc := range []struct {
+			target       string
+			window, want time.Duration
+		}{{"b", 0, 15 * time.Second}, {"c", 3 * time.Second, 3 * time.Second}} {
+			id, err := i.StartBattle("contest", "a", tc.target, tc.window)
+			scoutOK(t, err)
+			want := time.Now().Add(tc.want)
+			task, ok := i.GetTask(battlePrefix + id)
+			if !ok || !task.Due.Equal(want) || !i.private.Battles.Active[id].Due.Equal(want) {
+				t.Fatalf("battle %s expected deadline %v, got %v", id, want, task.Due)
+			}
+		}
+	})
 }

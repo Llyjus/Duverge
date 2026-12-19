@@ -16,7 +16,7 @@ import (
 
 // Equal-time provision and water decisions precede the battle deadline.
 const battlePrefix = "game/window/"
-const DefaultBattleWindow = 10 * time.Second
+const DefaultBattleWindow = 15 * time.Second
 const battleHistory = 32
 
 type battleState struct {
