@@ -7,6 +7,7 @@ import (
 	"game/internal/scheduler"
 	"game/internal/trade"
 	"math"
+	"slices"
 	"strconv"
 	"time"
 )
@@ -76,6 +77,9 @@ func (i *GameInstance) credit(user string, b trade.Bundle, at time.Time) error {
 
 func (i *GameInstance) editMarket(user, kind string, a trade.Action, at time.Time) error {
 	m := &i.private.Market
+	if kind == "systemSell" {
+		return i.systemSell(user, a.Give, at)
+	}
 	if kind == "auctionCreate" || kind == "auctionBid" || kind == "auctionCancel" {
 		return i.editAuction(user, kind, a, at)
 	}
@@ -102,6 +106,15 @@ func (i *GameInstance) editMarket(user, kind string, a trade.Action, at time.Tim
 	if kind != "tradeAccept" {
 		return ErrInvalidState
 	}
+	if len(a.Give.Military) != o.Want.Count {
+		return ErrInvalidState
+	}
+	if err := i.transferUnits(user, o.Owner, a.Give.Military, "", at); err != nil {
+		return err
+	}
+	if err := i.transferUnits(o.Owner, user, o.Give.Military, a.ID, at); err != nil {
+		return err
+	}
 	if err := i.debit(user, o.Want); err != nil {
 		return err
 	}
@@ -116,6 +129,13 @@ func (i *GameInstance) editMarket(user, kind string, a trade.Action, at time.Tim
 }
 func (i *GameInstance) enqueueMarket(kind eventqueue.Kind, users []string, o trade.Offer) error {
 	m := &i.private.Market
+	if o.Give.Count != 0 || len(o.Want.Military) != 0 {
+		return ErrInvalidState
+	}
+	if _, err := i.checkUnits(o.Owner, o.Give.Military, ""); err != nil {
+		return err
+	}
+	o.Give.Military = slices.Clone(o.Give.Military)
 	if m.Serial == math.MaxUint64 {
 		return ErrInvalidState
 	}
@@ -136,8 +156,11 @@ func (i *GameInstance) enqueueMarket(kind eventqueue.Kind, users []string, o tra
 func (i *GameInstance) finishOffer(e eventqueue.Event, status string, at time.Time) {
 	m := &i.private.Market
 	m.Queue.Remove(e.ID)
+	o := m.Offers[e.ID]
 	delete(m.Offers, e.ID)
-	m.Record(e.Participants, trade.Result{ID: e.ID, Status: status, At: at.UnixMilli()})
+	for _, u := range e.Participants {
+		m.Record([]string{u}, trade.Result{ID: e.ID, Status: status, At: at.UnixMilli(), Price: o.Price, Won: o.Bidder == u && status == "sold"})
+	}
 }
 func (i *GameInstance) refundOffer(e eventqueue.Event, status string, at time.Time) error {
 	o := i.private.Market.Offers[e.ID]
@@ -231,6 +254,9 @@ func (i *GameInstance) restoreMarket(expected map[string]bool) error {
 		}
 		prev = n
 		o := m.Offers[e.ID]
+		if _, err := i.checkUnits(o.Owner, o.Give.Military, e.ID); err != nil || o.Give.Count != 0 || len(o.Want.Military) != 0 {
+			return ErrInvalidState
+		}
 		if o.Owner != e.Owner || !o.Give.Valid(false) || !o.Want.Valid(true) {
 			return ErrInvalidState
 		}

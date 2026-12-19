@@ -52,6 +52,7 @@ type State struct {
 	serial     uint64
 	roster     []character.Instance
 	attributes Attributes
+	imported   map[string]character.Instance
 }
 
 func (s State) OwnerID() string              { return s.owner }
@@ -72,10 +73,11 @@ type Snapshot struct {
 	Templates []character.Template
 	Serial    uint64
 	Roster    []character.Instance
+	Imported  map[string]character.Instance `json:",omitempty"`
 }
 
 func (s State) Snapshot() Snapshot {
-	return Snapshot{s.owner, s.status, s.hp, s.maxHP, s.defense, s.preset.Templates(), s.serial, s.Roster()}
+	return Snapshot{s.owner, s.status, s.hp, s.maxHP, s.defense, s.preset.Templates(), s.serial, s.Roster(), cloneImports(s.imported)}
 }
 
 func cloneRoster(roster []character.Instance) []character.Instance {

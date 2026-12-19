@@ -71,6 +71,9 @@ func (i *GameInstance) expireOffer(e eventqueue.Event, at time.Time) error {
 	if o.Bidder == "" {
 		return i.refundOffer(e, "unsold", at)
 	}
+	if err := i.transferUnits(o.Owner, o.Bidder, o.Give.Military, e.ID, at); err != nil {
+		return err
+	}
 	if err := i.credit(o.Owner, foodLot(o.Price), at); err != nil {
 		return err
 	}
@@ -81,7 +84,7 @@ func (i *GameInstance) expireOffer(e eventqueue.Event, at time.Time) error {
 	return nil
 }
 func (i *GameInstance) validateAuction(e eventqueue.Event, o trade.Offer) bool {
-	if !slices.Equal(e.Participants, i.auctionUsers()) || o.Target != "" || o.Give.Resources[0] != 0 || o.Want != (trade.Bundle{}) || e.StartedAt.IsZero() && i.private.Life[o.Owner].Shortages == 0 {
+	if !slices.Equal(e.Participants, i.auctionUsers()) || o.Target != "" || o.Give.Resources[0] != 0 || o.Want.Valid(false) || o.Want.Count != 0 || e.StartedAt.IsZero() && i.private.Life[o.Owner].Shortages == 0 {
 		return false
 	}
 	if o.Bidder == "" {

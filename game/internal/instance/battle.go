@@ -98,6 +98,9 @@ func (i *GameInstance) army(side battle.Side, except string) (character.Points, 
 	}
 	selected := make(map[string]bool, len(side.IDs))
 	for _, id := range side.IDs {
+		if i.offered(id) {
+			return 0, ErrInvalidState
+		}
 		selected[id] = true
 	}
 	for key, other := range i.private.Battles.Active {

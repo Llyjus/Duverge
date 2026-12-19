@@ -10,11 +10,13 @@ import (
 )
 
 type Bundle struct {
+	Military  []string          `json:"military,omitempty"`
+	Count     int               `json:"count,omitempty"`
 	Resources economy.Inventory `json:"resources"`
 }
 
 func (b Bundle) Valid(allowEmpty bool) bool {
-	return b.Resources.Valid() && (allowEmpty || b.Resources != (economy.Inventory{}))
+	return b.Resources.Valid() && b.Count >= 0 && (allowEmpty || len(b.Military) > 0 || b.Resources != (economy.Inventory{}))
 }
 
 type Action struct {
@@ -33,6 +35,8 @@ type Offer struct {
 	Give, Want    Bundle
 }
 type Result struct {
+	Price  int64  `json:"price,omitempty"`
+	Won    bool   `json:"won,omitempty"`
 	ID     string `json:"id"`
 	Status string `json:"status"`
 	At     int64  `json:"at_unix_ms"`

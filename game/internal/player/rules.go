@@ -8,7 +8,6 @@ import (
 	"math"
 	"slices"
 	"strconv"
-	"strings"
 	"unicode/utf8"
 )
 
@@ -36,6 +35,18 @@ func (s *State) replace(roster []character.Instance) error {
 	totals, err := power.Sum(roster)
 	if err != nil {
 		return err
+	}
+	if len(roster) < len(s.roster) && len(s.imported) > 0 {
+		var retained map[string]character.Instance
+		for _, c := range roster {
+			if src, ok := s.imported[c.ID]; ok {
+				if retained == nil {
+					retained = make(map[string]character.Instance)
+				}
+				retained[c.ID] = src
+			}
+		}
+		s.imported = retained
 	}
 	s.roster = roster
 	s.attributes = Attributes{population.Count(roster), totals}
@@ -98,14 +109,26 @@ func Restore(cp Snapshot) (State, error) {
 	}
 	s := State{owner: cp.OwnerID, status: cp.Status, hp: cp.BaseHP, maxHP: cp.MaxHP, defense: cp.Defense, preset: l, serial: cp.Serial}
 	seen := map[string]bool{}
+	sources := map[string]bool{}
 	for _, c := range cp.Roster {
-		n, err := strconv.ParseUint(strings.TrimPrefix(c.ID, s.owner+":"), 10, 64)
+		n, valid := instanceSerial(c)
 		t, ok := l.Lookup(c.Template.Profession, c.Template.Cost)
-		if !ok || !t.Equal(c.Template) || c.OwnerID != s.owner || err != nil || n == 0 || n > s.serial || idFor(s.owner, n) != c.ID || seen[c.ID] {
+		if src, imported := cp.Imported[c.ID]; imported {
+			if n <= 3 || !validSource(src, s.owner) || src.Modifier != 0 || sources[src.ID] {
+				return State{}, ErrInvalid
+			}
+			sources[src.ID] = true
+			t = src.Template
+		}
+		if !ok || !t.Equal(c.Template) || c.OwnerID != s.owner || !valid || n > s.serial || seen[c.ID] {
 			return State{}, ErrInvalid
 		}
 		seen[c.ID] = true
 	}
+	if len(sources) != len(cp.Imported) {
+		return State{}, ErrInvalid
+	}
+	s.imported = cloneImports(cp.Imported)
 	if err := s.replace(cloneRoster(cp.Roster)); err != nil {
 		return State{}, err
 	}
