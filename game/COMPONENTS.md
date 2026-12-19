@@ -321,3 +321,6 @@ HasContact 表示本局内的双向接触，IsTeammate 表示双打固定队伍�
 启用 private_updates 的连接在建立接触和重连后收到 contactUpdate。viewer_id、revision 和 contacts 构成本人的累计快照。以 user_id 去重，首次连接或重连可直接用快照初始化列表。每条记录包含 cause、discovered_by_me、teammate、at_unix_ms 和相对本人基地的 x、y，坐标可以为零。双方获知接触点，不会因此获得额外地块或资源视野。本人 privateStateUpdate 的 view 中有接触时同步 contacts，符合条件的观战者按照被观战者视角读取。
 
 checkpoint 恢复会检查成员、重复关系、位置和原因。旧版双打已共享视野的队友转换为 legacy 记录，省略时间和坐标，双方 discovered_by_me 均为 false，发现者未知。默认内存模式无需新增 Redis 写入。
+
+### 7C-0 经济事件队列
+使用统一入队顺序协调每人的等待顺序。运行中的事件不被抢占，等待中的拍卖先于定向交易，同类按入队顺序处理。所有参与者都轮到该事件后才开始计时。互不涉及的玩家可以并行交易。军事实例不进入该队列。
