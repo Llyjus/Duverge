@@ -6,6 +6,7 @@ import (
 	"game/internal/config"
 	"game/internal/player"
 	"game/internal/scheduler"
+	"game/internal/technology"
 	"game/internal/tile"
 	"game/internal/world"
 	"github.com/redis/go-redis/v9"
@@ -53,6 +54,7 @@ type CompletionNotifier interface {
 }
 
 type GameInstance struct {
+	techRules    technology.Providers
 	board        *world.Map
 	knowledge    map[string]personalMap
 	mineChanges  map[int]tile.Deposit

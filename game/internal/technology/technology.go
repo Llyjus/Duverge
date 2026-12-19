@@ -4,18 +4,25 @@ package technology
 import (
 	"errors"
 	"game/internal/economy"
+	"maps"
 	"slices"
 	"time"
 )
 
 type State struct {
-	Level   int       `json:"level"`
-	History []Upgrade `json:"history"`
+	Catalysts map[string]string `json:"catalysts,omitempty"`
+	Mutations []Mutation        `json:"mutations,omitempty"`
+	Level     int               `json:"level"`
+	History   []Upgrade         `json:"history"`
 }
 type Upgrade struct {
-	Level    int       `json:"level"`
-	Material string    `json:"material"`
-	At       time.Time `json:"at"`
+	CatalystID string    `json:"catalyst_id,omitempty"`
+	Source     string    `json:"catalyst_source,omitempty"`
+	Special    string    `json:"special_technology,omitempty"`
+	BaseEffect string    `json:"level_effect,omitempty"`
+	Level      int       `json:"level"`
+	Material   string    `json:"material"`
+	At         time.Time `json:"at"`
 }
 
 var ErrInvalid = errors.New("invalid technology upgrade")
@@ -33,6 +40,8 @@ var costs = [...]struct {
 
 func (s State) Clone() State {
 	s.History = slices.Clone(s.History)
+	s.Catalysts = maps.Clone(s.Catalysts)
+	s.Mutations = slices.Clone(s.Mutations)
 	return s
 }
 
@@ -50,7 +59,7 @@ func (s State) Valid() bool {
 		}
 		previous = u.At
 	}
-	return true
+	return validExtensions(s) && validMutations(s)
 }
 
 // Advance charges only the selected material and leaves both inputs untouched.
@@ -60,7 +69,7 @@ func (s State) Advance(stock economy.Inventory, level int, material string, at t
 	}
 	next := s.Clone()
 	next.Level = level
-	next.History = append(next.History, Upgrade{level, material, at})
+	next.History = append(next.History, Upgrade{Level: level, Material: material, At: at})
 	if !next.Valid() {
 		return s, stock, ErrInvalid
 	}
