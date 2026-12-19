@@ -18,7 +18,7 @@ func TestOpeningPointsAndFirstRecruit(t *testing.T) {
 		synctest.Wait()
 		w, _ := i.Wallet("a")
 		v, _ := i.ExplorationView("a")
-		if w.Resources[0] != 150 || w.Recruitment.Balance != 2 || w.Recruitment.Dedicated != (recruitment.Dedicated{Military: 1, Production: 1, Exploration: 1}) || !v.Paused {
+		if w.Resources[0] != 300 || w.Recruitment.Balance != 2 || w.Recruitment.Dedicated != (recruitment.Dedicated{Military: 1, Production: 1, Exploration: 1}) || !v.Paused {
 			t.Fatal(w, v)
 		}
 		if _, err := i.Recruit("g", "a", 1, []byte(`{"template_id":"exploration-4","quantity":1}`)); err == nil {
@@ -36,7 +36,7 @@ func TestOpeningPointsAndFirstRecruit(t *testing.T) {
 		time.Sleep(5 * time.Second)
 		synctest.Wait()
 		w, _ = i.Wallet("a")
-		if w.Resources[0] != 145 {
+		if w.Resources[0] != 295 {
 			t.Fatal("expected five seconds of upkeep", w)
 		}
 	})

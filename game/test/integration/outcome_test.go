@@ -34,7 +34,7 @@ func TestDecisiveSiege(t *testing.T) {
 				var result instance.Settlement
 				productionOK(t, json.Unmarshal([]byte(c.Settlement), &result))
 				p := result.Players
-				if result.Winner != 1 || p[0].Rank != 1 || p[0].Destroyed != 2 || p[0].Scouts == 0 || p[0].Lost != 2 || p[0].Loot[0] != 450 || len(result.Eliminations) != 3 {
+				if result.Winner != 1 || p[0].Rank != 1 || p[0].Destroyed != 2 || p[0].Scouts == 0 || p[0].Lost != 2 || p[0].Loot[0] != 900 || len(result.Eliminations) != 3 {
 					t.Fatal(result)
 				}
 				if mode == "duo" && (p[1].Rank != 1 || p[2].Rank != 2 || p[3].Rank != 2) || mode == "solo" && (result.WinnerID != "a" || p[1].Rank != 4 || p[2].Rank != 3 || p[3].Rank != 2) {

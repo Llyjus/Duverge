@@ -13,7 +13,7 @@ func TestSystemSaleRates(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		i := eventMatch(t, "a", "b")
 		defer i.Stop()
-		want := int64(150)
+		want := int64(300)
 		for j, rate := range []int64{5, 10, 100, 200, 400, 500} {
 			resource := economy.ID(j + 2)
 			scoutOK(t, i.ApplyResources("a", economy.Change{Resource: resource, Delta: 3}))
@@ -48,14 +48,14 @@ func TestSystemSaleAtomicMilitaryPopulation(t *testing.T) {
 			if sell(give) == nil {
 				t.Fatal("accepted invalid sale", give)
 			}
-			balance5(t, i, "a", economy.Food, 150)
+			balance5(t, i, "a", economy.Food, 300)
 			balance5(t, i, "a", economy.OriginOre, 1)
 			if p, _ := i.Gameplay("a"); p.Attributes().Population.Military != 2 {
 				t.Fatal("rejected sale changed roster")
 			}
 		}
 		scoutOK(t, sell(trade.Bundle{Resources: economy.Inventory{0, 1}, Military: []string{"1", "4"}}))
-		balance5(t, i, "a", economy.Food, 175)
+		balance5(t, i, "a", economy.Food, 325)
 		balance5(t, i, "a", economy.OriginOre, 0)
 		if p, _ := i.Gameplay("a"); p.Attributes().Population.Military != 0 {
 			t.Fatal("sold troops still counted")

@@ -233,7 +233,7 @@ def play(stack, recovery=False, memory_crash=False, recruitment=False):
                     view = data['state']['view']
                     if view['population']['military'] != 0:
                         continue
-                    check(view['resources']['food'] == 160, view)
+                    check(view['resources']['food'] == 310, view)
                 pending.remove(kind)
         print('PASS blocked pre-contact offers and non-famine auctions, military sale credited 10 food', flush=True)
         print('PASS four authenticated users, frozen teams, no early vision or spectating', flush=True)
@@ -485,7 +485,7 @@ def recruitment_cases(room, names, tokens, clients):
         check(until(index, lambda k, d: k == 'joinResponse')['accepted'], 'join')
         until(index, lambda k, d: latest[index] and survival[index])
         view = latest[index]
-        check(view['resources']['food'] == 150 and len(view['resources']) == 7, view)
+        check(view['resources']['food'] == 300 and len(view['resources']) == 7, view)
         check(not view['characters'] and not any(view['population'].values()), view)
         check(view['food_consumption']['amount'] == 0, view)
         account = view['recruitment']
@@ -623,7 +623,7 @@ def recruitment_cases(room, names, tokens, clients):
     if args.food_debt:
         debts = [0, 0]
         hungry = set()
-        end = time.monotonic() + 70
+        end = time.monotonic() + 120
         while time.monotonic() < end and (debts[1] < 30 or len(hungry) < 2):
             for conn in select.select(clients, [], [], 3)[0]:
                 idx = clients.index(conn)
@@ -795,7 +795,7 @@ if __name__ == '__main__':
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument('--queue', choices=['match','league','ranked'], help='exercise party matchmaking')
     modes.add_argument('--duo', action='store_true', help='verify four-player team admission')
-    modes.add_argument('--food-debt', action='store_true', help='observe private upkeep and arrears through six cycles')
+    modes.add_argument('--food-debt', action='store_true', help='observe private upkeep and arrears through eleven cycles')
     modes.add_argument('--resource-events', action='store_true', help='watch both clients through the first real fog reset')
     modes.add_argument('--production', action='store_true', help='exercise private worker assignments')
     modes.add_argument('--recruitment', action='store_true', help='exercise private views and timed recruitment')

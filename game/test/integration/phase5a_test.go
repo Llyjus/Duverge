@@ -37,7 +37,7 @@ func TestPhase5AWorkersAndInventory(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got, err := inventory.Get(economy.Food); err != nil || got != 225 {
+	if got, err := inventory.Get(economy.Food); err != nil || got != 375 {
 		t.Fatal(got, err)
 	}
 }

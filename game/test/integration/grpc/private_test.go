@@ -70,7 +70,7 @@ func TestPhase3BPrivateRouting(t *testing.T) {
 				t.Fatal("missing", user, topic, fragment)
 			}
 		}
-		check("a", "privateStateUpdate", `"food":150`)
+		check("a", "privateStateUpdate", `"food":300`)
 		check("b", "playerViewUpdate", `"view":{}`)
 		time.Sleep(30 * time.Second)
 		check("a", "privateStateUpdate", `"balance":3`)
@@ -83,7 +83,7 @@ func TestPhase3BPrivateRouting(t *testing.T) {
 		if err = match.Grant(g); err != nil {
 			t.Fatal(err)
 		}
-		check("b", "playerViewUpdate", `"food":150`)
+		check("b", "playerViewUpdate", `"food":300`)
 		time.Sleep(time.Second)
 		check("b", "playerViewUpdate", `"view":{}`)
 	})

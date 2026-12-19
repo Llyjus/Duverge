@@ -120,12 +120,12 @@ func TestPhase5BWaterAndDebt(t *testing.T) {
 		time.Sleep(180 * time.Second)
 		_, err := i.Reconnect("g", "a")
 		scoutOK(t, err)
-		food5b(t, i, "a", 0, 390)
+		food5b(t, i, "a", 0, 240)
 		s, _ := i.Survival("a")
 		if s.Shortages != survival.WaterShortage|survival.FoodShortage {
 			t.Fatal(s)
 		}
-		scoutOK(t, i.ApplyResources("a", economy.Change{Resource: economy.Food, Delta: 390}))
+		scoutOK(t, i.ApplyResources("a", economy.Change{Resource: economy.Food, Delta: 240}))
 		if s.Interrupted {
 			approachReward(t, i, "a", s.Source)
 			scoutOK(t, i.ScoutTile("a", s.Source))
@@ -174,16 +174,16 @@ func TestPhase5BZeroAndLateJoin(t *testing.T) {
 		_, err := i.Join("g", "r", "b")
 		staffFixture(t, i, "b")
 		scoutOK(t, err)
-		food5b(t, i, "a", 150, 0)
-		food5b(t, i, "b", 150, 0)
+		food5b(t, i, "a", 300, 0)
+		food5b(t, i, "b", 300, 0)
 		time.Sleep(9 * time.Second)
 		_, err = i.Join("g", "r", "b")
 		scoutOK(t, err)
-		food5b(t, i, "b", 150, 0)
+		food5b(t, i, "b", 300, 0)
 		time.Sleep(time.Second)
 		_, err = i.Reconnect("g", "b")
 		scoutOK(t, err)
-		food5b(t, i, "b", 120, 0)
+		food5b(t, i, "b", 270, 0)
 	})
 }
 func TestPhase5BRecovery(t *testing.T) {
@@ -194,7 +194,7 @@ func TestPhase5BRecovery(t *testing.T) {
 	i := eventMatch(t, "a")
 	defer i.Stop()
 	i.db = db
-	scoutOK(t, i.ApplyResources("a", economy.Change{Resource: economy.Food, Delta: -150}))
+	scoutOK(t, i.ApplyResources("a", economy.Change{Resource: economy.Food, Delta: -300}))
 	task, _ := i.GetTask(consumptionPrefix + "a")
 	saved := i.saved
 	cache.Set("game_match:i", "conflict")
@@ -246,7 +246,7 @@ func TestPhase5BManyMatches(t *testing.T) {
 			}
 			matches[n] = i
 		}
-		waitScout(70 * time.Second)
+		waitScout(120 * time.Second)
 		for _, i := range matches {
 			for _, u := range []string{"a", "b", "c", "d"} {
 				food5b(t, i, u, 0, 60)

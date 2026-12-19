@@ -165,7 +165,7 @@ func TestPhase3BViews(t *testing.T) {
 				t.Fatal(len(out))
 			}
 			d := <-out
-			if d.Viewer != "a" || d.Topic != "playerViewUpdate" || !strings.Contains(string(d.Payload), `"food":157`) {
+			if d.Viewer != "a" || d.Topic != "playerViewUpdate" || !strings.Contains(string(d.Payload), `"food":307`) {
 				t.Fatal(d)
 			}
 			must3b(t, i.RevokeBySource("a", g.Source))
@@ -208,7 +208,7 @@ func TestPhase3BRecruit(t *testing.T) {
 						t.Fatal(a)
 					}
 					w := wallet3b(t, i, "u")
-					if w.Resources != (economy.Inventory{60}) || w.Recruitment.Balance != 13-2*int64(cost) || w.Recruitment.TotalSpent != 2*int64(cost)-1 {
+					if w.Resources != (economy.Inventory{210}) || w.Recruitment.Balance != 13-2*int64(cost) || w.Recruitment.TotalSpent != 2*int64(cost)-1 {
 						t.Fatal(w)
 					}
 				})
@@ -231,7 +231,7 @@ func TestPhase3BRecruit(t *testing.T) {
 			}
 			tick3b(15 * time.Second)
 			a, b := wallet3b(t, i, "a"), wallet3b(t, i, "b")
-			if a.FoodDebt != 120 || a.Recruitment.Balance != 3 || b.Resources[0] != 120 || b.Recruitment.Balance != 5 {
+			if a.FoodDebt != 0 || a.Resources[0] != 30 || a.Recruitment.Balance != 5 || b.Resources[0] != 270 || b.Recruitment.Balance != 5 {
 				t.Fatal("phase drift")
 			}
 		})

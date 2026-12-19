@@ -62,7 +62,7 @@ func TestPhase6AImmediate(t *testing.T) {
 		for j, u := range []string{"a", "b"} {
 			p, _ := i.Gameplay(u)
 			w, _ := i.Wallet(u)
-			if p.Attributes().Population.Military != 1-j || w.Resources[economy.Food-1] != [2]int64{165, 85}[j] {
+			if p.Attributes().Population.Military != 1-j || w.Resources[economy.Food-1] != [2]int64{360, 190}[j] {
 				t.Fatal(u, p.Attributes(), w)
 			}
 		}
@@ -120,7 +120,7 @@ func TestPhase6ARecruitAndTimeout(t *testing.T) {
 			t.Fatal(r)
 		}
 		w, _ := i.Wallet("a")
-		if w.Resources[0] != 111 || w.Recruitment.TotalSpent != 0 || w.Recruitment.Dedicated.Military != 0 {
+		if w.Resources[0] != 261 || w.Recruitment.TotalSpent != 0 || w.Recruitment.Dedicated.Military != 0 {
 			t.Fatal(w)
 		}
 	})
@@ -128,7 +128,7 @@ func TestPhase6ARecruitAndTimeout(t *testing.T) {
 func TestPhase6AFamine(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		i := gameplayMatch(t, "a", "b")
-		productionOK(t, i.ApplyResources("a", economy.Change{Resource: economy.Food, Delta: -150}))
+		productionOK(t, i.ApplyResources("a", economy.Change{Resource: economy.Food, Delta: -300}))
 		id, e := i.StartBattle("contest", "a", "b", 0)
 		productionOK(t, e)
 		productionOK(t, order6(i, "a", 1, id, "deployBattle", "1"))

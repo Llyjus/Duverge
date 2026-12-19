@@ -148,7 +148,7 @@ func TestPhase5CHour(t *testing.T) {
 		time.Sleep(time.Hour)
 		scoutOK(t, i.flushResources(time.Now()))
 		for _, u := range []string{"a", "b", "c", "d"} {
-			if i.private.Wallets[u].FoodDebt != 360*15-150 {
+			if i.private.Wallets[u].FoodDebt != 360*15-300 {
 				t.Fatal(u, i.private.Wallets[u])
 			}
 		}

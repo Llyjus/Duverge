@@ -150,13 +150,13 @@ func TestPhase6BProtection(t *testing.T) {
 		if state != "protected" || u != "a" || d.Sub(start) != 84*time.Second {
 			t.Fatal(state, u, d.Sub(start))
 		}
-		balance5(t, i, "a", economy.Food, 150)
+		balance5(t, i, "a", economy.Food, 300)
 		time.Sleep(5 * time.Second)
 		scoutOK(t, i.flushResources(time.Now()))
-		balance5(t, i, "a", economy.Food, 150)
+		balance5(t, i, "a", economy.Food, 300)
 		time.Sleep(8 * time.Second)
 		scoutOK(t, i.flushResources(time.Now()))
-		balance5(t, i, "a", economy.Food, 165)
+		balance5(t, i, "a", economy.Food, 315)
 		scoutOK(t, i.SetProductionInterval("a", 5*time.Second))
 		scoutOK(t, i.RecallProducer("a", p))
 		if _, e = i.ProductionAction("g", "b", 2, "contestResource", payload6(i, "b", p, 5)); e == nil {

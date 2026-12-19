@@ -136,7 +136,7 @@ type Rules struct {
 	Amount      int64
 }
 
-func Defaults() Rules { return Rules{150, 30 * time.Second, 1} }
+func Defaults() Rules { return Rules{300, 30 * time.Second, 1} }
 func loadRules() (Rules, error) {
 	r := Defaults()
 	for key, dst := range map[string]*int64{"GAME_INITIAL_FOOD": &r.InitialFood, "GAME_RECRUITMENT_AMOUNT": &r.Amount} {

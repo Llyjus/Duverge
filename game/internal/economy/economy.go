@@ -28,7 +28,7 @@ type Change struct {
 	Delta    int64
 }
 
-func New() Inventory { return Inventory{150} }
+func New() Inventory { return Inventory{300} }
 func (a Inventory) Valid() bool {
 	for _, v := range a {
 		if v < 0 {

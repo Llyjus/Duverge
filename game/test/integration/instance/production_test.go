@@ -95,7 +95,7 @@ func TestPhase5ATransferAndTrap(t *testing.T) {
 		scoutOK(t, i.TransferProducer("a", p, mine))
 		time.Sleep(4 * time.Second)
 		scoutOK(t, i.ConcealRegion("a", []tile.Position{mine}))
-		balance5(t, i, "a", economy.Food, 130)
+		balance5(t, i, "a", economy.Food, 280)
 		balance5(t, i, "a", economy.OriginOre, 0)
 		time.Sleep(5 * time.Second)
 		if i.RecallProducer("a", mine) == nil {
@@ -260,7 +260,7 @@ func TestPhase5AMultipleWorkersAndFoodRecovery(t *testing.T) {
 		scoutOK(t, i.AssignProducer("a", "a:2", mine))
 		scoutOK(t, i.AssignProducer("a", c.ID, p))
 		scoutOK(t, i.SetProductionTileMultiplier("a", p, 150))
-		scoutOK(t, i.ApplyResources("a", economy.Change{Resource: economy.Food, Delta: -150}))
+		scoutOK(t, i.ApplyResources("a", economy.Change{Resource: economy.Food, Delta: -300}))
 		if state, _ := i.Survival("a"); state.Shortages != 0 {
 			t.Fatal("premature famine")
 		}
@@ -318,7 +318,7 @@ func TestPhase5AMemoryAndLegacy(t *testing.T) {
 	_, _, err = i.stepLocked(false, task.Due)
 	i.mu.Unlock()
 	scoutOK(t, err)
-	balance5(t, i, "a", economy.Food, 135)
+	balance5(t, i, "a", economy.Food, 285)
 	cache.SetError("")
 	after, err := cache.Get("game_match:i")
 	scoutOK(t, err)
@@ -361,7 +361,7 @@ func TestPhase5AConcurrentMatches(t *testing.T) {
 		waitScout(time.Minute)
 		for _, i := range matches {
 			for _, u := range []string{"a", "b", "c", "d"} {
-				balance5(t, i, u, economy.Food, 60)
+				balance5(t, i, u, economy.Food, 210)
 			}
 		}
 	})
@@ -424,7 +424,7 @@ func TestGeneratedCropIncome(t *testing.T) {
 					scoutOK(t, i.AssignProducer("a", "a:2", p))
 					time.Sleep(10 * time.Second)
 					scoutOK(t, i.flushResources(time.Now()))
-					balance5(t, i, "a", economy.Food, 150-30+want)
+					balance5(t, i, "a", economy.Food, 300-30+want)
 					return
 				}
 				t.Fatal("missing crop")

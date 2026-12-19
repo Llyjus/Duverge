@@ -30,7 +30,7 @@ func productionSites(t *testing.T, i *instance.GameInstance) (tile.Position, til
 			if !i.CanUseTile("a", p) {
 				continue
 			}
-			if v.InfiniteCrop {
+			if v.InfiniteCrop && v.Crop == tile.Berry {
 				farm = p
 			}
 			if v.OriginOre > 0 {
@@ -84,24 +84,24 @@ func TestContinuousProduction(t *testing.T) {
 		productionOK(t, i.ReplaceProducer("a", fast.ID, farm))
 		time.Sleep(5 * time.Second)
 		productionOK(t, i.AssignProducer("a", "a:2", mine))
-		check(180, 0)
+		check(330, 0)
 		time.Sleep(5 * time.Second)
 		if i.ReplaceProducer("a", "a:2", farm) == nil || i.SwapProducers("a", mine, mine) == nil {
 			t.Fatal("accepted busy replacement or self swap")
 		}
 		productionOK(t, i.SwapProducers("a", farm, mine))
 		time.Sleep(5 * time.Second)
-		check(210, 6)
+		check(360, 6)
 		time.Sleep(5 * time.Second)
 		productionOK(t, i.RecallProducer("a", farm))
 		productionOK(t, i.AssignProducer("a", "a:2", farm))
 		time.Sleep(5 * time.Second)
-		check(210, 15)
+		check(360, 15)
 		time.Sleep(5 * time.Second)
 		productionOK(t, i.RecallProducer("a", mine))
 		productionOK(t, i.TransferProducer("a", farm, mine))
 		time.Sleep(5 * time.Second)
-		check(210, 15)
+		check(360, 15)
 		productionOK(t, i.AssignProducer("a", fast.ID, farm))
 		time.Sleep(5 * time.Second)
 		productionOK(t, i.ConcealRegion("a", []tile.Position{farm}))
@@ -110,8 +110,8 @@ func TestContinuousProduction(t *testing.T) {
 		}
 		productionOK(t, i.ScoutTile("a", farm))
 		time.Sleep(5 * time.Second)
-		check(210, 18)
+		check(360, 18)
 		time.Sleep(10 * time.Second)
-		check(255, 21)
+		check(405, 21)
 	})
 }

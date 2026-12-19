@@ -56,7 +56,7 @@ func TestPhase4ETimeline(t *testing.T) {
 			t.Fatal("unprotected schedule")
 		}
 		for u, w := range i.private.Wallets {
-			if w.Recruitment.Balance != 4 || w.FoodDebt != 3450 {
+			if w.Recruitment.Balance != 7 || w.FoodDebt != 3300 {
 				t.Fatal(u, w)
 			}
 		}

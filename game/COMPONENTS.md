@@ -87,7 +87,7 @@ return err
 
 ### 数值与时间
 
-- `GAME_INITIAL_FOOD` 默认 150，`GAME_RECRUITMENT_INTERVAL` 默认 30s，最小 1ms，`GAME_RECRUITMENT_AMOUNT` 默认 1。初始粮食和每次发放量可设为非负 int64。新局按开局配置初始化，V1 恢复沿用存档中的规则。
+- `GAME_INITIAL_FOOD` 默认 300，`GAME_RECRUITMENT_INTERVAL` 默认 30s，最小 1ms，`GAME_RECRUITMENT_AMOUNT` 默认 1。初始粮食和每次发放量可设为非负 int64。新局按开局配置初始化，V1 恢复沿用存档中的规则。
 - `economy.Inventory` 按 ID 1 至 7 存储 Food、OriginOre、CrystalOre、Tier1Core、Tier2Core、Tier3Core、ManaStone。除粮食外初始均为零。Get 查询单项，Add、Spend、AddBatch、SpendBatch 接受正整数，CanAfford 模拟整批扣款。Apply 用带符号的变化量顺序试算，任一中间值越界则整批不生效。Scale(value,n,d) 计算非负整数比例，分母为正，半数向上取整，不收交易费。
 - `match.Wallet(user)` 返回库存和独立招募点账户副本。余额等于累计获得减累计花费。可信玩法通过 ApplyResources 修改库存。balance、total_earned、total_spent 只统计自由点，开局自由点 2。dedicated 包含 military、production、exploration 各 1 点，优先扣对应职业点数，之后扣自由点。未用点数不占人口，不耗粮。周期只增加自由点，首次加入补发自开局以来完整周期的点数。玩家各有一个 Scheduler 循环任务，同一时刻先结算到期点数，再处理招募和周期调整。重复加入、重连不会重置账户。
 - SetRecruitmentInterval 按已完成比例改变周期，SetRecruitmentAmount 改变后续发放量。PauseRecruitment、ResumeRecruitment 保留进度，暂停期间仍可花存点，GetRecruitmentProgress 读取 0 至 1 的进度。淘汰或结束时停止该玩家发放。保留任务前缀 `game/recruitment/` 与 `game/visibility/`，通用任务编辑不操作这些任务。

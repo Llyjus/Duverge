@@ -19,7 +19,7 @@ func TestPhase3BEconomy(t *testing.T) {
 		t.Run(name+"/initial", func(t *testing.T) {
 			a := economy.New()
 			n, err := a.Get(id)
-			if err != nil || n != [7]int64{150}[j] {
+			if err != nil || n != [7]int64{300}[j] {
 				t.Fatal(n, err)
 			}
 		})

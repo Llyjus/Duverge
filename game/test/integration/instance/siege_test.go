@@ -62,11 +62,11 @@ func TestPhase6CTimeout(t *testing.T) {
 			t.Fatal("late commit")
 		}
 		r, ok := i.BattleResult("1")
-		if !ok || r.Loot != (economy.Inventory{67, 15, 4}) || i.gameplay["b"].BaseHP() != 4 {
+		if !ok || r.Loot != (economy.Inventory{142, 15, 4}) || i.gameplay["b"].BaseHP() != 4 {
 			t.Fatal(r, i.gameplay["b"].BaseHP())
 		}
-		balance5(t, i, "a", economy.Food, 187)
-		balance5(t, i, "b", economy.Food, 68)
+		balance5(t, i, "a", economy.Food, 412)
+		balance5(t, i, "b", economy.Food, 143)
 		balance5(t, i, "b", economy.ManaStone, 3)
 		if _, e = i.AttackBase("g", "a", 3, data); e == nil {
 			t.Fatal("shield ignored")
@@ -106,7 +106,7 @@ func TestPhase6CEliminationAndRecovery(t *testing.T) {
 	if i.gameplay["b"].BaseHP() != 10 || !i.underAttack("c") || !i.battleLocked("a:1") || i.board.Tiles[i.cell(p)].Occupant.OwnerID != "b" {
 		t.Fatal("partial rollback")
 	}
-	balance5(t, i, "a", economy.Food, 150)
+	balance5(t, i, "a", economy.Food, 300)
 	cache.Set("game_match:i", saved)
 	restore := func() (*Manager, *GameInstance) {
 		m := NewTimedManager(0, func(context.Context, string) error { return nil })
@@ -133,7 +133,7 @@ func TestPhase6CEliminationAndRecovery(t *testing.T) {
 	}
 	wa, _ := k.Wallet("a")
 	wb, _ := k.Wallet("b")
-	if wa.Resources != (economy.Inventory{300, 2, 3, 4, 5, 6, 7}) || wb.Resources != (economy.Inventory{}) {
+	if wa.Resources != (economy.Inventory{600, 2, 3, 4, 5, 6, 7}) || wb.Resources != (economy.Inventory{}) {
 		t.Fatal(wa, wb)
 	}
 	if _, e := k.Move("g", "b", 3, "move", []byte(`{"dx":1}`)); e == nil {
