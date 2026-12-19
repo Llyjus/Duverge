@@ -9,7 +9,7 @@ func getRoomInfo(
 	roomClient RoomService,
 	ctx context.Context,
 	roomID string) (
-	[]string,
+	*gen.GetRoomInfoResponse,
 	error) {
 	req := &gen.GetRoomInfoRequest{
 		RoomId: roomID,
@@ -24,7 +24,7 @@ func getRoomInfo(
 		return nil, err
 	}
 
-	return res.UserIds, nil
+	return res, nil
 }
 
 func joinRoom(
@@ -32,11 +32,11 @@ func joinRoom(
 	ctx context.Context,
 	roomID string,
 	userId string,
-	messageID string,
+	messageID string, teamID int32,
 ) (
 	bool,
 	error) {
-	req := &gen.JoinRoomRequest{
+	req := &gen.JoinRoomRequest{TeamId: teamID,
 		RoomId:    roomID,
 		UserId:    userId,
 		MessageId: messageID,

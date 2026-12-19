@@ -1,8 +1,18 @@
 package serverresponse
 
 type GetRoomInfoResponse struct {
-	Success bool     `json:"success"`
-	RoomID  []string `json:"roomId"`
+	RoomType       string            `json:"room_type"`
+	GameMode       string            `json:"game_mode"`
+	Teams          map[string]int32  `json:"teams"`
+	MaximumSize    int32             `json:"maximum_size"`
+	Status         string            `json:"status"`
+	HostID         string            `json:"host_id"`
+	Prepared       []string          `json:"prepared"`
+	Swaps          map[string]string `json:"swaps"`
+	Invites        []string          `json:"invites"`
+	GameInstanceID string            `json:"game_instance_id"`
+	Success        bool              `json:"success"`
+	RoomID         []string          `json:"roomId"`
 }
 
 type CreateRoomResponse struct {
@@ -24,4 +34,8 @@ type SetPreparationResponse struct {
 type StartGameResponse struct {
 	Result         bool   `json:"result"`
 	GameInstanceID string `json:"gameInstanceId,omitempty"`
+}
+
+type LobbyActionResponse struct {
+	Result bool `json:"result"`
 }

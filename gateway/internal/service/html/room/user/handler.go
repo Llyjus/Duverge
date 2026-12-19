@@ -3,13 +3,13 @@ package user
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"gateway/internal/middleware"
 	"gateway/internal/service/html/httpidempotency"
 	"gateway/internal/service/html/port"
 	serverresponse "gateway/internal/service/html/serverResponse"
 	coreidempotency "gateway/internal/service/httpidempotency"
 	gen "gateway/proto/room/gen"
+	"io"
 	"net/http"
 )
 
@@ -33,16 +33,28 @@ func NewHandler(rooms RoomService, messageIDs port.MessageIDGenerator) *Handler 
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	fmt.Println("Received room request")
+
 	var req struct {
+		createOptions
 		Type string `json:"type"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	dec := json.NewDecoder(r.Body)
+	if dec.Decode(&req) != nil || dec.Decode(new(any)) != io.EOF {
 		writeText(w, http.StatusBadRequest, "Invalid request body")
 		return
 	}
 	if req.Type != "createRoom" {
 		writeText(w, http.StatusBadRequest, "Invalid request type")
+		return
+	}
+	switch req.RoomType {
+	case "", "custom", "match", "ranked", "league":
+	default:
+		writeText(w, http.StatusBadRequest, "Invalid room type")
+		return
+	}
+	if (req.GameMode != "" && req.GameMode != "solo" && req.GameMode != "duo") || req.TeamID < 0 || req.TeamID > 2 {
+		writeText(w, http.StatusBadRequest, "Invalid room options")
 		return
 	}
 	userID, ok := middleware.UserIDFromContext(r.Context())
@@ -52,10 +64,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	httpidempotency.Execute(
 		w, r, h.idempotency, "user:"+userID, req.Type,
-		struct{}{}, h.retention.Authenticated,
+		req.createOptions, h.retention.Authenticated,
 		func() (string, error) { return h.messageIDs.GenerateMessageID(r.Context()) },
 		func(messageID string) (coreidempotency.Response, error) {
-			roomID, callErr := createRoom(h.rooms, r.Context(), userID, messageID)
+			roomID, callErr := createRoom(h.rooms, r.Context(), userID, messageID, req.createOptions)
 			if callErr != nil {
 				return coreidempotency.Response{}, callErr
 			}

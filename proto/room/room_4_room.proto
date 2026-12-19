@@ -5,6 +5,7 @@ package room;
 option go_package = "room/proto/gen";
 
 service RoomService {
+  rpc LobbyAction(LobbyActionRequest) returns (LobbyActionResponse);
   rpc GetRoomInfo(GetRoomInfoRequest) returns (GetRoomInfoResponse);
   rpc CreateRoom(CreateRoomRequest) returns (CreateRoomResponse);
   rpc JoinRoom(JoinRoomRequest) returns (JoinRoomResponse);
@@ -23,11 +24,24 @@ message GetRoomInfoRequest {
 message GetRoomInfoResponse {
   string room_id = 1;
   repeated string user_ids = 2;
+  string room_type = 3;
+  string game_mode = 4;
+  map<string, int32> teams = 5;
+  int32 maximum_size = 6;
+  string status = 7;
+  string host_id = 8;
+  repeated string prepared = 9;
+  map<string, string> swaps = 10;
+  repeated string invites = 11;
+  string game_instance_id = 12;
 }
 
 message CreateRoomRequest {
   string user_id = 1;
   string message_id = 2;
+  string room_type = 3;
+  string game_mode = 4;
+  int32 team_id = 5;
 }
 
 message CreateRoomResponse {
@@ -38,6 +52,7 @@ message JoinRoomRequest {
   string room_id = 1;
   string user_id = 2;
   string message_id = 3;
+  int32 team_id = 4;
 }
 
 message JoinRoomResponse {
@@ -110,4 +125,18 @@ message UserConnectedRequest {
 message UserConnectedResponse {
   string room_id = 1;
   string game_instance_id = 2;
+}
+
+message LobbyActionRequest {
+  string room_id = 1;
+  string user_id = 2;
+  string message_id = 3;
+  string action = 4;
+  string game_mode = 5;
+  string target_id = 6;
+  int32 team_id = 7;
+}
+
+message LobbyActionResponse {
+  bool result = 1;
 }

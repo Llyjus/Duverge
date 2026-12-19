@@ -25,6 +25,10 @@ type RoomService interface {
 	StartGame(context.Context, *gen.StartGameRequest) (*gen.StartGameResponse, error)
 }
 
+type LobbyService interface {
+	LobbyAction(context.Context, *gen.LobbyActionRequest) (*gen.LobbyActionResponse, error)
+}
+
 type Handler struct {
 	game        *gameclient.Client
 	rooms       RoomService
@@ -68,16 +72,47 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		res, err := getRoomInfo(h.rooms, r.Context(), req.RoomID)
 		if err != nil {
 			writeText(w, http.StatusInternalServerError, "Error occurred while getting room")
-		} else if res == nil {
+		} else if res.GetUserIds() == nil {
 			writeText(w, http.StatusUnauthorized, "Invalid room ID")
 		} else {
-			coreidempotency.Write(w, coreidempotency.JSONResponse(http.StatusOK, serverresponse.GetRoomInfoResponse{Success: true, RoomID: res}))
+			coreidempotency.Write(w, coreidempotency.JSONResponse(http.StatusOK, serverresponse.GetRoomInfoResponse{Success: true, RoomID: res.UserIds,
+				RoomType: res.RoomType, GameMode: res.GameMode, Teams: res.Teams, MaximumSize: res.MaximumSize, Status: res.Status, HostID: res.HostId, Prepared: res.Prepared, Swaps: res.Swaps, Invites: res.Invites, GameInstanceID: res.GameInstanceId}))
 		}
+	case "setMode":
+		var action struct {
+			RoomID   string `json:"roomId"`
+			GameMode string `json:"game_mode"`
+		}
+		if json.Unmarshal(raw, &action) != nil || action.RoomID == "" || (action.GameMode != "solo" && action.GameMode != "duo") {
+			writeText(w, http.StatusBadRequest, "Invalid mode request")
+			return
+		}
+		service, ok := h.rooms.(LobbyService)
+		if !ok {
+			writeText(w, http.StatusServiceUnavailable, "Lobby unavailable")
+			return
+		}
+		h.runMutation(w, r, userID, req.Type, action, func(messageID string) (coreidempotency.Response, error) {
+			res, err := service.LobbyAction(r.Context(), &gen.LobbyActionRequest{RoomId: action.RoomID, UserId: userID, MessageId: messageID, Action: req.Type, GameMode: action.GameMode})
+			if err != nil {
+				return coreidempotency.Response{}, err
+			}
+			if !res.GetResult() {
+				return textResponse(http.StatusForbidden, "Lobby action rejected"), nil
+			}
+			return coreidempotency.JSONResponse(http.StatusOK, serverresponse.LobbyActionResponse{Result: true}), nil
+		}, "Error occurred while changing mode")
 	case "joinRoom":
-		h.runMutation(w, r, userID, req.Type, struct {
+		var join struct {
 			RoomID string `json:"roomId"`
-		}{req.RoomID}, func(messageID string) (coreidempotency.Response, error) {
-			result, callErr := joinRoom(h.rooms, r.Context(), req.RoomID, userID, messageID)
+			TeamID int32  `json:"team_id,omitempty"`
+		}
+		if json.Unmarshal(raw, &join) != nil || join.TeamID < 0 || join.TeamID > 2 {
+			writeText(w, http.StatusBadRequest, "Invalid team")
+			return
+		}
+		h.runMutation(w, r, userID, req.Type, join, func(messageID string) (coreidempotency.Response, error) {
+			result, callErr := joinRoom(h.rooms, r.Context(), req.RoomID, userID, messageID, join.TeamID)
 			if callErr != nil {
 				return coreidempotency.Response{}, callErr
 			}

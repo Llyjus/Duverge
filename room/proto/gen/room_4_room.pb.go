@@ -66,11 +66,21 @@ func (x *GetRoomInfoRequest) GetRoomId() string {
 }
 
 type GetRoomInfoResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	RoomId        string                 `protobuf:"bytes,1,opt,name=room_id,json=roomId,proto3" json:"room_id,omitempty"`
-	UserIds       []string               `protobuf:"bytes,2,rep,name=user_ids,json=userIds,proto3" json:"user_ids,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	RoomId         string                 `protobuf:"bytes,1,opt,name=room_id,json=roomId,proto3" json:"room_id,omitempty"`
+	UserIds        []string               `protobuf:"bytes,2,rep,name=user_ids,json=userIds,proto3" json:"user_ids,omitempty"`
+	RoomType       string                 `protobuf:"bytes,3,opt,name=room_type,json=roomType,proto3" json:"room_type,omitempty"`
+	GameMode       string                 `protobuf:"bytes,4,opt,name=game_mode,json=gameMode,proto3" json:"game_mode,omitempty"`
+	Teams          map[string]int32       `protobuf:"bytes,5,rep,name=teams,proto3" json:"teams,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
+	MaximumSize    int32                  `protobuf:"varint,6,opt,name=maximum_size,json=maximumSize,proto3" json:"maximum_size,omitempty"`
+	Status         string                 `protobuf:"bytes,7,opt,name=status,proto3" json:"status,omitempty"`
+	HostId         string                 `protobuf:"bytes,8,opt,name=host_id,json=hostId,proto3" json:"host_id,omitempty"`
+	Prepared       []string               `protobuf:"bytes,9,rep,name=prepared,proto3" json:"prepared,omitempty"`
+	Swaps          map[string]string      `protobuf:"bytes,10,rep,name=swaps,proto3" json:"swaps,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	Invites        []string               `protobuf:"bytes,11,rep,name=invites,proto3" json:"invites,omitempty"`
+	GameInstanceId string                 `protobuf:"bytes,12,opt,name=game_instance_id,json=gameInstanceId,proto3" json:"game_instance_id,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *GetRoomInfoResponse) Reset() {
@@ -117,10 +127,83 @@ func (x *GetRoomInfoResponse) GetUserIds() []string {
 	return nil
 }
 
+func (x *GetRoomInfoResponse) GetRoomType() string {
+	if x != nil {
+		return x.RoomType
+	}
+	return ""
+}
+
+func (x *GetRoomInfoResponse) GetGameMode() string {
+	if x != nil {
+		return x.GameMode
+	}
+	return ""
+}
+
+func (x *GetRoomInfoResponse) GetTeams() map[string]int32 {
+	if x != nil {
+		return x.Teams
+	}
+	return nil
+}
+
+func (x *GetRoomInfoResponse) GetMaximumSize() int32 {
+	if x != nil {
+		return x.MaximumSize
+	}
+	return 0
+}
+
+func (x *GetRoomInfoResponse) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *GetRoomInfoResponse) GetHostId() string {
+	if x != nil {
+		return x.HostId
+	}
+	return ""
+}
+
+func (x *GetRoomInfoResponse) GetPrepared() []string {
+	if x != nil {
+		return x.Prepared
+	}
+	return nil
+}
+
+func (x *GetRoomInfoResponse) GetSwaps() map[string]string {
+	if x != nil {
+		return x.Swaps
+	}
+	return nil
+}
+
+func (x *GetRoomInfoResponse) GetInvites() []string {
+	if x != nil {
+		return x.Invites
+	}
+	return nil
+}
+
+func (x *GetRoomInfoResponse) GetGameInstanceId() string {
+	if x != nil {
+		return x.GameInstanceId
+	}
+	return ""
+}
+
 type CreateRoomRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	UserId        string                 `protobuf:"bytes,1,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
 	MessageId     string                 `protobuf:"bytes,2,opt,name=message_id,json=messageId,proto3" json:"message_id,omitempty"`
+	RoomType      string                 `protobuf:"bytes,3,opt,name=room_type,json=roomType,proto3" json:"room_type,omitempty"`
+	GameMode      string                 `protobuf:"bytes,4,opt,name=game_mode,json=gameMode,proto3" json:"game_mode,omitempty"`
+	TeamId        int32                  `protobuf:"varint,5,opt,name=team_id,json=teamId,proto3" json:"team_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -167,6 +250,27 @@ func (x *CreateRoomRequest) GetMessageId() string {
 		return x.MessageId
 	}
 	return ""
+}
+
+func (x *CreateRoomRequest) GetRoomType() string {
+	if x != nil {
+		return x.RoomType
+	}
+	return ""
+}
+
+func (x *CreateRoomRequest) GetGameMode() string {
+	if x != nil {
+		return x.GameMode
+	}
+	return ""
+}
+
+func (x *CreateRoomRequest) GetTeamId() int32 {
+	if x != nil {
+		return x.TeamId
+	}
+	return 0
 }
 
 type CreateRoomResponse struct {
@@ -218,6 +322,7 @@ type JoinRoomRequest struct {
 	RoomId        string                 `protobuf:"bytes,1,opt,name=room_id,json=roomId,proto3" json:"room_id,omitempty"`
 	UserId        string                 `protobuf:"bytes,2,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
 	MessageId     string                 `protobuf:"bytes,3,opt,name=message_id,json=messageId,proto3" json:"message_id,omitempty"`
+	TeamId        int32                  `protobuf:"varint,4,opt,name=team_id,json=teamId,proto3" json:"team_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -271,6 +376,13 @@ func (x *JoinRoomRequest) GetMessageId() string {
 		return x.MessageId
 	}
 	return ""
+}
+
+func (x *JoinRoomRequest) GetTeamId() int32 {
+	if x != nil {
+		return x.TeamId
+	}
+	return 0
 }
 
 type JoinRoomResponse struct {
@@ -991,27 +1103,186 @@ func (x *UserConnectedResponse) GetGameInstanceId() string {
 	return ""
 }
 
+type LobbyActionRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RoomId        string                 `protobuf:"bytes,1,opt,name=room_id,json=roomId,proto3" json:"room_id,omitempty"`
+	UserId        string                 `protobuf:"bytes,2,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
+	MessageId     string                 `protobuf:"bytes,3,opt,name=message_id,json=messageId,proto3" json:"message_id,omitempty"`
+	Action        string                 `protobuf:"bytes,4,opt,name=action,proto3" json:"action,omitempty"`
+	GameMode      string                 `protobuf:"bytes,5,opt,name=game_mode,json=gameMode,proto3" json:"game_mode,omitempty"`
+	TargetId      string                 `protobuf:"bytes,6,opt,name=target_id,json=targetId,proto3" json:"target_id,omitempty"`
+	TeamId        int32                  `protobuf:"varint,7,opt,name=team_id,json=teamId,proto3" json:"team_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LobbyActionRequest) Reset() {
+	*x = LobbyActionRequest{}
+	mi := &file_proto_room_room_4_room_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LobbyActionRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LobbyActionRequest) ProtoMessage() {}
+
+func (x *LobbyActionRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_room_room_4_room_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LobbyActionRequest.ProtoReflect.Descriptor instead.
+func (*LobbyActionRequest) Descriptor() ([]byte, []int) {
+	return file_proto_room_room_4_room_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *LobbyActionRequest) GetRoomId() string {
+	if x != nil {
+		return x.RoomId
+	}
+	return ""
+}
+
+func (x *LobbyActionRequest) GetUserId() string {
+	if x != nil {
+		return x.UserId
+	}
+	return ""
+}
+
+func (x *LobbyActionRequest) GetMessageId() string {
+	if x != nil {
+		return x.MessageId
+	}
+	return ""
+}
+
+func (x *LobbyActionRequest) GetAction() string {
+	if x != nil {
+		return x.Action
+	}
+	return ""
+}
+
+func (x *LobbyActionRequest) GetGameMode() string {
+	if x != nil {
+		return x.GameMode
+	}
+	return ""
+}
+
+func (x *LobbyActionRequest) GetTargetId() string {
+	if x != nil {
+		return x.TargetId
+	}
+	return ""
+}
+
+func (x *LobbyActionRequest) GetTeamId() int32 {
+	if x != nil {
+		return x.TeamId
+	}
+	return 0
+}
+
+type LobbyActionResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Result        bool                   `protobuf:"varint,1,opt,name=result,proto3" json:"result,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LobbyActionResponse) Reset() {
+	*x = LobbyActionResponse{}
+	mi := &file_proto_room_room_4_room_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LobbyActionResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LobbyActionResponse) ProtoMessage() {}
+
+func (x *LobbyActionResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_room_room_4_room_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LobbyActionResponse.ProtoReflect.Descriptor instead.
+func (*LobbyActionResponse) Descriptor() ([]byte, []int) {
+	return file_proto_room_room_4_room_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *LobbyActionResponse) GetResult() bool {
+	if x != nil {
+		return x.Result
+	}
+	return false
+}
+
 var File_proto_room_room_4_room_proto protoreflect.FileDescriptor
 
 const file_proto_room_room_4_room_proto_rawDesc = "" +
 	"\n" +
 	"\x1cproto/room/room_4_room.proto\x12\x04room\"-\n" +
 	"\x12GetRoomInfoRequest\x12\x17\n" +
-	"\aroom_id\x18\x01 \x01(\tR\x06roomId\"I\n" +
+	"\aroom_id\x18\x01 \x01(\tR\x06roomId\"\xa3\x04\n" +
 	"\x13GetRoomInfoResponse\x12\x17\n" +
 	"\aroom_id\x18\x01 \x01(\tR\x06roomId\x12\x19\n" +
-	"\buser_ids\x18\x02 \x03(\tR\auserIds\"K\n" +
+	"\buser_ids\x18\x02 \x03(\tR\auserIds\x12\x1b\n" +
+	"\troom_type\x18\x03 \x01(\tR\broomType\x12\x1b\n" +
+	"\tgame_mode\x18\x04 \x01(\tR\bgameMode\x12:\n" +
+	"\x05teams\x18\x05 \x03(\v2$.room.GetRoomInfoResponse.TeamsEntryR\x05teams\x12!\n" +
+	"\fmaximum_size\x18\x06 \x01(\x05R\vmaximumSize\x12\x16\n" +
+	"\x06status\x18\a \x01(\tR\x06status\x12\x17\n" +
+	"\ahost_id\x18\b \x01(\tR\x06hostId\x12\x1a\n" +
+	"\bprepared\x18\t \x03(\tR\bprepared\x12:\n" +
+	"\x05swaps\x18\n" +
+	" \x03(\v2$.room.GetRoomInfoResponse.SwapsEntryR\x05swaps\x12\x18\n" +
+	"\ainvites\x18\v \x03(\tR\ainvites\x12(\n" +
+	"\x10game_instance_id\x18\f \x01(\tR\x0egameInstanceId\x1a8\n" +
+	"\n" +
+	"TeamsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\x05R\x05value:\x028\x01\x1a8\n" +
+	"\n" +
+	"SwapsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x9e\x01\n" +
 	"\x11CreateRoomRequest\x12\x17\n" +
 	"\auser_id\x18\x01 \x01(\tR\x06userId\x12\x1d\n" +
 	"\n" +
-	"message_id\x18\x02 \x01(\tR\tmessageId\"-\n" +
+	"message_id\x18\x02 \x01(\tR\tmessageId\x12\x1b\n" +
+	"\troom_type\x18\x03 \x01(\tR\broomType\x12\x1b\n" +
+	"\tgame_mode\x18\x04 \x01(\tR\bgameMode\x12\x17\n" +
+	"\ateam_id\x18\x05 \x01(\x05R\x06teamId\"-\n" +
 	"\x12CreateRoomResponse\x12\x17\n" +
-	"\aroom_id\x18\x01 \x01(\tR\x06roomId\"b\n" +
+	"\aroom_id\x18\x01 \x01(\tR\x06roomId\"{\n" +
 	"\x0fJoinRoomRequest\x12\x17\n" +
 	"\aroom_id\x18\x01 \x01(\tR\x06roomId\x12\x17\n" +
 	"\auser_id\x18\x02 \x01(\tR\x06userId\x12\x1d\n" +
 	"\n" +
-	"message_id\x18\x03 \x01(\tR\tmessageId\"*\n" +
+	"message_id\x18\x03 \x01(\tR\tmessageId\x12\x17\n" +
+	"\ateam_id\x18\x04 \x01(\x05R\x06teamId\"*\n" +
 	"\x10JoinRoomResponse\x12\x16\n" +
 	"\x06result\x18\x01 \x01(\bR\x06result\"c\n" +
 	"\x10LeaveRoomRequest\x12\x17\n" +
@@ -1061,8 +1332,20 @@ const file_proto_room_room_4_room_proto_rawDesc = "" +
 	"\rconnection_id\x18\x02 \x01(\tR\fconnectionId\"Z\n" +
 	"\x15UserConnectedResponse\x12\x17\n" +
 	"\aroom_id\x18\x01 \x01(\tR\x06roomId\x12(\n" +
-	"\x10game_instance_id\x18\x02 \x01(\tR\x0egameInstanceId2\xeb\x04\n" +
+	"\x10game_instance_id\x18\x02 \x01(\tR\x0egameInstanceId\"\xd0\x01\n" +
+	"\x12LobbyActionRequest\x12\x17\n" +
+	"\aroom_id\x18\x01 \x01(\tR\x06roomId\x12\x17\n" +
+	"\auser_id\x18\x02 \x01(\tR\x06userId\x12\x1d\n" +
+	"\n" +
+	"message_id\x18\x03 \x01(\tR\tmessageId\x12\x16\n" +
+	"\x06action\x18\x04 \x01(\tR\x06action\x12\x1b\n" +
+	"\tgame_mode\x18\x05 \x01(\tR\bgameMode\x12\x1b\n" +
+	"\ttarget_id\x18\x06 \x01(\tR\btargetId\x12\x17\n" +
+	"\ateam_id\x18\a \x01(\x05R\x06teamId\"-\n" +
+	"\x13LobbyActionResponse\x12\x16\n" +
+	"\x06result\x18\x01 \x01(\bR\x06result2\xaf\x05\n" +
 	"\vRoomService\x12B\n" +
+	"\vLobbyAction\x12\x18.room.LobbyActionRequest\x1a\x19.room.LobbyActionResponse\x12B\n" +
 	"\vGetRoomInfo\x12\x18.room.GetRoomInfoRequest\x1a\x19.room.GetRoomInfoResponse\x12?\n" +
 	"\n" +
 	"CreateRoom\x12\x17.room.CreateRoomRequest\x1a\x18.room.CreateRoomResponse\x129\n" +
@@ -1086,7 +1369,7 @@ func file_proto_room_room_4_room_proto_rawDescGZIP() []byte {
 	return file_proto_room_room_4_room_proto_rawDescData
 }
 
-var file_proto_room_room_4_room_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
+var file_proto_room_room_4_room_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
 var file_proto_room_room_4_room_proto_goTypes = []any{
 	(*GetRoomInfoRequest)(nil),       // 0: room.GetRoomInfoRequest
 	(*GetRoomInfoResponse)(nil),      // 1: room.GetRoomInfoResponse
@@ -1106,31 +1389,39 @@ var file_proto_room_room_4_room_proto_goTypes = []any{
 	(*UserDisconnectedResponse)(nil), // 15: room.UserDisconnectedResponse
 	(*UserConnectedRequest)(nil),     // 16: room.UserConnectedRequest
 	(*UserConnectedResponse)(nil),    // 17: room.UserConnectedResponse
+	(*LobbyActionRequest)(nil),       // 18: room.LobbyActionRequest
+	(*LobbyActionResponse)(nil),      // 19: room.LobbyActionResponse
+	nil,                              // 20: room.GetRoomInfoResponse.TeamsEntry
+	nil,                              // 21: room.GetRoomInfoResponse.SwapsEntry
 }
 var file_proto_room_room_4_room_proto_depIdxs = []int32{
-	0,  // 0: room.RoomService.GetRoomInfo:input_type -> room.GetRoomInfoRequest
-	2,  // 1: room.RoomService.CreateRoom:input_type -> room.CreateRoomRequest
-	4,  // 2: room.RoomService.JoinRoom:input_type -> room.JoinRoomRequest
-	6,  // 3: room.RoomService.LeaveRoom:input_type -> room.LeaveRoomRequest
-	8,  // 4: room.RoomService.SetPreparation:input_type -> room.SetPreparationRequest
-	10, // 5: room.RoomService.StartGame:input_type -> room.StartGameRequest
-	12, // 6: room.RoomService.EndGame:input_type -> room.EndGameRequest
-	16, // 7: room.RoomService.UserConnected:input_type -> room.UserConnectedRequest
-	14, // 8: room.RoomService.UserDisconnected:input_type -> room.UserDisconnectedRequest
-	1,  // 9: room.RoomService.GetRoomInfo:output_type -> room.GetRoomInfoResponse
-	3,  // 10: room.RoomService.CreateRoom:output_type -> room.CreateRoomResponse
-	5,  // 11: room.RoomService.JoinRoom:output_type -> room.JoinRoomResponse
-	7,  // 12: room.RoomService.LeaveRoom:output_type -> room.LeaveRoomResponse
-	9,  // 13: room.RoomService.SetPreparation:output_type -> room.SetPreparationResponse
-	11, // 14: room.RoomService.StartGame:output_type -> room.StartGameResponse
-	13, // 15: room.RoomService.EndGame:output_type -> room.EndGameResponse
-	17, // 16: room.RoomService.UserConnected:output_type -> room.UserConnectedResponse
-	15, // 17: room.RoomService.UserDisconnected:output_type -> room.UserDisconnectedResponse
-	9,  // [9:18] is the sub-list for method output_type
-	0,  // [0:9] is the sub-list for method input_type
-	0,  // [0:0] is the sub-list for extension type_name
-	0,  // [0:0] is the sub-list for extension extendee
-	0,  // [0:0] is the sub-list for field type_name
+	20, // 0: room.GetRoomInfoResponse.teams:type_name -> room.GetRoomInfoResponse.TeamsEntry
+	21, // 1: room.GetRoomInfoResponse.swaps:type_name -> room.GetRoomInfoResponse.SwapsEntry
+	18, // 2: room.RoomService.LobbyAction:input_type -> room.LobbyActionRequest
+	0,  // 3: room.RoomService.GetRoomInfo:input_type -> room.GetRoomInfoRequest
+	2,  // 4: room.RoomService.CreateRoom:input_type -> room.CreateRoomRequest
+	4,  // 5: room.RoomService.JoinRoom:input_type -> room.JoinRoomRequest
+	6,  // 6: room.RoomService.LeaveRoom:input_type -> room.LeaveRoomRequest
+	8,  // 7: room.RoomService.SetPreparation:input_type -> room.SetPreparationRequest
+	10, // 8: room.RoomService.StartGame:input_type -> room.StartGameRequest
+	12, // 9: room.RoomService.EndGame:input_type -> room.EndGameRequest
+	16, // 10: room.RoomService.UserConnected:input_type -> room.UserConnectedRequest
+	14, // 11: room.RoomService.UserDisconnected:input_type -> room.UserDisconnectedRequest
+	19, // 12: room.RoomService.LobbyAction:output_type -> room.LobbyActionResponse
+	1,  // 13: room.RoomService.GetRoomInfo:output_type -> room.GetRoomInfoResponse
+	3,  // 14: room.RoomService.CreateRoom:output_type -> room.CreateRoomResponse
+	5,  // 15: room.RoomService.JoinRoom:output_type -> room.JoinRoomResponse
+	7,  // 16: room.RoomService.LeaveRoom:output_type -> room.LeaveRoomResponse
+	9,  // 17: room.RoomService.SetPreparation:output_type -> room.SetPreparationResponse
+	11, // 18: room.RoomService.StartGame:output_type -> room.StartGameResponse
+	13, // 19: room.RoomService.EndGame:output_type -> room.EndGameResponse
+	17, // 20: room.RoomService.UserConnected:output_type -> room.UserConnectedResponse
+	15, // 21: room.RoomService.UserDisconnected:output_type -> room.UserDisconnectedResponse
+	12, // [12:22] is the sub-list for method output_type
+	2,  // [2:12] is the sub-list for method input_type
+	2,  // [2:2] is the sub-list for extension type_name
+	2,  // [2:2] is the sub-list for extension extendee
+	0,  // [0:2] is the sub-list for field type_name
 }
 
 func init() { file_proto_room_room_4_room_proto_init() }
@@ -1144,7 +1435,7 @@ func file_proto_room_room_4_room_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_room_room_4_room_proto_rawDesc), len(file_proto_room_room_4_room_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   18,
+			NumMessages:   22,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

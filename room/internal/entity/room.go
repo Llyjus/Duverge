@@ -1,6 +1,9 @@
 package entity
 
 type Room struct {
+	Kind  string           `json:"room_type,omitempty"`
+	Mode  string           `json:"game_mode,omitempty"`
+	Teams map[string]int32 `json:"teams,omitempty"`
 	// 5 digit unique code
 	RoomID              string   `json:"roomId"`
 	MaximumSize         int64    `json:"maximumSize"`

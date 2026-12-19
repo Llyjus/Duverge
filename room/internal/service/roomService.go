@@ -37,6 +37,9 @@ func CreateRoom(
 	messageIDs ...string,
 ) (roomId string,
 	err error) {
+	return CreateConfiguredRoom(client, HosterID, entity.Options{}, messageIDs...)
+}
+func CreateConfiguredRoom(client *redis.Client, HosterID string, options entity.Options, messageIDs ...string) (string, error) {
 	ctx := context.Background()
 	messageKey := messageKeyFromIDs(messageIDs)
 	userStatusKey := "user_status:" + HosterID
@@ -63,12 +66,24 @@ func CreateRoom(
 				return err
 			}
 
+			// Do not strand an existing party or override in-game membership.
+			if value, e := tx.Get(ctx, userStatusKey).Bytes(); e == nil {
+				var current entity.UserStatus
+				if json.Unmarshal(value, &current) != nil || current.Status != entity.UserStatusInLobby {
+					return entity.ErrLobby
+				}
+			} else if e != redis.Nil {
+				return e
+			}
 			room := &entity.Room{
 				RoomID:      roomCode,
 				MaximumSize: 4,
 				UserIDs:     []string{HosterID},
 				HosterID:    HosterID,
 				Status:      entity.RoomStatusWaiting,
+			}
+			if err := room.Configure(options); err != nil {
+				return err
 			}
 			roomJSON, err := json.Marshal(room)
 			if err != nil {

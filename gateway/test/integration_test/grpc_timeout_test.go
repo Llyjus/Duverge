@@ -324,3 +324,26 @@ func startGRPCServer(t *testing.T, register func(*grpc.Server)) string {
 	})
 	return listener.Addr().String()
 }
+
+type lobbyRoom struct {
+	roompb.UnimplementedRoomServiceServer
+}
+
+func (lobbyRoom) LobbyAction(_ context.Context, r *roompb.LobbyActionRequest) (*roompb.LobbyActionResponse, error) {
+	return &roompb.LobbyActionResponse{Result: r.RoomId == "r" && r.UserId == "alice" && r.MessageId == "m" && r.Action == "setMode" && r.GameMode == "duo"}, nil
+}
+
+func TestLobbyActionRPC(t *testing.T) {
+	addr := startGRPCServer(t, func(s *grpc.Server) { roompb.RegisterRoomServiceServer(s, lobbyRoom{}) })
+	client, err := roomclient.NewClient(addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(client.Close)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	res, err := client.LobbyAction(ctx, &roompb.LobbyActionRequest{RoomId: "r", UserId: "alice", MessageId: "m", Action: "setMode", GameMode: "duo"})
+	if err != nil || !res.GetResult() {
+		t.Fatalf("LobbyAction returned %v, %v", res, err)
+	}
+}

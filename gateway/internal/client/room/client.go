@@ -74,3 +74,7 @@ func (c *Client) EndGame(ctx context.Context, request *gen.EndGameRequest) (*gen
 func (c *Client) Close() {
 	c.conn.Close()
 }
+
+func (c *Client) LobbyAction(ctx context.Context, request *gen.LobbyActionRequest) (*gen.LobbyActionResponse, error) {
+	return c.client.LobbyAction(ctx, request)
+}

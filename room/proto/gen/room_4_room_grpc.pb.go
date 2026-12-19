@@ -19,6 +19,7 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
+	RoomService_LobbyAction_FullMethodName      = "/room.RoomService/LobbyAction"
 	RoomService_GetRoomInfo_FullMethodName      = "/room.RoomService/GetRoomInfo"
 	RoomService_CreateRoom_FullMethodName       = "/room.RoomService/CreateRoom"
 	RoomService_JoinRoom_FullMethodName         = "/room.RoomService/JoinRoom"
@@ -34,6 +35,7 @@ const (
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 type RoomServiceClient interface {
+	LobbyAction(ctx context.Context, in *LobbyActionRequest, opts ...grpc.CallOption) (*LobbyActionResponse, error)
 	GetRoomInfo(ctx context.Context, in *GetRoomInfoRequest, opts ...grpc.CallOption) (*GetRoomInfoResponse, error)
 	CreateRoom(ctx context.Context, in *CreateRoomRequest, opts ...grpc.CallOption) (*CreateRoomResponse, error)
 	JoinRoom(ctx context.Context, in *JoinRoomRequest, opts ...grpc.CallOption) (*JoinRoomResponse, error)
@@ -51,6 +53,16 @@ type roomServiceClient struct {
 
 func NewRoomServiceClient(cc grpc.ClientConnInterface) RoomServiceClient {
 	return &roomServiceClient{cc}
+}
+
+func (c *roomServiceClient) LobbyAction(ctx context.Context, in *LobbyActionRequest, opts ...grpc.CallOption) (*LobbyActionResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(LobbyActionResponse)
+	err := c.cc.Invoke(ctx, RoomService_LobbyAction_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (c *roomServiceClient) GetRoomInfo(ctx context.Context, in *GetRoomInfoRequest, opts ...grpc.CallOption) (*GetRoomInfoResponse, error) {
@@ -147,6 +159,7 @@ func (c *roomServiceClient) UserDisconnected(ctx context.Context, in *UserDiscon
 // All implementations must embed UnimplementedRoomServiceServer
 // for forward compatibility.
 type RoomServiceServer interface {
+	LobbyAction(context.Context, *LobbyActionRequest) (*LobbyActionResponse, error)
 	GetRoomInfo(context.Context, *GetRoomInfoRequest) (*GetRoomInfoResponse, error)
 	CreateRoom(context.Context, *CreateRoomRequest) (*CreateRoomResponse, error)
 	JoinRoom(context.Context, *JoinRoomRequest) (*JoinRoomResponse, error)
@@ -166,6 +179,9 @@ type RoomServiceServer interface {
 // pointer dereference when methods are called.
 type UnimplementedRoomServiceServer struct{}
 
+func (UnimplementedRoomServiceServer) LobbyAction(context.Context, *LobbyActionRequest) (*LobbyActionResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method LobbyAction not implemented")
+}
 func (UnimplementedRoomServiceServer) GetRoomInfo(context.Context, *GetRoomInfoRequest) (*GetRoomInfoResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetRoomInfo not implemented")
 }
@@ -212,6 +228,24 @@ func RegisterRoomServiceServer(s grpc.ServiceRegistrar, srv RoomServiceServer) {
 		t.testEmbeddedByValue()
 	}
 	s.RegisterService(&RoomService_ServiceDesc, srv)
+}
+
+func _RoomService_LobbyAction_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(LobbyActionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RoomServiceServer).LobbyAction(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RoomService_LobbyAction_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RoomServiceServer).LobbyAction(ctx, req.(*LobbyActionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
 }
 
 func _RoomService_GetRoomInfo_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
@@ -383,6 +417,10 @@ var RoomService_ServiceDesc = grpc.ServiceDesc{
 	ServiceName: "room.RoomService",
 	HandlerType: (*RoomServiceServer)(nil),
 	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "LobbyAction",
+			Handler:    _RoomService_LobbyAction_Handler,
+		},
 		{
 			MethodName: "GetRoomInfo",
 			Handler:    _RoomService_GetRoomInfo_Handler,

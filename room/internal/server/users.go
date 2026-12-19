@@ -2,8 +2,10 @@ package server
 
 import (
 	"context"
-	"strconv"
+	"room/internal/entity"
 	"room/internal/metrics"
+	"room/internal/operation"
+	"strconv"
 
 	"room/internal/service"
 	pb "room/proto/gen"
@@ -25,9 +27,12 @@ func (s *RoomServer) CreateRoom(
 	var roomID string
 	result, err := s.idempotencyService.Run(ctx, req.GetMessageId(), func(messageID, ownerToken string) error {
 		var operationErr error
-		roomID, operationErr = service.CreateRoom(s.client, req.GetUserId(), messageID, ownerToken, "")
+		roomID, operationErr = service.CreateConfiguredRoom(s.client, req.GetUserId(), entity.Options{Kind: req.RoomType, Mode: req.GameMode, Team: req.TeamId}, messageID, ownerToken, "")
 		return operationErr
 	})
+	if err == entity.ErrLobby {
+		return nil, status.Error(codes.FailedPrecondition, err.Error())
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -77,18 +82,15 @@ func (s *RoomServer) GetRoomInfo(
 	req *pb.GetRoomInfoRequest,
 ) (*pb.GetRoomInfoResponse, error) {
 
-	userIDs, err := service.GetRoomUsers(
-		s.client,
-		req.GetRoomId(),
-	)
+	r, err := operation.GetRoom(s.client, req.RoomId)
 	if err != nil {
 		return nil, err
 	}
-
-	return &pb.GetRoomInfoResponse{
-		RoomId:  req.GetRoomId(),
-		UserIds: userIDs,
-	}, nil
+	if r == nil {
+		return &pb.GetRoomInfoResponse{RoomId: req.RoomId}, nil
+	}
+	r.Defaults()
+	return &pb.GetRoomInfoResponse{RoomId: req.RoomId, UserIds: r.UserIDs, RoomType: r.Kind, GameMode: r.Mode, MaximumSize: int32(r.MaximumSize), Status: r.Status, HostId: r.HosterID, Prepared: r.Prepared, Teams: r.Teams, GameInstanceId: r.GameInstanceID}, nil
 }
 
 func (s *RoomServer) SetPreparation(
@@ -121,4 +123,19 @@ func (s *RoomServer) UserDisconnected(
 		return nil, err
 	}
 	return &pb.UserDisconnectedResponse{Result: true}, nil
+}
+
+func (s *RoomServer) LobbyAction(ctx context.Context, r *pb.LobbyActionRequest) (*pb.LobbyActionResponse, error) {
+	_, err := s.idempotencyService.Run(ctx, r.MessageId, func(id, token string) error {
+		return operation.EditLobby(ctx, s.client, r.RoomId, func(room *entity.Room) error {
+			return room.Action(r.UserId, r.Action, r.GameMode, r.TargetId, r.TeamId)
+		}, id, token)
+	})
+	if err == entity.ErrLobby {
+		return nil, status.Error(codes.FailedPrecondition, err.Error())
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &pb.LobbyActionResponse{Result: true}, nil
 }

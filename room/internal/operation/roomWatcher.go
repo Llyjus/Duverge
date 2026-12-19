@@ -65,6 +65,9 @@ func StartGameWithMode(client *redis.Client, roomID, userId, instanceID, mode st
 			return err
 		}
 
+		if room.Kind != "" && room.Kind != entity.Custom {
+			return ErrInvalidRoster
+		}
 		// Make sure user is the hoster
 		if room.HosterID != userId {
 			return errors.New("only the hoster can start the game")

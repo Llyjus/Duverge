@@ -35,7 +35,7 @@ func resilienceRedis(t *testing.T) *redis.Client {
 	return client
 }
 
-func TestCreateRoomRetryIsNotIdempotent(t *testing.T) {
+func TestCreateRoomCannotStrandExistingParty(t *testing.T) {
 	client := resilienceRedis(t)
 	hostID := "resilience-host-" + strconv.FormatInt(time.Now().UnixNano(), 10)
 	t.Cleanup(func() {
@@ -46,18 +46,14 @@ func TestCreateRoomRetryIsNotIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	secondRoomID, err := service.CreateRoom(client, hostID)
-	if err != nil {
-		t.Fatal(err)
+	t.Cleanup(func() { _ = client.Del(context.Background(), "room:"+firstRoomID).Err() })
+	if _, err = service.CreateRoom(client, hostID); err == nil {
+		t.Fatal("created a second room")
 	}
-	t.Cleanup(func() {
-		_ = client.Del(context.Background(), "room:"+firstRoomID, "room:"+secondRoomID).Err()
-	})
-
-	if firstRoomID == secondRoomID {
-		t.Fatalf("expected the characterization check to expose a second room, got same ID %q", firstRoomID)
+	users, err := service.GetRoomUsers(client, firstRoomID)
+	if err != nil || len(users) != 1 || users[0] != hostID {
+		t.Fatal(users, err)
 	}
-	t.Logf("same logical create called twice returned two room IDs (%s, %s); a lost-response retry is not idempotent", firstRoomID, secondRoomID)
 }
 
 func TestConcurrentJoinsPreserveRoomAndUserStatus(t *testing.T) {
