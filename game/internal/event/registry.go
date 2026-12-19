@@ -84,7 +84,7 @@ func (d Definition) clone() Definition {
 
 func validEffects(ids []string) bool {
 	for _, id := range ids {
-		if strings.TrimSpace(id) == "" {
+		if !validEventID(id) {
 			return false
 		}
 	}
@@ -97,7 +97,7 @@ func (d Definition) Validate() error {
 	default:
 		return fmt.Errorf("unknown trigger %q", d.Trigger)
 	}
-	if strings.TrimSpace(d.ID) == "" || d.Weight == 0 || d.Duration < 0 || d.Cooldown < 0 {
+	if !validEventID(d.ID) || d.Weight == 0 || d.Duration < 0 || d.Cooldown < 0 {
 		return fmt.Errorf("invalid event ID, weight or timing")
 	}
 	if d.Visibility != Private && d.Visibility != Global {
@@ -113,7 +113,7 @@ func (d Definition) Validate() error {
 	}
 	seen := make(map[string]bool)
 	for _, choice := range d.Choices {
-		if strings.TrimSpace(choice.ID) == "" || seen[choice.ID] || !validEffects(choice.Effects) {
+		if !validEventID(choice.ID) || seen[choice.ID] || !validEffects(choice.Effects) {
 			return fmt.Errorf("invalid or duplicate choice %q", choice.ID)
 		}
 		seen[choice.ID] = true
