@@ -19,6 +19,10 @@ func TestPhase5CProductionRouting(t *testing.T) {
 	testPersonalRouting(t, "productionUpdate")
 }
 
+func TestPhase7B3ContactRouting(t *testing.T) {
+	testPersonalRouting(t, "contactUpdate")
+}
+
 func testPersonalRouting(t *testing.T, topic string) {
 	m := connection.NewConnectionManager()
 	c := &gameclient.Client{}
@@ -27,7 +31,30 @@ func testPersonalRouting(t *testing.T, topic string) {
 	b := openViewSocket(t, m, "b", true)
 	legacy := openViewSocket(t, m, "legacy", false)
 	update := func(user string, rev int) *pb.Broadcast {
-		return &pb.Broadcast{InstanceId: "m", Topic: topic, TargetUserIds: []string{user}, Payload: []byte(fmt.Sprintf(`{"viewer_id":%q,"revision":%d}`, user, rev))}
+		extra := ""
+		if topic == "contactUpdate" {
+			extra = `,"contacts":[{"user_id":"c","cause":"ability","discovered_by_me":true,"teammate":false,"x":0,"y":-1,"at_unix_ms":12}]`
+		}
+		return &pb.Broadcast{InstanceId: "m", Topic: topic, TargetUserIds: []string{user}, Payload: []byte(fmt.Sprintf(`{"viewer_id":%q,"revision":%d%s}`, user, rev, extra))}
+	}
+	if topic == "contactUpdate" {
+		c.OnBroadcast(update("a", 10))
+		a.empty(t)
+		a.session.AuthStatus = true
+		b.session.AuthStatus = true
+		legacy.session.AuthStatus = true
+		for _, extra := range []string{`,"target_id":""`, `,"target_id":null`, `,"view":{}`} {
+			msg := update("a", 10)
+			msg.Payload = append(msg.Payload[:len(msg.Payload)-1], extra+"}"...)
+			c.OnBroadcast(msg)
+		}
+		prod := update("a", 3)
+		prod.Topic = "productionUpdate"
+		prod.Payload = []byte(`{"viewer_id":"a","revision":3}`)
+		c.OnBroadcast(prod)
+		if !bytes.Contains(a.read(t), []byte("productionUpdate")) {
+			t.Fatal("missing production")
+		}
 	}
 	for _, users := range [][]string{nil, {"b"}, {"a", "b"}} {
 		msg := update("a", 10)

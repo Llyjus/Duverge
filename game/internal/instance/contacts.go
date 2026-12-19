@@ -62,3 +62,44 @@ func (i *GameInstance) contactOnWork(n int, at time.Time) error {
 	}
 	return nil
 }
+
+// Older checkpoints only tracked which teams had unlocked shared vision.
+func (i *GameInstance) restoreContacts() error {
+	p := &i.private
+	if !p.Contacts.Valid() {
+		return ErrInvalidState
+	}
+	for _, r := range p.Contacts {
+		if _, ok := i.players[r.Discoverer]; !ok {
+			return ErrInvalidState
+		}
+		if _, ok := i.players[r.Other]; !ok {
+			return ErrInvalidState
+		}
+		teammate := p.Lineup.Partner(r.Discoverer) == r.Other
+		if r.Cause == "legacy" {
+			if !teammate {
+				return ErrInvalidState
+			}
+			continue
+		}
+		if _, ok := i.board.At(r.Position); !ok || r.At.UnixMilli() <= 0 ||
+			r.Cause == "base" && i.baseOwner(r.Position) != r.Other ||
+			r.Cause == "contest" && teammate {
+			return ErrInvalidState
+		}
+	}
+	for j, linked := range p.Linked {
+		if !linked {
+			continue
+		}
+		u := p.Lineup.Users
+		records, err := p.Contacts.Add(diplomacy.Record{Discoverer: u[2*j], Other: u[2*j+1], Cause: "legacy"})
+		if err != nil {
+			return ErrInvalidState
+		}
+		p.Contacts = records
+	}
+	p.Linked = [2]bool{}
+	return nil
+}

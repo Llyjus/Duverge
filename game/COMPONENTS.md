@@ -316,3 +316,8 @@ HasContact 表示本局内的双向接触，IsTeammate 表示双打固定队伍�
 存活且已接触的双方可私聊、定向交易，正在交战也不改变接触关系。队友始终禁止互攻和资源争夺。淘汰保留历史并关闭交互权限。CanTrade、TradeRecipients 和 CanTradeWithRule 为 7C 提供校验，TradeException 只允许受信任规则为特定交易豁免接触，不能开放聊天或越过存活校验。尚未实现交易转账。
 
 局内沿用 TCP chat 的 private 消息，data 使用 to、type、content。Gateway 检查登录会话与当前对局，Game 校验双方身份与接触后仅向接收方的 Gateway 投递。聊天不消耗玩法操作序号。进行中关闭房间广播以避免绕过接触，等待房间仍可群聊。
+
+### 7B-3 双向通知与恢复
+启用 private_updates 的连接在建立接触和重连后收到 contactUpdate。viewer_id、revision 和 contacts 构成本人的累计快照。以 user_id 去重，首次连接或重连可直接用快照初始化列表。每条记录包含 cause、discovered_by_me、teammate、at_unix_ms 和相对本人基地的 x、y，坐标可以为零。双方获知接触点，不会因此获得额外地块或资源视野。本人 privateStateUpdate 的 view 中有接触时同步 contacts，符合条件的观战者按照被观战者视角读取。
+
+checkpoint 恢复会检查成员、重复关系、位置和原因。旧版双打已共享视野的队友转换为 legacy 记录，省略时间和坐标，双方 discovered_by_me 均为 false，发现者未知。默认内存模式无需新增 Redis 写入。

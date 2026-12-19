@@ -77,7 +77,7 @@ func (i *GameInstance) validateLineup() error {
 func (i *GameInstance) ally(u string) string {
 	l := i.private.Lineup
 	if v := l.Partner(u); v != "" {
-		if _, ok := i.private.Contacts.Find(u, v); ok || i.private.Linked[l.Team(u)-1] {
+		if _, ok := i.private.Contacts.Find(u, v); ok {
 			return v
 		}
 	}

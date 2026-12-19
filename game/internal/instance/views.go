@@ -63,6 +63,9 @@ func (i *GameInstance) viewLocked(viewer, target string, now time.Time) View {
 	i.foodFields(target, allowed, fields)
 	if viewer == target {
 		i.battleFields(viewer, fields)
+		if contacts := i.contactViews(viewer); len(contacts) > 0 {
+			fields["contacts"] = contacts
+		}
 	}
 	if allowed&visibility.Recruitment != 0 {
 		t, ok := i.tasks.Get(incomePrefix + target)
@@ -176,6 +179,7 @@ func (i *GameInstance) publish(d *dispatch) {
 	}
 	sent := map[pair]fingerprint{}
 	spectators := map[string][2]uint64{}
+	sentContacts := map[string][2]uint64{}
 	sentMaps := map[string]sentMap{}
 	sentProduction := map[string]productionKey{}
 	sentSurvival := map[string]survivalKey{}
@@ -199,6 +203,7 @@ func (i *GameInstance) publish(d *dispatch) {
 		i.publishClaims(d)
 		for _, viewer := range viewers {
 			i.publishSpectator(d, viewer, spectators)
+			i.publishContacts(d, viewer, sentContacts)
 			i.mu.RLock()
 			dead := i.gameplay[viewer].Status() == player.Eliminated
 			i.mu.RUnlock()

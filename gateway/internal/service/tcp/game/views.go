@@ -109,6 +109,11 @@ func deliverPersonal(manager *connection.ConnectionManager, b *pb.Broadcast) {
 			return
 		}
 		s.QueueSpectator(b.InstanceId, h.Revision, viewFrames(b, h))
+	case "contactUpdate":
+		if !s.AuthStatus || !validContactUpdate(b.Payload, user) {
+			return
+		}
+		s.QueueContacts(b.InstanceId, h.Revision, viewFrames(b, h))
 	case "productionUpdate":
 		s.QueueProduction(b.InstanceId, h.Revision, viewFrames(b, h))
 	case "survivalUpdate":

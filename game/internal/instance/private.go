@@ -421,6 +421,9 @@ func (i *GameInstance) restorePrivate(saved *privateState, defaults config.Rules
 	if err := i.validateLineup(); err != nil {
 		return err
 	}
+	if err := i.restoreContacts(); err != nil {
+		return err
+	}
 	expected := map[string]bool{}
 	if err := i.restoreExploration(now, expected); err != nil {
 		return err
