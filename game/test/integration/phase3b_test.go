@@ -60,7 +60,10 @@ func TestPhase3BViews(t *testing.T) {
 				if _, ok := m[parts[1]]; !ok || len(m) != 1 {
 					t.Fatal(m)
 				}
-				if bit > 0 && bit < 8 && m[parts[1]] != 0 {
+				if key == "recruitment.balance" && m[parts[1]] != 2 {
+					t.Fatal("wrong starting free balance", m)
+				}
+				if bit > 0 && bit < 7 && m[parts[1]] != 0 {
 					t.Fatal("missing known zero")
 				}
 			}
@@ -205,7 +208,7 @@ func TestPhase3BRecruit(t *testing.T) {
 						t.Fatal(a)
 					}
 					w := wallet3b(t, i, "u")
-					if w.Resources != (economy.Inventory{60}) || w.Recruitment.Balance != 10-2*int64(cost) || w.Recruitment.TotalSpent != 2*int64(cost) {
+					if w.Resources != (economy.Inventory{60}) || w.Recruitment.Balance != 13-2*int64(cost) || w.Recruitment.TotalSpent != 2*int64(cost)-1 {
 						t.Fatal(w)
 					}
 				})
@@ -220,14 +223,15 @@ func TestPhase3BRecruit(t *testing.T) {
 				_, err := i.Join("g", "r", "b")
 				must3b(t, err)
 			}
+			seedRoles(t, i, "b")
 			_, err := i.Reconnect("g", "b")
 			must3b(t, err)
-			if wallet3b(t, i, "b").Recruitment.Balance != 2 || len(i.GetTasksByOwner(scheduler.Player, "b")) != 4 {
+			if wallet3b(t, i, "b").Recruitment.Balance != 4 || len(i.GetTasksByOwner(scheduler.Player, "b")) != 4 {
 				t.Fatal("duplicate credit")
 			}
 			tick3b(15 * time.Second)
 			a, b := wallet3b(t, i, "a"), wallet3b(t, i, "b")
-			if a.FoodDebt != 120 || a.Recruitment.Balance != 1 || b.Resources[0] != 120 || b.Recruitment.Balance != 3 {
+			if a.FoodDebt != 120 || a.Recruitment.Balance != 3 || b.Resources[0] != 120 || b.Recruitment.Balance != 5 {
 				t.Fatal("phase drift")
 			}
 		})
@@ -249,11 +253,11 @@ func TestPhase3BRecruit(t *testing.T) {
 			}
 			must3b(t, i.ResumeRecruitment("a"))
 			tick3b(5*time.Second - time.Nanosecond)
-			if wallet3b(t, i, "a").Recruitment.Balance != 0 {
+			if wallet3b(t, i, "a").Recruitment.Balance != 3 {
 				t.Fatal("early")
 			}
 			tick3b(time.Nanosecond)
-			if wallet3b(t, i, "a").Recruitment.Balance != 1 || wallet3b(t, i, "b").Recruitment.Balance != 2 {
+			if wallet3b(t, i, "a").Recruitment.Balance != 4 || wallet3b(t, i, "b").Recruitment.Balance != 4 {
 				t.Fatal("wrong cycle")
 			}
 		})
@@ -263,6 +267,7 @@ func TestPhase3BRecruit(t *testing.T) {
 			i := gameplayMatch(t)
 			_, err := i.JoinWithLoadout("g", "r", "a", customPreset(t))
 			must3b(t, err)
+			seedRoles(t, i, "a")
 			tick3b(30 * time.Second)
 			_, err = i.Join("g", "r", "a")
 			must3b(t, err)
@@ -290,7 +295,7 @@ func TestPhase3BRecruit(t *testing.T) {
 				})
 			}
 			wg.Wait()
-			if successes.Load() != 1 || wallet3b(t, i, "a").Recruitment.Balance != 1 {
+			if successes.Load() != 1 || wallet3b(t, i, "a").Recruitment.Balance != 4 {
 				t.Fatal(successes.Load())
 			}
 			if _, err := i.Move("g", "a", 1, "move", []byte(`{"dx":1}`)); err == nil {
@@ -309,7 +314,7 @@ func TestPhase3BRecruit(t *testing.T) {
 			tick3b(30 * time.Second)
 			must3b(t, i.TransitionPlayer("a", player.Eliminated))
 			tick3b(time.Minute)
-			if wallet3b(t, i, "a").Recruitment.Balance != 1 {
+			if wallet3b(t, i, "a").Recruitment.Balance != 3 {
 				t.Fatal("credit after elimination")
 			}
 			if _, err := i.Recruit("g", "a", 1, []byte(one3b)); err == nil {
@@ -321,10 +326,10 @@ func TestPhase3BRecruit(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			i := gameplayMatch(t, "a")
 			tick3b(30 * time.Second)
-			if _, err := i.Recruit("g", "a", 1, []byte(strings.Replace(one3b, "quantity\":1", "quantity\":2", 1))); err == nil {
+			if _, err := i.Recruit("g", "a", 1, []byte(strings.Replace(one3b, "quantity\":1", "quantity\":5", 1))); err == nil {
 				t.Fatal("overdraft")
 			}
-			if wallet3b(t, i, "a").Recruitment.Balance != 1 || len(gameplayState(t, i, "a").Roster()) != 3 {
+			if wallet3b(t, i, "a").Recruitment.Balance != 3 || len(gameplayState(t, i, "a").Roster()) != 3 {
 				t.Fatal("partial batch")
 			}
 			_, err := i.Recruit("g", "a", 1, []byte(one3b))

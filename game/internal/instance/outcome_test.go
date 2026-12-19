@@ -25,6 +25,7 @@ func TestDecisiveWriteConflict(t *testing.T) {
 	scoutOK(t, e)
 	for _, u := range users {
 		_, e = i.Join("g", "r", u)
+		staffFixture(t, i, u)
 		scoutOK(t, e)
 	}
 	for j, u := range users[:2] {
@@ -71,6 +72,7 @@ func TestWorkingSiteContact(t *testing.T) {
 	defer m.StopAll(context.Background())
 	i, e := m.CreateMatch("i", "r", "duo", []string{"a", "b", "c", "d"})
 	scoutOK(t, e)
+	staffFixture(t, i, "b")
 	// Use a crop beside a's base. Have b approach and work it without
 	// scouting a's base. The empty crop alone must not establish contact.
 	p := farm5(t, i, "a")

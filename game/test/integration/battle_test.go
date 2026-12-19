@@ -120,7 +120,7 @@ func TestPhase6ARecruitAndTimeout(t *testing.T) {
 			t.Fatal(r)
 		}
 		w, _ := i.Wallet("a")
-		if w.Resources[0] != 111 || w.Recruitment.TotalSpent != 1 {
+		if w.Resources[0] != 111 || w.Recruitment.TotalSpent != 0 || w.Recruitment.Dedicated.Military != 0 {
 			t.Fatal(w)
 		}
 	})

@@ -40,7 +40,7 @@ func TestSiegeLoot(t *testing.T) {
 }
 
 func TestSiegeBase(t *testing.T) {
-	s := initialPlayer(t)
+	s := playerWithEachProfession(t)
 	cp := s.Snapshot()
 	cp.Status = player.Eliminated
 	if _, err := player.Restore(cp); err != nil {
@@ -79,7 +79,7 @@ func TestSiegeBase(t *testing.T) {
 }
 
 func TestSiegeStats(t *testing.T) {
-	s := initialPlayer(t)
+	s := playerWithEachProfession(t)
 	if s.SetBaseStats(15, 1000) != nil || s.BaseHP() != 10 || s.RepairBase(math.MaxInt) != nil || s.BaseHP() != 15 {
 		t.Fatal(s.BaseHP())
 	}

@@ -8,7 +8,7 @@ import (
 )
 
 func TestMilitaryTransferAtomicity(t *testing.T) {
-	s := initialPlayer(t)
+	s := playerWithEachProfession(t)
 	if _, err := s.Add(character.Military, 2); err != nil {
 		t.Fatal(err)
 	}

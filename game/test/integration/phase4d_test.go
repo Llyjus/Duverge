@@ -81,7 +81,8 @@ func TestPhase4DSharedWater(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		c := p.Roster()[1]
+		c, err := p.Add(character.Production, 1)
+		productionOK(t, err)
 		if b.Assign(sea, c) == nil || b.Assign(fresh, c) != nil || b.Recall(fresh, c.ID) == nil || b.Assign(mine, c) == nil || b.Validate() != nil {
 			t.Fatal(owner)
 		}
@@ -90,7 +91,7 @@ func TestPhase4DSharedWater(t *testing.T) {
 			t.Fatal(owner)
 		}
 		restored, err := player.Restore(p.Snapshot())
-		if err != nil || restored.Roster()[1].Status != character.Trapped {
+		if err != nil || restored.Roster()[0].Status != character.Trapped {
 			t.Fatal(owner, err)
 		}
 	}

@@ -36,6 +36,7 @@ func scoutClock(t *testing.T, fn func(*testing.T, *GameInstance)) {
 		scoutOK(t, err)
 		for _, u := range []string{"a", "b", "c", "d"} {
 			_, err = i.Join("g", "r", u)
+			staffFixture(t, i, u)
 			scoutOK(t, err)
 		}
 		synctest.Wait()
@@ -176,6 +177,7 @@ func TestPhase4CDueBoundary(t *testing.T) {
 		scoutOK(t, i.Start())
 		defer i.Stop()
 		_, err = i.Join("g", "r", "a")
+		staffFixture(t, i, "a")
 		scoutOK(t, err)
 		target := *i.private.Exploration["a"].Target
 		time.Sleep(10 * time.Second)
@@ -212,6 +214,7 @@ func TestPhase4CRecovery(t *testing.T) {
 	i, err := m.CreateInstanceForRoom("i", "r")
 	scoutOK(t, err)
 	_, err = i.Join("g", "r", "a")
+	staffFixture(t, i, "a")
 	scoutOK(t, err)
 	_, err = i.Explore("g", "a", 1, []byte(`{"mode":"directional","x":777,"y":-11}`))
 	scoutOK(t, err)
@@ -278,6 +281,7 @@ func TestPhase4CManyMatches(t *testing.T) {
 			matches[n] = i
 			for _, u := range []string{"a", "b", "c", "d"} {
 				_, err := i.Join("g", "r"+id, u)
+				staffFixture(t, i, u)
 				scoutOK(t, err)
 				if view, ok := i.ExplorationView(u); !ok || view.Mode != exploration.Random {
 					t.Fatal("not automatic")

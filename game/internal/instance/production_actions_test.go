@@ -123,6 +123,7 @@ func TestPhase5CContention(t *testing.T) {
 func TestPhase5CRedis(t *testing.T) {
 	_, i, cache, _ := memoryFixture(t)
 	_, e := i.Join("g", "r", "a")
+	staffFixture(t, i, "a")
 	scoutOK(t, e)
 	p := farm5(t, i, "a")
 	a, b := sitePayload(i, "a", p, "2"), sitePayload(i, "a", p, "")

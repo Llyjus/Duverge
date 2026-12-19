@@ -15,16 +15,6 @@ func validOwner(id string) bool {
 	return id != "" && utf8.ValidString(id)
 }
 
-func starters(l loadout.Locked) []character.Profession {
-	var out []character.Profession
-	for _, p := range character.Professions() {
-		if _, ok := l.Lookup(p, 1); ok {
-			out = append(out, p)
-		}
-	}
-	return out
-}
-
 func New(owner string, l loadout.Locked) (State, error) {
 	if !validOwner(owner) || !l.Hero().Hero {
 		return State{}, ErrInvalid
@@ -32,11 +22,6 @@ func New(owner string, l loadout.Locked) (State, error) {
 	s := State{owner: owner, status: Initializing, hp: InitialHP, maxHP: InitialHP, preset: l}
 	if err := s.Transition(Active); err != nil {
 		return State{}, err
-	}
-	for _, p := range starters(l) {
-		if _, err := s.Add(p, 1); err != nil {
-			return State{}, err
-		}
 	}
 	return s, nil
 }
@@ -117,10 +102,6 @@ func Restore(cp Snapshot) (State, error) {
 	if err != nil {
 		return State{}, err
 	}
-	initial := uint64(len(starters(l)))
-	if cp.Serial < initial {
-		return State{}, ErrInvalid
-	}
 	s := State{owner: cp.OwnerID, status: cp.Status, hp: cp.BaseHP, maxHP: cp.MaxHP, defense: cp.Defense, preset: l, serial: cp.Serial}
 	seen := map[string]bool{}
 	sources := map[string]bool{}
@@ -128,7 +109,7 @@ func Restore(cp Snapshot) (State, error) {
 		n, valid := instanceSerial(c)
 		t, ok := l.ByID(c.Template.ID)
 		if src, imported := cp.Imported[c.ID]; imported {
-			if n <= initial || !validSource(src, s.owner) || src.Modifier != 0 || sources[src.ID] {
+			if !validSource(src, s.owner) || src.Modifier != 0 || sources[src.ID] {
 				return State{}, ErrInvalid
 			}
 			sources[src.ID] = true

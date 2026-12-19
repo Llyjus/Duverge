@@ -712,10 +712,10 @@ Game 和 Gateway 通过现有的 `GameService.Connect` 双向流传递实例完�
 使用加入回执中的实例 ID。移动和招募共用每名玩家的操作序号。失败不消耗序号，超时后应重连确认已接受的序号，再决定是否重试。
 
 ```json
-{"version":"1.0","type":"game","request_id":"r1","data":{"type":"playerAction","room_id":"12345","instance_id":"match","sequence":1,"action_type":"recruit","payload":{"profession":"production","cost":2,"quantity":1}}}
+{"version":"1.0","type":"game","request_id":"r1","data":{"type":"playerAction","room_id":"12345","instance_id":"match","sequence":1,"action_type":"recruit","payload":{"template_id":"production-2","quantity":1}}}
 ```
 
-- 服务器按职业（`military`、`production`、`exploration`）和费用（1 至 5）查询锁定阵容。每次从同一槽位招募 1 至 100 名角色，整批成功或失败。上例花费 2 点，按默认阵容计算，生产人口从 1 增至 2，生产点从 1 增至 2.8。
+- 初始普通角色为零。每个职业选择 5 个不同模板，费用可重复。用 template_id 招募 1 至 100 名同模板角色，旧版职业与费用组合只在唯一匹配时生效。本人 view.recruitment.dedicated 内 military、production、exploration 各 1 点，另有 2 点自由点。定时发放和余额、累计收支仅计算自由点。上例先扣 1 个生产专属点，再扣 1 个自由点，获得第一名生产角色，生产能力为 1.8。
 - 初始粮食由 `GAME_INITIAL_FOOD` 指定，默认 150，其余库存为 0。粮食、源矿、晶矿、一级核心、二级核心、三级核心和魔石分别使用 `food`、`origin_ore`、`crystal_ore`、`tier1_core`、`tier2_core`、`tier3_core`、`mana_stone`，数量均为整数。招募点独立计算。默认每 30 秒（`GAME_RECRUITMENT_INTERVAL`）获得 1 点（`GAME_RECRUITMENT_AMOUNT`）。首次晚加入按开局以来的完整周期补发，暂停时冻结进度，已有余额仍可使用。
 - 以 `actionResponse` 判断操作成败，异步推送可能在回执之前或之后到达。`privateStateUpdate` 发送本人状态，`playerViewUpdate` 发送获准查看的某个玩家的状态。两者与公共 `gameStateUpdate` 的版本独立。按实例、`viewer_id` 和 `target_id` 分别记录 `data.state.revision`。加入或重连时清空旧视图，之后用较新消息的 `view` 整体覆盖该目标的视图。缺失字段表示未知，显式的 0 表示已知数量为零，空对象表示撤销之前可见的全部信息。
 - 本人 `view.recruitment` 包含余额 `balance`、累计获得 `total_earned`、累计消耗 `total_spent`、每次发放量 `amount`、周期 `interval_ms`、下次发放时间 `next_at_unix_ms` 和暂停状态 `paused`。获授权的观察者只能看余额。每个职业的 `population` 为人数，`power` 为实际能力点的千分值，例如 2800 表示 2.8 点。客户端不能自行授予权限。

@@ -19,6 +19,7 @@ func match6D(t *testing.T, mode string) *instance.GameInstance {
 	for _, u := range []string{"d", "a", "c", "b"} {
 		_, e = i.Join("g", "r", u)
 		productionOK(t, e)
+		seedRoles(t, i, u)
 	}
 	return i
 }

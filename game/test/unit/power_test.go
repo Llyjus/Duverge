@@ -24,7 +24,7 @@ func TestPhase2Power(t *testing.T) {
 		})
 	}
 	t.Run("fixed point repeated additions", func(t *testing.T) {
-		s := initialPlayer(t)
+		s := playerWithEachProfession(t)
 		for range 10 {
 			if _, err := s.Add(character.Production, 2); err != nil {
 				t.Fatal(err)
@@ -35,7 +35,7 @@ func TestPhase2Power(t *testing.T) {
 		}
 	})
 	t.Run("independent modifier", func(t *testing.T) {
-		s := initialPlayer(t)
+		s := playerWithEachProfession(t)
 		before := s.Attributes()
 		if err := s.SetModifier(s.Roster()[2].ID, 375); err != nil {
 			t.Fatal(err)
@@ -46,19 +46,19 @@ func TestPhase2Power(t *testing.T) {
 		}
 	})
 	t.Run("zero effective", func(t *testing.T) {
-		s := initialPlayer(t)
+		s := playerWithEachProfession(t)
 		if s.SetModifier(s.Roster()[1].ID, -power.One) != nil || s.Attributes().Power.Production.Effective != 0 || s.Attributes().Population.Total() != 3 {
 			t.Fatal(s.Attributes())
 		}
 	})
 	t.Run("individual overflow", func(t *testing.T) {
-		s := initialPlayer(t)
+		s := playerWithEachProfession(t)
 		if s.SetModifier(s.Roster()[0].ID, math.MaxInt64) == nil {
 			t.Fatal("accepted overflow")
 		}
 	})
 	t.Run("sum overflow", func(t *testing.T) {
-		s := initialPlayer(t)
+		s := playerWithEachProfession(t)
 		if err := s.SetModifier(s.Roster()[0].ID, math.MaxInt64-power.One); err != nil {
 			t.Fatal(err)
 		}

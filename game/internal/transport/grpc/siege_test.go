@@ -3,6 +3,7 @@ package grpc
 import (
 	"context"
 	"fmt"
+	"game/internal/character"
 	"game/internal/instance"
 	pb "game/proto/gateway/gen"
 	"testing"
@@ -23,6 +24,9 @@ func TestPhase6CStream(t *testing.T) {
 			if _, e = i.Join("g", "r", u); e != nil {
 				t.Fatal(e)
 			}
+		}
+		if _, err := i.AddCharacter("b", character.Military, 1); err != nil {
+			t.Fatal(err)
 		}
 		p, _ := i.BasePosition("a")
 		b, _ := i.BasePosition("b")

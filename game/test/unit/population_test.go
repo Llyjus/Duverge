@@ -13,14 +13,14 @@ func TestPhase2Population(t *testing.T) {
 		}
 	})
 	t.Run("hero excluded", func(t *testing.T) {
-		s := initialPlayer(t)
+		s := playerWithEachProfession(t)
 		if s.Attributes().Population != (population.Counts{Military: 1, Production: 1, Exploration: 1}) {
 			t.Fatal(s.Attributes())
 		}
 	})
 	for _, p := range character.Professions() {
 		t.Run(string(p)+" high cost still one", func(t *testing.T) {
-			s := initialPlayer(t)
+			s := playerWithEachProfession(t)
 			c, err := s.Add(p, 5)
 			if err != nil {
 				t.Fatal(err)
@@ -38,7 +38,7 @@ func TestPhase2Population(t *testing.T) {
 		})
 	}
 	t.Run("no roster cap", func(t *testing.T) {
-		s := initialPlayer(t)
+		s := playerWithEachProfession(t)
 		for range 128 {
 			if _, err := s.Add(character.Production, 5); err != nil {
 				t.Fatal(err)

@@ -27,6 +27,9 @@ func TestMilitaryTransferCheckpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := seller.AddBatchByID("foreign", 1); err != nil {
+		t.Fatal(err)
+	}
 	if err := seller.SetModifier("a:b:1", 500); err != nil {
 		t.Fatal(err)
 	}
@@ -54,16 +57,16 @@ func TestMilitaryTransferCheckpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := restored.Roster()[3]
-	if c.ID != "c:4" || c.OwnerID != "c" || c.Modifier != 0 || !c.Template.Equal(templates[1]) || !slices.Contains(restored.GlobalPassives(), "shield") || restored.Attributes().Population.Military != 2 || restored.Attributes().Power.Military.Effective != 4200 || !reflect.DeepEqual(restored.Loadout(), loadout.Default()) {
+	c := restored.Roster()[0]
+	if c.ID != "c:1" || c.OwnerID != "c" || c.Modifier != 0 || !c.Template.Equal(templates[1]) || !slices.Contains(restored.GlobalPassives(), "shield") || restored.Attributes().Population.Military != 1 || restored.Attributes().Power.Military.Effective != 3200 || !reflect.DeepEqual(restored.Loadout(), loadout.Default()) {
 		t.Fatal(c, restored.Attributes())
 	}
-	cp.Roster[3].Template.Base++
+	cp.Roster[0].Template.Base++
 	if _, err := player.Restore(cp); err == nil {
 		t.Fatal("accepted altered import")
 	}
 	recruited, err := restored.Add(character.Military, 1)
-	if err != nil || recruited.ID != "c:5" || recruited.Template.ID != "military-1" {
+	if err != nil || recruited.ID != "c:2" || recruited.Template.ID != "military-1" {
 		t.Fatal(recruited, err)
 	}
 }

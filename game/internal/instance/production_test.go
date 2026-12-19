@@ -306,6 +306,7 @@ func TestPhase5AMineHandoff(t *testing.T) {
 func TestPhase5AMemoryAndLegacy(t *testing.T) {
 	_, i, cache, _ := memoryFixture(t)
 	_, err := i.Join("g", "r", "a")
+	staffFixture(t, i, "a")
 	scoutOK(t, err)
 	before, err := cache.Get("game_match:i")
 	scoutOK(t, err)
@@ -332,6 +333,7 @@ func TestPhase5AMemoryAndLegacy(t *testing.T) {
 	defer old.Stop()
 	scoutOK(t, old.Start())
 	_, err = old.Join("g", "r", "a")
+	staffFixture(t, old, "a")
 	scoutOK(t, err)
 	mine := findMine(t, old)
 	if cell, _ := old.board.At(mine); cell.Mine.OriginOre != 100 {
@@ -350,6 +352,7 @@ func TestPhase5AConcurrentMatches(t *testing.T) {
 			scoutOK(t, err)
 			for _, u := range []string{"a", "b", "c", "d"} {
 				_, err = i.Join("g", "r"+id, u)
+				staffFixture(t, i, u)
 				scoutOK(t, err)
 				scoutOK(t, i.AssignProducer(u, u+":2", farm5(t, i, u)))
 			}

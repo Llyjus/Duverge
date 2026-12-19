@@ -75,7 +75,8 @@ func reserved(id string) bool {
 
 func (i *GameInstance) initWallet(user string, now time.Time) error {
 	r := i.private.Rules
-	w := Wallet{Resources: economy.Inventory{r.InitialFood}, Recruitment: recruitment.Account{Amount: r.Amount}}
+	w := Wallet{Resources: economy.Inventory{r.InitialFood}, Recruitment: recruitment.NewStarting()}
+	w.Recruitment.Amount = r.Amount
 	if i.gameplay[user].Status() == player.Active {
 		start := i.createdAt
 		if start.IsZero() {
@@ -270,7 +271,7 @@ func (i *GameInstance) Recruit(gateway, user string, seq uint64, data []byte) (U
 		if !ok {
 			return recruitment.ErrInvalid
 		}
-		if err := w.Recruitment.Spend(int64(t.Cost * r.Quantity)); err != nil {
+		if err := w.Recruitment.SpendFor(t.Profession, int64(t.Cost*r.Quantity)); err != nil {
 			return err
 		}
 		if score := i.score(user); score != nil {

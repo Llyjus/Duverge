@@ -69,6 +69,7 @@ func TestDuoTimeoutAndDelivery(t *testing.T) {
 		for _, u := range []string{"a", "b", "c", "d"} {
 			_, e = i.Join("g", "r", u)
 			productionOK(t, e)
+			seedRoles(t, i, u)
 		}
 		time.Sleep(2 * time.Second)
 		synctest.Wait()
@@ -150,6 +151,7 @@ func TestShortSoloSiege(t *testing.T) {
 			for j := len(users) - 1; j >= 0; j-- {
 				_, err = i.Join("g", "r", users[j])
 				productionOK(t, err)
+				seedRoles(t, i, users[j])
 			}
 			winner := users[len(users)-1]
 			if len(users) == 3 {

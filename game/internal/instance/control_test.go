@@ -231,6 +231,7 @@ func TestPhase6BRedis(t *testing.T) {
 	_, i, cache, _ := memoryFixture(t)
 	for _, u := range []string{"a", "b"} {
 		_, e := i.Join("g", "r", u)
+		staffFixture(t, i, u)
 		scoutOK(t, e)
 	}
 	p := farm5(t, i, "a")

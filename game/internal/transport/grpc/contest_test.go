@@ -3,6 +3,7 @@ package grpc
 import (
 	"context"
 	"fmt"
+	"game/internal/character"
 	"game/internal/instance"
 	"game/internal/tile"
 	pb "game/proto/gateway/gen"
@@ -24,6 +25,9 @@ func TestPhase6BStream(t *testing.T) {
 		for _, u := range []string{"a", "b"} {
 			if _, e = i.Join("g", "r", u); e != nil {
 				t.Fatal(e)
+			}
+			if _, err := i.AddCharacter(u, character.Production, 1); err != nil {
+				t.Fatal(err)
 			}
 		}
 		var p tile.Position
@@ -54,7 +58,7 @@ func TestPhase6BStream(t *testing.T) {
 				t.Fatal(e)
 			}
 		}
-		if e := i.AssignProducer("a", "a:2", p); e != nil {
+		if e := i.AssignProducer("a", "a:1", p); e != nil {
 			t.Fatal(e)
 		}
 		var response *pb.ActionResponse
@@ -70,7 +74,7 @@ func TestPhase6BStream(t *testing.T) {
 		defer h.completions.Unregister(s)
 		for _, kind := range []string{"assignProduction", "contestResource"} {
 			response = nil
-			action := &pb.PlayerAction{UserId: "b", InstanceId: "i", Sequence: 1, ActionType: kind, Payload: fmt.Appendf(nil, `{"x":%d,"y":%d,"character_id":"2","tile_revision":2}`, p.X-b.X, p.Y-b.Y)}
+			action := &pb.PlayerAction{UserId: "b", InstanceId: "i", Sequence: 1, ActionType: kind, Payload: fmt.Appendf(nil, `{"x":%d,"y":%d,"character_id":"1","tile_revision":2}`, p.X-b.X, p.Y-b.Y)}
 			if e := h.player(s, &pb.GatewayMessage{Body: &pb.GatewayMessage_PlayerAction{PlayerAction: action}}); e != nil {
 				t.Fatal(e)
 			}

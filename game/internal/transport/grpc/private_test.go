@@ -73,9 +73,9 @@ func TestPhase3BPrivateRouting(t *testing.T) {
 		check("a", "privateStateUpdate", `"food":150`)
 		check("b", "playerViewUpdate", `"view":{}`)
 		time.Sleep(30 * time.Second)
-		check("a", "privateStateUpdate", `"balance":1`)
-		check("b", "privateStateUpdate", `"balance":1`)
-		if err = h.player(sessions["a"], &pb.GatewayMessage{Body: &pb.GatewayMessage_PlayerAction{PlayerAction: &pb.PlayerAction{UserId: "a", InstanceId: "i", Sequence: 1, ActionType: "recruit", Payload: []byte(`{"profession":"production","cost":1,"quantity":1}`)}}}); err != nil {
+		check("a", "privateStateUpdate", `"balance":3`)
+		check("b", "privateStateUpdate", `"balance":3`)
+		if err = h.player(sessions["a"], &pb.GatewayMessage{Body: &pb.GatewayMessage_PlayerAction{PlayerAction: &pb.PlayerAction{UserId: "a", InstanceId: "i", Sequence: 1, ActionType: "recruit", Payload: []byte(`{"template_id":"production-2","quantity":1}`)}}}); err != nil {
 			t.Fatal(err)
 		}
 		check("a", "privateStateUpdate", `"total_spent":1`)
@@ -83,7 +83,7 @@ func TestPhase3BPrivateRouting(t *testing.T) {
 		if err = match.Grant(g); err != nil {
 			t.Fatal(err)
 		}
-		check("b", "playerViewUpdate", `"food":60`)
+		check("b", "playerViewUpdate", `"food":150`)
 		time.Sleep(time.Second)
 		check("b", "playerViewUpdate", `"view":{}`)
 	})

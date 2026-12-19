@@ -9,24 +9,32 @@ import (
 	"testing"
 )
 
-func initialPlayer(t *testing.T) player.State {
+func playerWithEachProfession(t *testing.T) player.State {
 	t.Helper()
 	s, err := player.New("a", loadout.Default())
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, prof := range character.Professions() {
+		if _, err := s.Add(prof, 1); err != nil {
+			t.Fatal(err)
+		}
+	}
 	return s
 }
 func TestPhase2Player(t *testing.T) {
-	t.Run("HP and starters", func(t *testing.T) {
-		s := initialPlayer(t)
-		if s.OwnerID() != "a" || s.Status() != player.Active || s.BaseHP() != 10 || len(s.Roster()) != 3 {
-			t.Fatal(s)
+	t.Run("empty roster and first recruit", func(t *testing.T) {
+		s, err := player.New("a", loadout.Default())
+		if err != nil || s.OwnerID() != "a" || s.Status() != player.Active || s.BaseHP() != 10 || len(s.Roster()) != 0 || s.Snapshot().Serial != 0 || s.Attributes() != (player.Attributes{}) {
+			t.Fatal(s, err)
 		}
-		for j, c := range s.Roster() {
-			if c.Template.Profession != character.Professions()[j] || c.Template.Cost != 1 || c.OwnerID != "a" || c.Status != character.Idle {
-				t.Fatal(c)
-			}
+		restored, err := player.Restore(s.Snapshot())
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := restored.Add(character.Exploration, 5)
+		if err != nil || c.ID != "a:1" || c.OwnerID != "a" || c.Status != character.Idle || c.Template.Profession != character.Exploration || c.Template.Cost != 5 {
+			t.Fatal(c, err)
 		}
 	})
 	t.Run("empty owner", func(t *testing.T) {
@@ -40,7 +48,7 @@ func TestPhase2Player(t *testing.T) {
 		}
 	})
 	t.Run("independent duplicates", func(t *testing.T) {
-		s := initialPlayer(t)
+		s := playerWithEachProfession(t)
 		c, err := s.Add(character.Military, 1)
 		if err != nil {
 			t.Fatal(err)
@@ -65,6 +73,9 @@ func TestPhase2Player(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if _, err := s.Add(character.Military, 1); err != nil {
+			t.Fatal(err)
+		}
 		c, err := s.Add(character.Military, 1)
 		if err != nil {
 			t.Fatal(err)
@@ -83,7 +94,7 @@ func TestPhase2Player(t *testing.T) {
 		}
 	})
 	t.Run("copy on write", func(t *testing.T) {
-		s := initialPlayer(t)
+		s := playerWithEachProfession(t)
 		before := s.Snapshot()
 		other := s
 		other.Roster()[0].Template.Profession = character.Production
@@ -92,7 +103,7 @@ func TestPhase2Player(t *testing.T) {
 		}
 	})
 	t.Run("removed ID stays retired", func(t *testing.T) {
-		s := initialPlayer(t)
+		s := playerWithEachProfession(t)
 		id := s.Roster()[2].ID
 		if err := s.Remove(id); err != nil {
 			t.Fatal(err)
@@ -114,7 +125,7 @@ func TestPhase2Player(t *testing.T) {
 		"negative effective": func(s *player.State) error { return s.SetModifier(s.Roster()[0].ID, -1001) },
 	} {
 		t.Run(name, func(t *testing.T) {
-			s := initialPlayer(t)
+			s := playerWithEachProfession(t)
 			before := s.Snapshot()
 			if edit(&s) == nil || !reflect.DeepEqual(before, s.Snapshot()) {
 				t.Fatal("failed edit was not atomic")
@@ -130,7 +141,7 @@ func TestPhase2Player(t *testing.T) {
 		"invalid HP":       func(cp *player.Snapshot) { cp.BaseHP = -1 },
 	} {
 		t.Run(name, func(t *testing.T) {
-			cp := initialPlayer(t).Snapshot()
+			cp := playerWithEachProfession(t).Snapshot()
 			alter(&cp)
 			if _, err := player.Restore(cp); err == nil {
 				t.Fatal("corruption accepted")
@@ -141,7 +152,7 @@ func TestPhase2Player(t *testing.T) {
 
 func TestPhase2Status(t *testing.T) {
 	t.Run("eliminated freezes roster", func(t *testing.T) {
-		s := initialPlayer(t)
+		s := playerWithEachProfession(t)
 		id := s.Roster()[0].ID
 		if err := s.Transition(player.Eliminated); err != nil {
 			t.Fatal(err)
@@ -155,7 +166,7 @@ func TestPhase2Status(t *testing.T) {
 		}
 	})
 	t.Run("finish directly", func(t *testing.T) {
-		s := initialPlayer(t)
+		s := playerWithEachProfession(t)
 		if s.Transition(player.Finished) != nil || s.Transition(player.Active) == nil || s.Remove(s.Roster()[0].ID) == nil {
 			t.Fatal(s.Status())
 		}
@@ -165,7 +176,7 @@ func TestPhase2Status(t *testing.T) {
 		}
 	})
 	t.Run("no reinitialization", func(t *testing.T) {
-		s := initialPlayer(t)
+		s := playerWithEachProfession(t)
 		if s.Transition(player.Initializing) == nil || s.Transition(player.Active) == nil || s.Transition("bad") == nil || s.Status() != player.Active {
 			t.Fatal(s.Status())
 		}

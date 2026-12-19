@@ -31,7 +31,7 @@ func TestPhase5BDebt(t *testing.T) {
 		food5b(t, i, "a", 0, 0)
 		waitScout(10 * time.Second)
 		food5b(t, i, "a", 0, 30)
-		if w, _ := i.Wallet("a"); w.Recruitment.Balance != 59 {
+		if w, _ := i.Wallet("a"); w.Recruitment.Balance != 61 {
 			t.Fatal(w)
 		}
 		waitScout(20 * time.Second)
@@ -45,7 +45,7 @@ func TestPhase5BDebt(t *testing.T) {
 		scoutOK(t, i.ApplyResources("a", economy.Change{Resource: economy.Food, Delta: 50}))
 		food5b(t, i, "a", 0, 0)
 		waitScout(time.Second)
-		if w, _ := i.Wallet("a"); w.Recruitment.Balance != 60 {
+		if w, _ := i.Wallet("a"); w.Recruitment.Balance != 62 {
 			t.Fatal(w)
 		}
 		waitScout(9 * time.Second)
@@ -64,7 +64,7 @@ func TestPhase5BSameDeadlineAndProduction(t *testing.T) {
 		scoutOK(t, i.SetProductionEfficiency("a", "a:2", 300))
 		waitScout(10 * time.Second)
 		food5b(t, i, "a", 0, 15)
-		if w, _ := i.Wallet("a"); w.Recruitment.Balance != 9 {
+		if w, _ := i.Wallet("a"); w.Recruitment.Balance != 11 {
 			t.Fatal(w)
 		}
 		waitScout(10 * time.Second)
@@ -172,6 +172,7 @@ func TestPhase5BZeroAndLateJoin(t *testing.T) {
 		}
 		time.Sleep(71 * time.Second)
 		_, err := i.Join("g", "r", "b")
+		staffFixture(t, i, "b")
 		scoutOK(t, err)
 		food5b(t, i, "a", 150, 0)
 		food5b(t, i, "b", 150, 0)
@@ -240,6 +241,7 @@ func TestPhase5BManyMatches(t *testing.T) {
 			scoutOK(t, err)
 			for _, u := range []string{"a", "b", "c", "d"} {
 				_, err = i.Join("g", "r"+id, u)
+				staffFixture(t, i, u)
 				scoutOK(t, err)
 			}
 			matches[n] = i

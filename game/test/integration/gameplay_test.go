@@ -19,7 +19,26 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
+func seedRoles(t *testing.T, i *instance.GameInstance, user string) {
+	t.Helper()
+	for _, role := range character.Professions() {
+		if _, err := i.AddCharacter(user, role, 1); err != nil {
+			t.Fatal(user, role, err)
+		}
+	}
+}
+
+// gameplayMatch supplies a working roster for scenarios that exercise existing units.
 func gameplayMatch(t *testing.T, users ...string) *instance.GameInstance {
+	t.Helper()
+	i := emptyMatch(t, users...)
+	for _, user := range users {
+		seedRoles(t, i, user)
+	}
+	return i
+}
+
+func emptyMatch(t *testing.T, users ...string) *instance.GameInstance {
 	t.Helper()
 	m := instance.NewTimedManager(time.Hour, func(context.Context, string) error { return nil })
 	t.Cleanup(func() { m.StopAll(context.Background()) })
@@ -61,9 +80,13 @@ func customPreset(t *testing.T) loadout.Locked {
 func TestPhase2Gameplay(t *testing.T) {
 	t.Run("four users twelve IDs", func(t *testing.T) {
 		users := []string{"a", "b", "c", "d"}
-		i := gameplayMatch(t, users...)
+		i := emptyMatch(t, users...)
 		ids := map[string]bool{}
 		for _, u := range users {
+			if s := gameplayState(t, i, u); len(s.Roster()) != 0 || s.Attributes().Population.Total() != 0 {
+				t.Fatal(s)
+			}
+			seedRoles(t, i, u)
 			s := gameplayState(t, i, u)
 			if s.Attributes().Population.Total() != 3 || s.BaseHP() != 10 {
 				t.Fatal(s)
@@ -103,11 +126,12 @@ func TestPhase2Gameplay(t *testing.T) {
 			t.Fatal(u, err)
 		}
 	})
-	t.Run("custom preset determines starters", func(t *testing.T) {
+	t.Run("custom preset determines added units", func(t *testing.T) {
 		i := gameplayMatch(t)
 		if _, err := i.JoinWithLoadout("g", "r", "a", customPreset(t)); err != nil {
 			t.Fatal(err)
 		}
+		seedRoles(t, i, "a")
 		s := gameplayState(t, i, "a")
 		if s.Attributes().Power.Military.Base != 1234 || s.Roster()[0].Template.ID != "secret-unit" || len(s.GlobalPassives()) != 2 {
 			t.Fatal(s)
@@ -209,8 +233,8 @@ func TestPhase2Gameplay(t *testing.T) {
 			})
 		}
 		wg.Wait()
-		if len(gameplayState(t, i, "a").Roster()) != 3 {
-			t.Fatal("multiple initializations")
+		if len(gameplayState(t, i, "a").Roster()) != 0 {
+			t.Fatal("repeat join created units")
 		}
 	})
 	t.Run("concurrent seats", func(t *testing.T) {
@@ -317,6 +341,7 @@ func TestPhase2Redis(t *testing.T) {
 		if _, err := i.JoinWithLoadout("g", "r", "a", customPreset(t)); err != nil {
 			t.Fatal(err)
 		}
+		seedRoles(t, i, "a")
 		c, err := i.AddCharacter("a", character.Production, 2)
 		if err != nil {
 			t.Fatal(err)
@@ -361,8 +386,8 @@ func TestPhase2Redis(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(gameplayState(t, i, " x ").Roster()) != 3 {
-			t.Fatal("legacy roster missing")
+		if s := gameplayState(t, i, " x "); len(s.Roster()) != 0 || !reflect.DeepEqual(s.Loadout(), loadout.Default()) {
+			t.Fatal("legacy recovery should use the default preset without inventing units")
 		}
 		u, err := i.Move("g", " x ", 3, "move", []byte(`{"dx":1}`))
 		if err != nil || u.Revision != 1 {
@@ -415,6 +440,7 @@ func TestPhase2Redis(t *testing.T) {
 		if _, err := i.Join("g", "r", "a"); err != nil {
 			t.Fatal(err)
 		}
+		seedRoles(t, i, "a")
 		before := gameplayState(t, i, "a")
 		id := before.Roster()[0].ID
 		cache.Del("room:r")

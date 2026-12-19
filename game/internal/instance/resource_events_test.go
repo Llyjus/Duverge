@@ -26,6 +26,7 @@ func eventMatch(t *testing.T, users ...string) *GameInstance {
 	scoutOK(t, i.Start())
 	for _, u := range users {
 		_, err = i.Join("g", "r", u)
+		staffFixture(t, i, u)
 		scoutOK(t, err)
 	}
 	return i
@@ -55,7 +56,7 @@ func TestPhase4ETimeline(t *testing.T) {
 			t.Fatal("unprotected schedule")
 		}
 		for u, w := range i.private.Wallets {
-			if w.Recruitment.Balance != 2 || w.FoodDebt != 3450 {
+			if w.Recruitment.Balance != 4 || w.FoodDebt != 3450 {
 				t.Fatal(u, w)
 			}
 		}
@@ -362,6 +363,7 @@ func TestPhase4EManyMatches(t *testing.T) {
 			scoutOK(t, err)
 			for _, u := range []string{"a", "b", "c", "d"} {
 				_, err = i.Join("g", "r"+id, u)
+				staffFixture(t, i, u)
 				scoutOK(t, err)
 			}
 			matches[n] = i

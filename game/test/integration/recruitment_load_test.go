@@ -35,6 +35,7 @@ func TestConcurrentRecruitmentAcrossMatches(t *testing.T) {
 				if _, err := i.Join("g", id, u); err != nil {
 					t.Fatal(err)
 				}
+				seedRoles(t, i, u)
 			}
 			err = i.Grant(visibility.Grant{Viewer: "a", Target: "b", Source: visibility.Source{Kind: visibility.Event, ID: "scan"}, Fields: visibility.MilitaryPower, Expires: time.Now().Add(6 * time.Second)})
 			if err != nil {
@@ -70,7 +71,7 @@ func TestConcurrentRecruitmentAcrossMatches(t *testing.T) {
 					w, ok := i.Wallet(u)
 					p, found := i.Gameplay(u)
 					stats := p.Attributes()
-					if !ok || !found || w.Recruitment.TotalSpent != int64(seq)*6 || w.Recruitment.Balance != 0 ||
+					if !ok || !found || w.Recruitment.TotalSpent != int64(seq)*6-1 || w.Recruitment.Balance != 3 ||
 						w.Resources[0] != 150-120*int64(seq/10) || stats.Population.Total() != 3+2*int(seq) ||
 						stats.Power.Military.Effective != power.Points(1+seq*4)*power.One {
 						t.Fatalf("instance %s player %s step %d: %+v %+v", i.GetID(), u, seq, w, stats)

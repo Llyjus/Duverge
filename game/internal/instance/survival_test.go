@@ -113,7 +113,7 @@ func TestPhase4DFamine(t *testing.T) {
 		findWater(t, i)
 		waitScout(180 * time.Second)
 		w, _ := i.Wallet("a")
-		if w.Recruitment.Balance != 59 || w.FoodDebt != 390 {
+		if w.Recruitment.Balance != 61 || w.FoodDebt != 390 {
 			t.Fatal(w)
 		}
 		waitScout(5 * time.Second)
@@ -142,13 +142,13 @@ func TestPhase4DFamine(t *testing.T) {
 		}
 		waitScout(time.Second)
 		w, _ = i.Wallet("a")
-		if w.Recruitment.Balance != 58 {
+		if w.Recruitment.Balance != 60 {
 			t.Fatal(w)
 		}
 		scoutOK(t, i.ResumeRecruitment("a"))
 		waitScout(time.Second)
 		w, _ = i.Wallet("a")
-		if w.Recruitment.Balance != 59 {
+		if w.Recruitment.Balance != 61 {
 			t.Fatal(w)
 		}
 	})
@@ -164,7 +164,7 @@ func TestPhase4DLateJoin(t *testing.T) {
 		scoutOK(t, err)
 		w, _ := i.Wallet("a")
 		v, _ := i.ExplorationView("a")
-		if w.Recruitment.Balance != 6 || v.RemainingMS != 20000 {
+		if w.Recruitment.Balance != 8 || v.RemainingMS != 10000 || !v.Paused {
 			t.Fatal(w, v)
 		}
 	})
@@ -184,6 +184,7 @@ func TestPhase4DRecovery(t *testing.T) {
 	i, err := m.CreateInstanceForRoom("i", "r")
 	scoutOK(t, err)
 	_, err = i.Join("g", "r", "a")
+	staffFixture(t, i, "a")
 	scoutOK(t, err)
 	p := findWater(t, i)
 	cache.Set("game_match:i", "conflict")

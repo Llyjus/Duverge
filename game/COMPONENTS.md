@@ -18,7 +18,7 @@
 |---|---|---|
 | 1 | instance（已有）、scheduler | 扩展 loop.go 的 runMatch，按最近到期时间唤醒。区分玩法事件与对局结束，保留 Complete 和完成通知重试。模拟时钟验证恢复后不会重复结算。 |
 | 2 | character、loadout、player、population、power | 定义角色模板和独立角色实例，校验并锁定阵容，初始化四人。验证相同角色可以独立工作，同类全局被动只生效一次。 |
-| 3 | economy、recruitment | 建立库存及独立的招募点余额。正常状态下推进 30 秒增加 1 点，招募一名 1 费角色后余额归零、人口加一。余额不足时两者都不变。 |
+| 3 | economy、recruitment | 建立库存及独立的招募点余额。正常状态下推进 30 秒增加 1 点，首次招募一名 1 费角色后对应专属点归零、人口加一。余额不足时两者都不变。 |
 | 4 | tile、world、fog、exploration | 用固定种子生成地块和出生点，按玩家构建视图。验证甲探索完成后能看到资源，未探索的乙收到的数据中没有资源详情。 |
 | 5 | production、survival | 按周期结算产粮和人口消耗。用普通农田与三人口验证每 10 秒产 15、耗 30。断粮后验证暂停招募点增长，恢复后正常增长。 |
 | 6 | battle、settlement | 接入争夺、基地伤害、掠夺、淘汰和胜负。验证同一战斗只结算一次，最后一人获胜后沿用现有完成流程。 |
@@ -65,7 +65,7 @@ return err
 ```
 
 - draft 指定主角色 HeroID 和 15 个 Slot。军事、生产、探索各有 5 个槽位，同职业可重复费用，不可重复模板，不要求携带一费，模板的职业和费用必须与槽位相符。目录和预设在边界复制模板与 PassiveIDs。重入和 Reconnect 保留已锁定阵容、角色 ID、任务与动作序号。
-- 玩家从 Initializing 进入 Active，基地生命值为 10。每个职业从锁定阵容取一个一费角色。仅 Active 能编辑名册，允许转为 Eliminated 或 Finished，Eliminated 只能转为 Finished。状态转换由后续规则显式触发。
+- 玩家从 Initializing 进入 Active，基地生命值为 10。初始普通角色为零，玩家自行招募。仅 Active 能编辑名册，允许转为 Eliminated 或 Finished，Eliminated 只能转为 Finished。状态转换由后续规则显式触发。
 - match.Gameplay(user) 返回内部只读用途的状态副本。Attributes().Population 统计三职人数，Total() 求和。每个普通角色占一人，空闲与工作状态都计入，主角不占人口。Attributes().Power 按职业汇总基础值 Base 和生效值 Effective。每个角色的生效值为基础值加当前修正，SetCharacterModifier 覆盖修正量。负生效值和整数溢出会被拒绝。
 - power.One 为 1000，1.8 点存为 1800。示例模板由 character.DefaultTemplates 提供，军事基础值依次为 1、1、2、2、4，生产为 1、1.8、2.8、3.8、5，探索暂用 1、2、3、4、5。费用仅用于定位槽位和后续招募，能力直接读取模板。
 - 通过实例的 AddCharacter、RemoveCharacter、SetCharacterStatus 和 SetCharacterModifier 编辑名册。角色 ID 在局内按玩家和递增序号唯一分配，删除后不复用。重复角色独立计数，职业固定。GlobalPassives() 按当前主角及名册中的效果 ID 去重并排序，最后一个来源移除后该效果消失。此阶段只提供数据与内部操作，招募点结算、技能效果、饥荒和战斗规则留待后续阶段。
@@ -89,7 +89,7 @@ return err
 
 - `GAME_INITIAL_FOOD` 默认 150，`GAME_RECRUITMENT_INTERVAL` 默认 30s，最小 1ms，`GAME_RECRUITMENT_AMOUNT` 默认 1。初始粮食和每次发放量可设为非负 int64。新局按开局配置初始化，V1 恢复沿用存档中的规则。
 - `economy.Inventory` 按 ID 1 至 7 存储 Food、OriginOre、CrystalOre、Tier1Core、Tier2Core、Tier3Core、ManaStone。除粮食外初始均为零。Get 查询单项，Add、Spend、AddBatch、SpendBatch 接受正整数，CanAfford 模拟整批扣款。Apply 用带符号的变化量顺序试算，任一中间值越界则整批不生效。Scale(value,n,d) 计算非负整数比例，分母为正，半数向上取整，不收交易费。
-- `match.Wallet(user)` 返回库存和独立招募点账户副本。余额等于累计获得减累计花费。可信玩法通过 ApplyResources 修改库存。招募点从 0 开始，首次加入补发自开局以来完整周期的点数。玩家各有一个 Scheduler 循环任务，同一时刻先结算到期点数，再处理招募和周期调整。重复加入、重连不会重置账户。
+- `match.Wallet(user)` 返回库存和独立招募点账户副本。余额等于累计获得减累计花费。可信玩法通过 ApplyResources 修改库存。balance、total_earned、total_spent 只统计自由点，开局自由点 2。dedicated 包含 military、production、exploration 各 1 点，优先扣对应职业点数，之后扣自由点。未用点数不占人口，不耗粮。周期只增加自由点，首次加入补发自开局以来完整周期的点数。玩家各有一个 Scheduler 循环任务，同一时刻先结算到期点数，再处理招募和周期调整。重复加入、重连不会重置账户。
 - SetRecruitmentInterval 按已完成比例改变周期，SetRecruitmentAmount 改变后续发放量。PauseRecruitment、ResumeRecruitment 保留进度，暂停期间仍可花存点，GetRecruitmentProgress 读取 0 至 1 的进度。淘汰或结束时停止该玩家发放。保留任务前缀 `game/recruitment/` 与 `game/visibility/`，通用任务编辑不操作这些任务。
 
 ### 招募动作

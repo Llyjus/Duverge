@@ -2,6 +2,7 @@ package grpc
 
 import (
 	"context"
+	"game/internal/character"
 	"game/internal/instance"
 	pb "game/proto/gateway/gen"
 	"strings"
@@ -28,6 +29,9 @@ func TestPhase6AStream(t *testing.T) {
 		for _, u := range []string{"a", "b"} {
 			if e := h.player(s, &pb.GatewayMessage{Body: &pb.GatewayMessage_PlayerJoin{PlayerJoin: &pb.PlayerJoin{UserId: u, RoomId: "r", InstanceId: "i"}}}); e != nil {
 				t.Fatal(e)
+			}
+			if _, err := i.AddCharacter(u, character.Military, 1); err != nil {
+				t.Fatal(err)
 			}
 		}
 		if _, e := i.StartBattle("contest", "a", "b", 0); e != nil {

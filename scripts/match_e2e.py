@@ -162,6 +162,7 @@ def play(stack, recovery=False, memory_crash=False, recruitment=False):
                 data = read_frame(conn)['data']
                 if data['type'] == 'privateStateUpdate':
                     view = data['state']['view']
+                    check(not view['characters'] and view['recruitment']['balance'] == 2, view)
                     check(view['technology']['level'] == 0, 'incorrect starting technology')
                     check(view['teammate_id'] == names[j ^ 1] and view['game_mode'] == 'duo'
                           and not view['map_shared'] and view['team_id'] == 1 + j // 2, view)
@@ -194,11 +195,24 @@ def play(stack, recovery=False, memory_crash=False, recruitment=False):
                 check(not notice['success'] and notice['data']['error_code'] == 'FORBIDDEN', notice)
                 break
         print('PASS no pre-contact private chat or in-game room broadcast', flush=True)
+        send(clients[0], 'game', type='playerAction', instance_id=match, room_id=room,
+             action_type='recruit', sequence=2, payload=dict(template_id='military-1', quantity=1))
+        pending = {'actionResponse', 'privateStateUpdate'}
+        while pending:
+            data = read_frame(clients[0])['data']
+            if data['type'] == 'actionResponse':
+                check(data['accepted'], data)
+                pending.discard('actionResponse')
+            elif data['type'] == 'privateStateUpdate':
+                view = data['state']['view']
+                if view['population']['military'] == 1:
+                    check(view['recruitment']['dedicated']['military'] == 0, view)
+                    pending.discard('privateStateUpdate')
         for action, payload in [('tradeCreate', dict(target=names[1], give=dict(military=['1']))),
                                 ('auctionCreate', dict(give=dict(military=['1']))),
                                 ('systemSell', dict(give=dict(military=['1'])))]:
             send(clients[0], 'game', type='playerAction', instance_id=match, room_id=room,
-                 action_type=action, sequence=2, payload=payload)
+                 action_type=action, sequence=3, payload=payload)
             pending = {'actionResponse'}
             if action == 'systemSell':
                 pending.update(['tradeResult', 'privateStateUpdate'])
@@ -403,7 +417,7 @@ def recruitment_cases(room, names, tokens, clients):
     production = [None, None]
 
     def until(index, predicate):
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + 12
         while time.monotonic() < deadline:
             msg = read_frame(clients[index])
             check(msg['type'] == 'game', msg)
@@ -417,7 +431,7 @@ def recruitment_cases(room, names, tokens, clients):
                 for clock in ('production', 'consumption'):
                     check(state[clock]['interval_ms'] > 0, state)
                 if index == 1:
-                    check(len(state['workers']) == 1 and state['workers'][0]['status'] == 'idle',
+                    check(not state['workers'],
                           'foreign production worker')
                 production[index] = state
             elif kind == 'survivalUpdate':
@@ -432,7 +446,8 @@ def recruitment_cases(room, names, tokens, clients):
                 check(state['viewer_id'] == names[index], 'wrong exploration viewer')
                 check(set(state) <= {'viewer_id', 'mode', 'target', 'destination', 'revision', 'population',
                                      'paused', 'interval_ms', 'remaining_ms', 'due_unix_ms'}, 'server-only fields')
-                check(set(state['target']) == {'x', 'y'}, 'non-relative target')
+                if state['population']:
+                    check(set(state['target']) == {'x', 'y'}, 'non-relative target')
                 exploration[index] = state
             elif kind == 'mapSnapshot':
                 check(state['viewer_id'] == names[index], 'wrong map viewer')
@@ -468,34 +483,43 @@ def recruitment_cases(room, names, tokens, clients):
         until(index, lambda k, d: latest[index] and survival[index])
         view = latest[index]
         check(view['resources']['food'] == 150 and len(view['resources']) == 7, view)
-        check(all(value == 1 for value in view['population'].values()), view)
-    print('PASS initial private water deadlines and famine state', flush=True)
-    if latest[0]['recruitment']['balance'] < 2:
-        until(0, lambda k, d: k == 'privateStateUpdate' and latest[0]['recruitment']['balance'] >= 2)
+        check(not view['characters'] and not any(view['population'].values()), view)
+        check(view['food_consumption']['amount'] == 0, view)
+        account = view['recruitment']
+        check(account['balance'] >= 2 and account['total_spent'] == 0 and
+              account['dedicated'] == dict(military=1, production=1, exploration=1), account)
+    print('PASS initial private water deadlines, empty roster and dedicated points', flush=True)
 
-    def recruit(seq, quantity):
-        send(clients[0], 'game', type='playerAction', instance_id=match, room_id=room,
+    def recruit(seq, template, quantity=1, index=0):
+        send(clients[index], 'game', type='playerAction', instance_id=match, room_id=room,
              action_type='recruit', sequence=seq,
-             payload=dict(profession='production', cost=2, quantity=quantity))
-        return until(0, lambda k, d: k == 'actionResponse')['accepted']
+             payload=dict(template_id=template, quantity=quantity))
+        return until(index, lambda k, d: k == 'actionResponse')['accepted']
 
-    check(not recruit(1, 100), 'overspent')
-    check(recruit(1, 1), 'valid recruitment failed')
+    check(not recruit(1, 'production-1', 100), 'overspent')
+    check(recruit(1, 'production-1'), 'dedicated recruitment failed')
+    if not latest[0]['characters']:
+        until(0, lambda k, d: k == 'privateStateUpdate' and latest[0]['characters'])
+    account = latest[0]['recruitment']
+    check(account['total_spent'] == 0 and account['dedicated']['production'] == 0, account)
+    check(not recruit(1, 'production-1'), 'replay accepted')
+    check(recruit(2, 'production-2'), 'free recruitment failed')
     if latest[0]['recruitment']['total_spent'] == 0:
         until(0, lambda k, d: k == 'privateStateUpdate' and latest[0]['recruitment']['total_spent'] == 2)
-    check(not recruit(1, 1), 'replay accepted')
+    if latest[0]['recruitment']['balance'] == 0:
+        until(0, lambda k, d: k == 'privateStateUpdate' and latest[0]['recruitment']['balance'] > 0)
     send(clients[0], 'game', type='playerReconnect', instance_id=match, room_id=room,
          private_updates=True)
     check(until(0, lambda k, d: k == 'reconnectResponse')['accepted'], 'resume')
     until(0, lambda k, d: k == 'privateStateUpdate')
     owner = latest[0]
-    check(owner['recruitment']['total_spent'] == 2 and len(owner['characters']) == 4, owner)
+    check(owner['recruitment']['total_spent'] == 2 and len(owner['characters']) == 2, owner)
     check(owner['population']['production'] == 2 and owner['power']['production'] == 2800, owner)
     send(clients[1], 'game', type='playerReconnect', instance_id=match, room_id=room,
          private_updates=True)
     check(until(1, lambda k, d: k == 'reconnectResponse')['accepted'], 'second resume')
     until(1, lambda k, d: k == 'privateStateUpdate')
-    check(latest[1]['recruitment']['total_spent'] == 0 and len(latest[1]['characters']) == 3,
+    check(latest[1]['recruitment']['total_spent'] == 0 and not latest[1]['characters'],
           'cross-player mutation')
     for index in range(2):
         if len(survival[index]) < 2:
@@ -521,7 +545,7 @@ def recruitment_cases(room, names, tokens, clients):
             if not production[0]:
                 return False
             workers = {w['character_id']: w for w in production[0]['workers']}
-            if set(workers) != {'2', '4'}:
+            if set(workers) != {'1', '2'}:
                 return False
             for key, worker in workers.items():
                 if key == active:
@@ -539,12 +563,12 @@ def recruitment_cases(room, names, tokens, clients):
 
         expect_workers(None)
         check(crop['control'] == 'unclaimed', crop)
-        action('attackBase', 2, accepted=False, x=0, y=0)
-        action('assignProduction', 2, character_id='2', tile_revision=crop['tile_revision'])
+        action('attackBase', 3, accepted=False, x=0, y=0)
+        action('assignProduction', 3, character_id='1', tile_revision=crop['tile_revision'])
+        expect_workers('1')
+        action('assignProduction', 4, accepted=False, character_id='2')
+        action('replaceProduction', 4, character_id='2')
         expect_workers('2')
-        action('assignProduction', 3, accepted=False, character_id='4')
-        action('replaceProduction', 3, character_id='4')
-        expect_workers('4')
         for index in range(2):
             send(clients[index], 'game', type='playerReconnect', instance_id=match,
                  room_id=room, private_updates=True)
@@ -552,22 +576,31 @@ def recruitment_cases(room, names, tokens, clients):
             production[index] = None
             previous = len(maps[index])
             until(index, lambda k, d: production[index] and len(maps[index]) > previous)
-        check(workers_match('4'), 'lost replacement on reconnect')
+        check(workers_match('2'), 'lost replacement on reconnect')
         check(any(t.get('occupied') and t.get('controlled_by_me') and t.get('control') == 'controlled'
                   and t['tile_revision'] > crop['tile_revision'] and all(t[k] == site[k] for k in site)
                   for t in maps[0][-1]['tiles']), 'missing occupied crop')
-        action('recallProduction', 4)
+        action('recallProduction', 5)
         expect_workers(None)
         print('PASS private production assignment, sequence reuse, replacement, reconnect and recall',
               flush=True)
         return
 
+    check(recruit(3, 'exploration-1'), 'scout recruitment failed')
+    if not exploration[0] or not exploration[0]['population']:
+        until(0, lambda k, d: k == 'explorationUpdate' and exploration[0]['population'] == 1)
+    if args.food_debt:
+        check(recruit(4, 'military-1'), 'owner upkeep setup')
+        check(recruit(1, 'military-1', 3, index=1), 'opponent upkeep setup')
+        for index, count in enumerate((4, 3)):
+            if len(latest[index]['characters']) != count:
+                until(index, lambda k, d: k == 'privateStateUpdate' and len(latest[index]['characters']) == count)
     initial = exploration[0]
     check(initial['mode'] == 'random' and initial['interval_ms'] == 10000 and
           initial['population'] == 1, 'initial scout clock')
     target = initial['target']
     send(clients[0], 'game', type='playerAction', instance_id=match, room_id=room,
-         action_type='explore', sequence=2, payload=dict(mode='manual', **target))
+         action_type='explore', sequence=5 if args.food_debt else 4, payload=dict(mode='manual', **target))
     check(until(0, lambda k, d: k == 'actionResponse')['accepted'], 'manual denied')
     if exploration[0]['mode'] != 'manual':
         until(0, lambda k, d: k == 'explorationUpdate' and d['state']['mode'] == 'manual')

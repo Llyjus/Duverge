@@ -58,6 +58,7 @@ func TestContinuousProduction(t *testing.T) {
 		defer i.Stop()
 		_, err = i.Join("g", "r", "a")
 		productionOK(t, err)
+		seedRoles(t, i, "a")
 		productionOK(t, i.SetConsumptionInterval("a", 2*time.Minute))
 		farm, mine := productionSites(t, i)
 		fast, err := i.AddCharacter("a", character.Production, 5)

@@ -31,6 +31,7 @@ func TestPhase3BScheduledRollback(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			staffFixture(t, i, "a")
 			g := visibility.Grant{Viewer: "a", Target: "b", Source: visibility.Source{Kind: visibility.Event, ID: "fog"}, Fields: visibility.Food, Expires: time.Now().Add(time.Minute)}
 			if err = i.Grant(g); err != nil {
 				t.Fatal(err)
