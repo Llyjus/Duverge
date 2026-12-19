@@ -46,7 +46,7 @@ func (h *GameHandler) player(s *GatewayStream, m *pb.GatewayMessage) error {
 		id = a.InstanceId
 		i, err := h.instances.GetInstance(id)
 		if err == nil {
-			if a.ActionType == "pickHero" || a.ActionType == "confirmHero" {
+			if a.ActionType == "pickHero" || a.ActionType == "confirmHero" || a.ActionType == "submitLoadout" {
 				update, err = i.DraftAction(s.gatewayID, a.UserId, a.Sequence, a.ActionType, a.Payload)
 			} else if a.ActionType == "contactChat" {
 				err = h.contactChat(s, i, a)
@@ -109,6 +109,16 @@ func (h *GameHandler) player(s *GatewayStream, m *pb.GatewayMessage) error {
 	if r := reply.GetJoinResponse(); sendErr == nil && r.GetAccepted() && string(m.GetPlayerJoin().GetInitialData()) != "mapPreview" {
 		if match, err := h.instances.GetInstance(id); err == nil {
 			match.EnableViews(r.UserId, s.gatewayID, h.sendView)
+		}
+	}
+	if a := m.GetPlayerAction(); a != nil && a.ActionType == "submitLoadout" && reply.GetActionResponse().GetAccepted() {
+		// The initial join happened before player views existed.
+		if match, err := h.instances.GetInstance(id); err == nil {
+			for gw, users := range update.Targets {
+				for _, u := range users {
+					match.EnableViews(u, gw, h.sendView)
+				}
+			}
 		}
 	}
 	return sendErr

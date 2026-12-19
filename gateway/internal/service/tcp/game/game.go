@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	gameclient "gateway/internal/client/game"
+	"gateway/internal/roster"
 	"gateway/internal/service/tcp/connection"
 	"gateway/internal/service/tcp/protocol"
 	pb "gateway/proto/game/gen"
@@ -124,6 +125,13 @@ func Bind(manager *connection.ConnectionManager, store *redis.Client, client *ga
 		}
 		if manager.Claim != nil && (s.ConnectionID == "" || values[1] != "session:"+s.ConnectionID) {
 			return errors.New("inactive connection")
+		}
+		if action != nil && action.ActionType == "submitLoadout" {
+			payload, err := roster.ResolveLoadout(ctx, store, s.UserID, action.Payload)
+			if err != nil {
+				return err
+			}
+			action.Payload = payload
 		}
 		deliver := func(reply *pb.GameMessage) {
 			out := output{Instance: in.Instance}

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestDraftStateAndRecovery(t *testing.T) {
@@ -262,6 +263,169 @@ func TestDraftHeroTurns(t *testing.T) {
 				t.Fatal(err)
 			}
 			check(final)
+		})
+	}
+}
+
+func TestDraftLoadoutStartsMatch(t *testing.T) {
+	t.Setenv("GAME_DRAFT_ENABLED", "true")
+	for _, tc := range []struct {
+		mode  string
+		seats int
+	}{{"solo", 2}, {"duo", 4}} {
+		t.Run(tc.mode, func(t *testing.T) {
+			cache, load := gameplayCache(t)
+			m := load()
+			users := []string{"seat-z", "seat-b", "seat-a", "seat-c"}[:tc.seats]
+			i, err := m.CreateRoomMatch("i", "r", "custom", tc.mode, users)
+			if err != nil {
+				t.Fatal(err)
+			}
+			heroes := []string{"hero-1", "hero-2", "hero-3", "hero-4"}
+			ids := make([][]string, tc.seats)
+			gateway := "initial"
+			for seat, user := range users {
+				if _, err := i.Join(gateway, "r", user); err != nil {
+					t.Fatal(err)
+				}
+				ids[seat] = []string{heroes[seat], "unit-0", "unit-1", "unit-2", "unit-3", "unit-4",
+					"unit-6", "unit-7", "unit-8", "unit-9", "unit-10",
+					"unit-12", "unit-13", "unit-14", "unit-15", "unit-16"}
+				ids[seat][5] = []string{"unit-4", "unit-5", "unit-18", "unit-21"}[seat]
+			}
+			submit := func(seat int, seq uint64, templates []string) error {
+				raw, err := json.Marshal(map[string][]string{"templateIds": templates})
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, err = i.DraftAction(gateway, users[seat], seq, "submitLoadout", raw)
+				return err
+			}
+			pending := func() {
+				t.Helper()
+				for _, user := range users {
+					if _, ok := i.View(user, user); ok {
+						t.Fatal("view before all loadouts locked")
+					}
+					if _, ok := i.Gameplay(user); ok {
+						t.Fatal("gameplay before all loadouts locked")
+					}
+					if _, ok := i.BasePosition(user); ok {
+						t.Fatal("base before all loadouts locked")
+					}
+				}
+			}
+			for seat, user := range users {
+				if _, err := i.DraftAction(gateway, user, 1, "pickHero", []byte(`{"hero":"`+heroes[seat]+`"}`)); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := i.DraftAction(gateway, user, 2, "confirmHero", []byte("{}")); err != nil {
+					t.Fatal(err)
+				}
+				if seat == 0 && submit(0, 3, ids[0]) == nil {
+					t.Fatal("loadout accepted before hero draft ended")
+				}
+			}
+			pending()
+			for _, bad := range [][]string{
+				ids[0][:15],
+				slices.Replace(slices.Clone(ids[0]), 0, 1, heroes[1]),
+				slices.Replace(slices.Clone(ids[0]), 1, 2, "unit-1"),
+				slices.Replace(slices.Clone(ids[0]), 1, 2, "unit-11"),
+			} {
+				if submit(0, 3, bad) == nil {
+					t.Fatal("invalid loadout", bad)
+				}
+			}
+			if err := submit(0, 3, ids[0]); err != nil {
+				t.Fatal(err)
+			}
+			if submit(0, 3, ids[0]) == nil || submit(0, 4, ids[0]) == nil {
+				t.Fatal("loadout submitted twice")
+			}
+			pending()
+			restore := func(route string) {
+				t.Helper()
+				if err := m.StopAll(context.Background()); err != nil {
+					t.Fatal(err)
+				}
+				m = load()
+				i, err = m.GetInstance("i")
+				if err != nil {
+					t.Fatal(err)
+				}
+				gateway = route
+				for _, user := range users {
+					if _, err := i.Reconnect(gateway, user); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			restore("draft-resume")
+			pending()
+			if submit(0, 3, ids[0]) == nil {
+				t.Fatal("replayed loadout after recovery")
+			}
+			for seat := 1; seat < tc.seats-1; seat++ {
+				if err := submit(seat, 3, ids[seat]); err != nil {
+					t.Fatal(err)
+				}
+				pending()
+			}
+			last := tc.seats - 1
+			// A rejected checkpoint must leave the final command retryable.
+			cache.Set("room:r", `{"status":"in_game","gameInstanceId":"changed"}`)
+			if submit(last, 3, ids[last]) == nil {
+				t.Fatal("started despite losing room ownership")
+			}
+			pending()
+			cache.Set("room:r", `{"status":"in_game","gameInstanceId":"i"}`)
+			before := time.Now()
+			if err := submit(last, 3, ids[last]); err != nil {
+				t.Fatal(err)
+			}
+			started := i.GetCreatedAt()
+			if started.Before(before) || started.After(time.Now()) {
+				t.Fatalf("draft time counted as gameplay: %v", started)
+			}
+			if submit(last, 3, ids[last]) == nil {
+				t.Fatal("replayed final loadout")
+			}
+			verify := func() {
+				t.Helper()
+				if !i.MatchesLineup(tc.mode, users) || !i.GetCreatedAt().Equal(started) {
+					t.Fatal("lineup or clock changed")
+				}
+				for seat, user := range users {
+					if _, ok := i.View(user, user); !ok {
+						t.Fatal("missing gameplay view", user)
+					}
+					if _, ok := i.BasePosition(user); !ok {
+						t.Fatal("missing base", user)
+					}
+					templates := gameplayState(t, i, user).Loadout().Templates()
+					if len(templates) != len(ids[seat]) {
+						t.Fatal("wrong loadout length")
+					}
+					for j, tmpl := range templates {
+						if tmpl.ID != ids[seat][j] {
+							t.Fatalf("seat %d slot %d: got %s want %s", seat, j, tmpl.ID, ids[seat][j])
+						}
+					}
+				}
+			}
+			verify()
+			restore("game-resume")
+			verify()
+			for _, user := range users {
+				move := []byte(`{"dx":1}`)
+				if _, err := i.Move(gateway, user, 3, "move", move); err == nil {
+					t.Fatal("reused draft sequence")
+				}
+				if _, err := i.Move(gateway, user, 4, "move", move); err != nil {
+					t.Fatal("lost draft sequence", user, err)
+				}
+			}
 		})
 	}
 }
