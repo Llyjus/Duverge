@@ -16,14 +16,15 @@ var (
 )
 
 type Config struct {
-	SeaPercent                                     int `json:",omitempty"`
+	Balanced                                       bool `json:",omitempty"` // Absent in legacy seed records.
+	SeaPercent                                     int  `json:",omitempty"`
 	CropPercent, MinePercent                       int
 	Width, Height, MinBaseDistance, ResourceRadius int
 	OriginOre, CrystalOre                          int64
 }
 
 func DefaultConfig() Config {
-	return Config{SeaPercent: 50, CropPercent: 5, MinePercent: 8, Width: 21, Height: 21, MinBaseDistance: 8, ResourceRadius: 4, OriginOre: 30, CrystalOre: 30}
+	return Config{Balanced: true, SeaPercent: 50, CropPercent: 5, MinePercent: 8, Width: 21, Height: 21, MinBaseDistance: 8, ResourceRadius: 4, OriginOre: 30, CrystalOre: 30}
 }
 func (c Config) Valid() bool {
 	// Each corner requires a one-cell margin. Bound allocations before multiplying.

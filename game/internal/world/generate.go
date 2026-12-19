@@ -20,13 +20,19 @@ func Generate(seed int64, c Config) (*Map, error) {
 		switch n := rng.IntN(100); {
 		case n < 17:
 			t = tile.Water
-		case n < 42:
+		case !c.Balanced && n < 42:
 			t = tile.Hills
 		}
 		m.Tiles[i].Terrain = t
 	}
 	// Independent corner offsets keep even the closest possible pair apart.
-	offset := func(size int) int { return 1 + rng.IntN((size-1-c.MinBaseDistance)/2) }
+	offset := func(size int) int {
+		limit := (size - 1 - c.MinBaseDistance) / 2
+		if c.standard() {
+			limit = min(limit, 3)
+		}
+		return 1 + rng.IntN(limit)
+	}
 	for slot := range m.Bases {
 		x, y := offset(c.Width), offset(c.Height)
 		dx, dy := 1, 1
@@ -50,6 +56,9 @@ func Generate(seed int64, c Config) (*Map, error) {
 		}
 		distance := func() int { return 1 + rng.IntN(min(c.ResourceRadius, 3)) }
 		*cell(0, -1) = tile.Tile{Terrain: tile.Plains, InfiniteCrop: true}
+		if c.Balanced {
+			cell(0, -1).Crop = tile.Berry
+		}
 		w := distance()
 		for i := 1; i < w; i++ {
 			cell(-1, i-1).Terrain = tile.Plains
@@ -58,14 +67,29 @@ func Generate(seed int64, c Config) (*Map, error) {
 		if c.SeaPercent > 0 {
 			cell(-1, w-1).WaterKind = tile.Fresh
 		}
-		for axis, deposit := range []tile.Deposit{{OriginOre: c.OriginOre}, {CrystalOre: c.CrystalOre}} {
+		if c.standard() {
+			// Inward axes stay inside this corner. Keep a land route to both deposits.
 			n := distance()
-			for i := 1; i <= n; i++ {
-				t := cell(i*axis, i*(1-axis))
-				t.Terrain = tile.Plains
-				if i == n {
-					t.Terrain = tile.Hills
-					t.Mine = deposit
+			for step := 1; step <= n; step++ {
+				cell(0, step).Terrain = tile.Plains
+			}
+			cell(0, n).Mine.OriginOre = c.OriginOre
+			for step := 1; step <= 5; step++ {
+				cell((step+1)/2, step/2).Terrain = tile.Plains
+			}
+			cell(3, 2).Mine.OriginOre = c.OriginOre
+		} else {
+			for axis, deposit := range []tile.Deposit{{OriginOre: c.OriginOre}, {CrystalOre: c.CrystalOre}} {
+				n := distance()
+				for i := 1; i <= n; i++ {
+					t := cell(i*axis, i*(1-axis))
+					t.Terrain = tile.Plains
+					if i == n {
+						if !c.Balanced {
+							t.Terrain = tile.Hills
+						}
+						t.Mine = deposit
+					}
 				}
 			}
 		}
@@ -82,31 +106,40 @@ func Generate(seed int64, c Config) (*Map, error) {
 			}
 		}
 	}
-	// Scatter additional resources without changing any guaranteed starts.
-	for i := range m.Tiles {
-		t := &m.Tiles[i]
-		if t.Terrain == tile.Water || t.InfiniteCrop || t.Mine != (tile.Deposit{}) {
-			continue
+	if c.standard() {
+		if !m.distribute(rng) {
+			return nil, ErrInvalid
 		}
-		pos := tile.Position{X: i % c.Width, Y: i / c.Width}
-		near := false
-		for _, base := range m.Bases {
-			if pos.Distance(base) <= 1 {
-				near = true
-				break
+	} else {
+		// Scatter additional resources without changing any guaranteed starts.
+		for i := range m.Tiles {
+			t := &m.Tiles[i]
+			if t.Terrain == tile.Water || t.InfiniteCrop || t.Mine != (tile.Deposit{}) {
+				continue
 			}
-		}
-		if near {
-			continue
-		}
-		switch n := rng.IntN(100); {
-		case n < c.CropPercent:
-			t.InfiniteCrop = true
-		case n < c.CropPercent+c.MinePercent:
-			if rng.IntN(2) == 0 {
-				t.Mine.OriginOre = c.OriginOre
-			} else {
-				t.Mine.CrystalOre = c.CrystalOre
+			pos := tile.Position{X: i % c.Width, Y: i / c.Width}
+			near := false
+			for _, base := range m.Bases {
+				if pos.Distance(base) <= 1 {
+					near = true
+					break
+				}
+			}
+			if near {
+				continue
+			}
+			switch n := rng.IntN(100); {
+			case n < c.CropPercent:
+				t.InfiniteCrop = true
+				if c.Balanced {
+					t.Crop = tile.Berry
+				}
+			case n < c.CropPercent+c.MinePercent:
+				if rng.IntN(2) == 0 {
+					t.Mine.OriginOre = c.OriginOre
+				} else {
+					t.Mine.CrystalOre = c.CrystalOre
+				}
 			}
 		}
 	}
@@ -206,7 +239,7 @@ func (m *Map) Validate() error {
 			origin = origin || t.Mine.OriginOre > 0
 			crystal = crystal || t.Mine.CrystalOre > 0
 		}
-		if crops != 1 || exits < 2 || !water || !origin || !crystal {
+		if crops != 1 || exits < 2 || !water || !origin || (!m.Config.standard() && !crystal) {
 			return ErrInvalid
 		}
 	}

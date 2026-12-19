@@ -92,6 +92,9 @@ func (i *GameInstance) accrue(user string, at time.Time) error {
 		}
 		id, base, _ := resourceAt(i.board.Tiles[n], s.Rates)
 		mods := s.factors(n, w.CharacterID)
+		if id == economy.Food {
+			mods = append(mods, i.board.Tiles[n].Crop.Percent())
+		}
 		if err := s.Work.Add(n, id, base, elapsed, s.Interval, mods...); err != nil {
 			return err
 		}

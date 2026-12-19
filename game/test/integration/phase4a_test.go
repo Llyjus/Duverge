@@ -42,7 +42,7 @@ func TestPhase4ASeeds(t *testing.T) {
 				origin = origin || v.Mine.OriginOre == c.OriginOre
 				crystal = crystal || v.Mine.CrystalOre == c.CrystalOre
 			}
-			if !crop || !water || !origin || !crystal {
+			if !crop || !water || !origin || crystal != (c.Width != 21) {
 				t.Fatal(seed, p, "missing resources")
 			}
 		}

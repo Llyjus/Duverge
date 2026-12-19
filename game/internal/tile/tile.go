@@ -30,7 +30,26 @@ type Worker struct {
 	Profession           character.Profession
 	WaterBound           bool
 }
+type CropKind string
+
+const (
+	Berry       CropKind = "berry"
+	Wheat       CropKind = "wheat"
+	ExoticFruit CropKind = "exotic_fruit"
+)
+
+func (k CropKind) Percent() int {
+	switch k {
+	case Wheat:
+		return 200
+	case ExoticFruit:
+		return 400
+	}
+	return 100
+}
+
 type Tile struct {
+	Crop         CropKind `json:",omitempty"`
 	Terrain      Terrain
 	WaterKind    WaterKind `json:",omitempty"`
 	Building     Building

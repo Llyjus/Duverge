@@ -71,7 +71,9 @@ Seeded generation picks one of twelve equally likely themes. Special drops are p
 | Everstill Necropolis | 永寂陵园 | Soul fragments, cursed relics |
 | Prismatic Grove | 幻彩菌林 | Mutant spores, rare herbs |
 
-Terrain includes plains, hills and water. Each player tracks unknown, discovered (historical) and scouted (live, usable) cells. Expand from scouted cells in four cardinal directions. A broken route preserves knowledge. River crossing requires permission.
+New 21×21 boards use plains and water with 60 resource sites (13.61%). Legacy saves retain their generation rules. Each base has an adjacent berry bush, nearby fresh water and one Origin Ore deposit at each of two distances (1–3 and 5 cardinal steps). The four three-cell-wide border strips extending out from the central 7×7 each hold one mine of each type. The center holds four Origin Ore and two Crystal Ore mines. Total supply is 16 Origin Ore mines (480 units) and six Crystal Ore mines (180 units). Remaining crops are randomized on reachable land.
+
+Each player tracks unknown, discovered (historical) and scouted (live, usable) cells. Expand from scouted cells in four cardinal directions. A broken route preserves knowledge. River crossing requires permission.
 
 With explorers, a cell takes `20 / (exploration population + 1)` seconds before modifiers. Target a cell or direction, or default to a random unknown neighbor. Retargeting retains progress. With no explorers or targets the clock pauses without banking moves.
 
@@ -86,7 +88,7 @@ Each secret region hides one random reward for the first player to scout its cel
 
 ### Production and famine
 
-Start with 150 food and zero other resources. One worker per site produces 15 food, 3 Origin Ore or 2 Crystal Ore per 10 seconds by default. Crops are unlimited. At default rates, depletion takes 100 seconds for Origin Ore and 150 seconds for Crystal Ore. Both mines start with 30 units and return to empty ground on depletion, clearing stale fog markers. Efficiency starts at 1 independently of cost. Round output to whole units. A full uninterrupted cycle is required. Atomic swaps qualify. Recall followed by reassignment or a contest forfeits the cycle.
+Start with 150 food and zero other resources. Each site supports one worker. Per 10 seconds, the 20 berry bushes, 16 wheat fields and two exotic fruit sites yield 15, 30 and 60 food each respectively. Map updates identify these via `crop_kind` (`berry`, `wheat`, `exotic_fruit`). Mines yield 3 Origin Ore or 2 Crystal Ore per 10 seconds. Crops are unlimited. At default rates, depletion takes 100 seconds for Origin Ore and 150 seconds for Crystal Ore. Both mines start with 30 units and return to empty ground on depletion, clearing stale fog markers. Efficiency starts at 1 independently of cost. Round output to whole units. A full uninterrupted cycle is required. Atomic swaps qualify. Recall followed by reassignment or a contest forfeits the cycle.
 
 The first personally scouted fresh water fixes the collection point. Sea water cannot supply it. Start collection within three minutes of opening or losing the source to fog. Manually bind one producer permanently. Every 10 seconds charge 10 food per actual population. Shortfalls accumulate as debt and food income repays debt first. Famine ends once debt and any active water shortage are both cleared.
 

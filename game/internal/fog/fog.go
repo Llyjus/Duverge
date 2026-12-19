@@ -39,6 +39,7 @@ type TileView struct {
 	Knowledge      Knowledge      `json:"knowledge"`
 	Terrain        tile.Terrain   `json:"terrain"`
 	Building       tile.Building  `json:"building"`
+	Crop           tile.CropKind  `json:"crop_kind,omitempty"`
 	InfiniteCrop   bool           `json:"infinite_crop"`
 	OriginOre      int64          `json:"origin_ore"`
 	CrystalOre     int64          `json:"crystal_ore"`
@@ -131,7 +132,7 @@ func (f *Fog) Knowledge(p tile.Position) Knowledge {
 
 func (f *Fog) view(i int, t tile.Tile, k Knowledge) TileView {
 	p, _ := f.Relative(f.position(i))
-	return TileView{Occupied: k == Scouted && t.Occupant.CharacterID != "", X: p.X, Y: p.Y, Knowledge: k, Terrain: t.Terrain, WaterKind: t.Kind(), Building: t.Building, InfiniteCrop: t.InfiniteCrop, OriginOre: t.Mine.OriginOre, CrystalOre: t.Mine.CrystalOre}
+	return TileView{Occupied: k == Scouted && t.Occupant.CharacterID != "", X: p.X, Y: p.Y, Knowledge: k, Terrain: t.Terrain, WaterKind: t.Kind(), Building: t.Building, Crop: t.Crop, InfiniteCrop: t.InfiniteCrop, OriginOre: t.Mine.OriginOre, CrystalOre: t.Mine.CrystalOre}
 }
 
 func (f *Fog) Tiles(b *world.Map) []TileView {

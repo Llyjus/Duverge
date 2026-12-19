@@ -173,7 +173,7 @@ func TestPhase5ACrystalAndModifiers(t *testing.T) {
 		base, _ := i.BasePosition("a")
 		for n, cell := range i.board.Tiles {
 			p := i.position(n)
-			if cell.Mine.CrystalOre == 0 || base.Distance(p) > 4 {
+			if cell.Mine.CrystalOre == 0 || base.Distance(p) <= 5 {
 				continue
 			}
 			approachReward(t, i, "a", p)
@@ -383,7 +383,7 @@ func TestDefaultMineDuration(t *testing.T) {
 					if tc.name == "crystal" {
 						id, rate, stock = economy.CrystalOre, 2, c.Mine.CrystalOre
 					}
-					if stock != 30 || base.Distance(p) > 4 {
+					if stock != 30 || (tc.name == "origin" && base.Distance(p) > 4) {
 						continue
 					}
 					approachReward(t, i, "a", p)
@@ -401,6 +401,33 @@ func TestDefaultMineDuration(t *testing.T) {
 					return
 				}
 				t.Fatal("missing mine")
+			})
+		})
+	}
+}
+
+func TestGeneratedCropIncome(t *testing.T) {
+	for kind, want := range map[tile.CropKind]int64{tile.Berry: 15, tile.Wheat: 30, tile.ExoticFruit: 60} {
+		t.Run(string(kind), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				i := eventMatch(t, "a")
+				defer i.Stop()
+				for n, c := range i.board.Tiles {
+					if c.Crop != kind {
+						continue
+					}
+					p := i.position(n)
+					if !i.CanUseTile("a", p) {
+						approachReward(t, i, "a", p)
+						scoutOK(t, i.ScoutTile("a", p))
+					}
+					scoutOK(t, i.AssignProducer("a", "a:2", p))
+					time.Sleep(10 * time.Second)
+					scoutOK(t, i.flushResources(time.Now()))
+					balance5(t, i, "a", economy.Food, 150-30+want)
+					return
+				}
+				t.Fatal("missing crop")
 			})
 		})
 	}
