@@ -8,6 +8,8 @@ import com.duverge.userdata.error.MessageIdStateException;
 import com.duverge.userdata.error.MessageIdProcessingException;
 import com.duverge.userdata.error.PasswordHashUnavailableException;
 import com.duverge.userdata.service.UserService;
+import com.example.userdata.grpc.PlayerIdRequest;
+import com.example.userdata.grpc.PlayerIdResponse;
 import com.example.userdata.grpc.UserDataServiceGrpc;
 import com.example.userdata.grpc.UserLoginRequest;
 import com.example.userdata.grpc.UserLoginResponse;
@@ -27,6 +29,36 @@ public class UserServer extends UserDataServiceGrpc.UserDataServiceImplBase {
     public UserServer(UserService userService, MeterRegistry meterRegistry) {
         this.userService = userService;
         this.meterRegistry = meterRegistry;
+    }
+
+    @Override
+    public void resolvePlayerId(PlayerIdRequest request, StreamObserver<PlayerIdResponse> observer) {
+        boolean byAccount = request.hasAccountId();
+        if (byAccount ? request.getAccountId().isBlank() || request.getAccountId().length() > 128
+                : !request.getPlayerId().matches("[1-9][0-9]{11}")) {
+            observer.onError(Status.INVALID_ARGUMENT.withDescription("Invalid player lookup").asRuntimeException());
+            return;
+        }
+
+        java.util.Optional<String> resolved;
+        try {
+            resolved = recordLatency("resolvePlayerId", () -> byAccount
+                    ? userService.resolvePlayerId(request.getAccountId())
+                    : userService.resolveAccountId(request.getPlayerId()));
+        } catch (DatabaseCapacityUnavailableException e) {
+            observer.onError(Status.RESOURCE_EXHAUSTED
+                    .withDescription("Database capacity is temporarily exhausted").asRuntimeException());
+            return;
+        }
+        if (resolved.isEmpty()) {
+            observer.onError(Status.NOT_FOUND.withDescription("Player not found").asRuntimeException());
+            return;
+        }
+        observer.onNext(PlayerIdResponse.newBuilder()
+                .setAccountId(byAccount ? request.getAccountId() : resolved.get())
+                .setPlayerId(byAccount ? resolved.get() : request.getPlayerId())
+                .build());
+        observer.onCompleted();
     }
 
     @Override

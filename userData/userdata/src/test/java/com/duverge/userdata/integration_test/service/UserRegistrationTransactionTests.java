@@ -93,6 +93,55 @@ class UserRegistrationTransactionTests {
     }
 
     @Test
+    void publicPlayerIdsSurviveReplayLoginAndReverseLookup() {
+        assertTrue(userService.setNewUser("register-first", "alice", "secret"));
+        String id = userRepository.findByAccountId("alice").getPlayerId();
+        assertTrue(id.matches("[1-9][0-9]{11}"));
+        assertTrue(userService.setNewUser("register-first", "alice", "secret"));
+        assertTrue(userService.checkUser("login-first", "alice", "secret"));
+        assertEquals(id, userService.resolvePlayerId("alice").orElseThrow());
+        assertEquals("alice", userService.resolveAccountId(id).orElseThrow());
+        assertTrue(userService.setNewUser("register-second", "bob", "secret"));
+        assertNotEquals(id, userService.resolvePlayerId("bob").orElseThrow());
+        assertThrows(DataIntegrityViolationException.class, () -> jdbcTemplate.update(
+                "UPDATE users SET player_id = ? WHERE account_id = ?", id, "bob"));
+    }
+
+    @Test
+    void concurrentLegacyLookupsAssignOnlyOnePersistentPlayerId() throws Exception {
+        jdbcTemplate.update("INSERT INTO users (account_id, password) VALUES (?, ?)", "legacy", "original");
+        int readers = 4;
+        CyclicBarrier start = new CyclicBarrier(readers);
+        try (ExecutorService pool = Executors.newFixedThreadPool(readers)) {
+            var results = new java.util.ArrayList<Future<String>>();
+            for (int i = 0; i < readers; i++) {
+                results.add(pool.submit(() -> {
+                    start.await(5, TimeUnit.SECONDS);
+                    return userService.resolvePlayerId("legacy").orElseThrow();
+                }));
+            }
+            String winner = results.getFirst().get(10, TimeUnit.SECONDS);
+            for (Future<String> result : results) {
+                assertEquals(winner, result.get(10, TimeUnit.SECONDS));
+            }
+            assertEquals("legacy", userService.resolveAccountId(winner).orElseThrow());
+            assertEquals("original", userRepository.findByAccountId("legacy").getPassword());
+            assertEquals(1, userRepository.count());
+        }
+    }
+
+    @Test
+    void invalidOrUnknownIdentityIsNeverCreatedByLookup() {
+        assertTrue(userService.resolvePlayerId(null).isEmpty());
+        assertTrue(userService.resolvePlayerId(" ").isEmpty());
+        assertTrue(userService.resolvePlayerId("absent").isEmpty());
+        assertTrue(userService.resolveAccountId(null).isEmpty());
+        assertTrue(userService.resolveAccountId("012345678901").isEmpty());
+        assertTrue(userService.resolveAccountId("123456789012").isEmpty());
+        assertEquals(0, userRepository.count());
+    }
+
+    @Test
     void sameMessageIdIsRejectedWhileAnotherRequestOwnsTheRedisClaim() throws Exception {
         CountDownLatch encodingFinished = new CountDownLatch(1);
         CountDownLatch continueRegistration = new CountDownLatch(1);

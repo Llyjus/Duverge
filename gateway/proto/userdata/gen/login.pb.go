@@ -253,6 +253,140 @@ func (x *UserLoginResponse) GetSessionId() string {
 	return ""
 }
 
+type PlayerIdRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Lookup:
+	//
+	//	*PlayerIdRequest_AccountId
+	//	*PlayerIdRequest_PlayerId
+	Lookup        isPlayerIdRequest_Lookup `protobuf_oneof:"lookup"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PlayerIdRequest) Reset() {
+	*x = PlayerIdRequest{}
+	mi := &file_proto_user_info_login_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PlayerIdRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PlayerIdRequest) ProtoMessage() {}
+
+func (x *PlayerIdRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_user_info_login_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PlayerIdRequest.ProtoReflect.Descriptor instead.
+func (*PlayerIdRequest) Descriptor() ([]byte, []int) {
+	return file_proto_user_info_login_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *PlayerIdRequest) GetLookup() isPlayerIdRequest_Lookup {
+	if x != nil {
+		return x.Lookup
+	}
+	return nil
+}
+
+func (x *PlayerIdRequest) GetAccountId() string {
+	if x != nil {
+		if x, ok := x.Lookup.(*PlayerIdRequest_AccountId); ok {
+			return x.AccountId
+		}
+	}
+	return ""
+}
+
+func (x *PlayerIdRequest) GetPlayerId() string {
+	if x != nil {
+		if x, ok := x.Lookup.(*PlayerIdRequest_PlayerId); ok {
+			return x.PlayerId
+		}
+	}
+	return ""
+}
+
+type isPlayerIdRequest_Lookup interface {
+	isPlayerIdRequest_Lookup()
+}
+
+type PlayerIdRequest_AccountId struct {
+	AccountId string `protobuf:"bytes,1,opt,name=account_id,json=accountId,proto3,oneof"`
+}
+
+type PlayerIdRequest_PlayerId struct {
+	PlayerId string `protobuf:"bytes,2,opt,name=player_id,json=playerId,proto3,oneof"`
+}
+
+func (*PlayerIdRequest_AccountId) isPlayerIdRequest_Lookup() {}
+
+func (*PlayerIdRequest_PlayerId) isPlayerIdRequest_Lookup() {}
+
+type PlayerIdResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	AccountId     string                 `protobuf:"bytes,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	PlayerId      string                 `protobuf:"bytes,2,opt,name=player_id,json=playerId,proto3" json:"player_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PlayerIdResponse) Reset() {
+	*x = PlayerIdResponse{}
+	mi := &file_proto_user_info_login_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PlayerIdResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PlayerIdResponse) ProtoMessage() {}
+
+func (x *PlayerIdResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_user_info_login_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PlayerIdResponse.ProtoReflect.Descriptor instead.
+func (*PlayerIdResponse) Descriptor() ([]byte, []int) {
+	return file_proto_user_info_login_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *PlayerIdResponse) GetAccountId() string {
+	if x != nil {
+		return x.AccountId
+	}
+	return ""
+}
+
+func (x *PlayerIdResponse) GetPlayerId() string {
+	if x != nil {
+		return x.PlayerId
+	}
+	return ""
+}
+
 var File_proto_user_info_login_proto protoreflect.FileDescriptor
 
 const file_proto_user_info_login_proto_rawDesc = "" +
@@ -279,8 +413,18 @@ const file_proto_user_info_login_proto_rawDesc = "" +
 	"message_id\x18\x01 \x01(\tR\tmessageId\x12\x16\n" +
 	"\x06result\x18\x02 \x01(\bR\x06result\x12\x1d\n" +
 	"\n" +
-	"session_id\x18\x03 \x01(\tR\tsessionId2\xba\x01\n" +
-	"\x0fUserDataService\x12]\n" +
+	"session_id\x18\x03 \x01(\tR\tsessionId\"[\n" +
+	"\x0fPlayerIdRequest\x12\x1f\n" +
+	"\n" +
+	"account_id\x18\x01 \x01(\tH\x00R\taccountId\x12\x1d\n" +
+	"\tplayer_id\x18\x02 \x01(\tH\x00R\bplayerIdB\b\n" +
+	"\x06lookup\"N\n" +
+	"\x10PlayerIdResponse\x12\x1d\n" +
+	"\n" +
+	"account_id\x18\x01 \x01(\tR\taccountId\x12\x1b\n" +
+	"\tplayer_id\x18\x02 \x01(\tR\bplayerId2\x88\x02\n" +
+	"\x0fUserDataService\x12L\n" +
+	"\x0fResolvePlayerId\x12\x1a.user_info.PlayerIdRequest\x1a\x1b.user_info.PlayerIdResponse\"\x00\x12]\n" +
 	"\x10UserRegistration\x12\".user_info.UserRegistrationRequest\x1a#.user_info.UserRegistrationResponse\"\x00\x12H\n" +
 	"\tUserLogin\x12\x1b.user_info.UserLoginRequest\x1a\x1c.user_info.UserLoginResponse\"\x00B9\n" +
 	"\x19com.example.userdata.grpcP\x01Z\x1agateway/proto/userdata/genb\x06proto3"
@@ -297,20 +441,24 @@ func file_proto_user_info_login_proto_rawDescGZIP() []byte {
 	return file_proto_user_info_login_proto_rawDescData
 }
 
-var file_proto_user_info_login_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
+var file_proto_user_info_login_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
 var file_proto_user_info_login_proto_goTypes = []any{
 	(*UserRegistrationRequest)(nil),  // 0: user_info.UserRegistrationRequest
 	(*UserRegistrationResponse)(nil), // 1: user_info.UserRegistrationResponse
 	(*UserLoginRequest)(nil),         // 2: user_info.UserLoginRequest
 	(*UserLoginResponse)(nil),        // 3: user_info.UserLoginResponse
+	(*PlayerIdRequest)(nil),          // 4: user_info.PlayerIdRequest
+	(*PlayerIdResponse)(nil),         // 5: user_info.PlayerIdResponse
 }
 var file_proto_user_info_login_proto_depIdxs = []int32{
-	0, // 0: user_info.UserDataService.UserRegistration:input_type -> user_info.UserRegistrationRequest
-	2, // 1: user_info.UserDataService.UserLogin:input_type -> user_info.UserLoginRequest
-	1, // 2: user_info.UserDataService.UserRegistration:output_type -> user_info.UserRegistrationResponse
-	3, // 3: user_info.UserDataService.UserLogin:output_type -> user_info.UserLoginResponse
-	2, // [2:4] is the sub-list for method output_type
-	0, // [0:2] is the sub-list for method input_type
+	4, // 0: user_info.UserDataService.ResolvePlayerId:input_type -> user_info.PlayerIdRequest
+	0, // 1: user_info.UserDataService.UserRegistration:input_type -> user_info.UserRegistrationRequest
+	2, // 2: user_info.UserDataService.UserLogin:input_type -> user_info.UserLoginRequest
+	5, // 3: user_info.UserDataService.ResolvePlayerId:output_type -> user_info.PlayerIdResponse
+	1, // 4: user_info.UserDataService.UserRegistration:output_type -> user_info.UserRegistrationResponse
+	3, // 5: user_info.UserDataService.UserLogin:output_type -> user_info.UserLoginResponse
+	3, // [3:6] is the sub-list for method output_type
+	0, // [0:3] is the sub-list for method input_type
 	0, // [0:0] is the sub-list for extension type_name
 	0, // [0:0] is the sub-list for extension extendee
 	0, // [0:0] is the sub-list for field type_name
@@ -321,13 +469,17 @@ func file_proto_user_info_login_proto_init() {
 	if File_proto_user_info_login_proto != nil {
 		return
 	}
+	file_proto_user_info_login_proto_msgTypes[4].OneofWrappers = []any{
+		(*PlayerIdRequest_AccountId)(nil),
+		(*PlayerIdRequest_PlayerId)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_user_info_login_proto_rawDesc), len(file_proto_user_info_login_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   4,
+			NumMessages:   6,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

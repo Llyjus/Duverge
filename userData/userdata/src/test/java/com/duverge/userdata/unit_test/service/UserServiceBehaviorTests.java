@@ -77,6 +77,39 @@ class UserServiceBehaviorTests {
     }
 
     @Test
+    void playerIdCollisionRetriesRegistrationWithoutRehashingOrDuplicatingTheMessage() {
+        AtomicInteger attempts = new AtomicInteger();
+        users.save = user -> {
+            if (attempts.incrementAndGet() == 1) {
+                throw integrityViolation("uk_users_player_id");
+            }
+            users.byAccount.put(user.getAccountId(), user);
+            return user;
+        };
+
+        assertTrue(service.setNewUser("collision", "alice", "secret"));
+        assertEquals(2, attempts.get());
+        assertEquals(1, passwordEncoder.encodeCalls);
+        assertEquals(1, messages.byId.size());
+        assertTrue(users.byAccount.get("alice").getPlayerId().matches("[1-9][0-9]{11}"));
+    }
+
+    @Test
+    void repeatedPlayerIdCollisionIsBoundedAndReleasesClaim() {
+        AtomicInteger attempts = new AtomicInteger();
+        users.save = user -> {
+            attempts.incrementAndGet();
+            throw integrityViolation("uk_users_player_id");
+        };
+
+        assertThrows(DataIntegrityViolationException.class,
+                () -> service.setNewUser("collision", "alice", "secret"));
+        assertEquals(3, attempts.get());
+        assertTrue(messages.byId.isEmpty());
+        assertEquals(RedisService.MESSAGE_ID_UNCOMPLETED, redis.status.get("collision"));
+    }
+
+    @Test
     void existingAccountReturnsFalseAndStillPersistsMessage() {
         User existing = user("alice", "encoded:old");
         users.byAccount.put("alice", existing);

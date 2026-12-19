@@ -7,6 +7,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.duverge.userdata.error.DuplicateMessageIdException;
 import com.duverge.userdata.grpc.UserServer;
 import com.duverge.userdata.service.UserService;
+import com.example.userdata.grpc.PlayerIdRequest;
+import com.example.userdata.grpc.PlayerIdResponse;
 import com.example.userdata.grpc.UserLoginRequest;
 import com.example.userdata.grpc.UserLoginResponse;
 import com.example.userdata.grpc.UserRegistrationRequest;
@@ -21,6 +23,27 @@ import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 
 class UserServerMessageIdTests {
+
+    @Test
+    void resolvesPublicIdsInBothDirectionsAndRejectsBadRequests() {
+        var server = new UserServer(new SuccessfulUserService(), new SimpleMeterRegistry());
+        var forward = new RecordingObserver<PlayerIdResponse>();
+        server.resolvePlayerId(PlayerIdRequest.newBuilder().setAccountId("alice").build(), forward);
+        assertTrue(forward.completed);
+        assertEquals("123456789012", forward.value.getPlayerId());
+
+        var reverse = new RecordingObserver<PlayerIdResponse>();
+        server.resolvePlayerId(PlayerIdRequest.newBuilder().setPlayerId(forward.value.getPlayerId()).build(), reverse);
+        assertTrue(reverse.completed);
+        assertEquals("alice", reverse.value.getAccountId());
+
+        var missing = new RecordingObserver<PlayerIdResponse>();
+        server.resolvePlayerId(PlayerIdRequest.newBuilder().setAccountId("unknown").build(), missing);
+        assertEquals(Status.Code.NOT_FOUND, Status.fromThrowable(missing.error).getCode());
+        var invalid = new RecordingObserver<PlayerIdResponse>();
+        server.resolvePlayerId(PlayerIdRequest.newBuilder().setPlayerId("123").build(), invalid);
+        assertEquals(Status.Code.INVALID_ARGUMENT, Status.fromThrowable(invalid.error).getCode());
+    }
 
     @Test
     void echoesMessageIdForLoginAndRegistrationResponses() {
@@ -73,6 +96,16 @@ class UserServerMessageIdTests {
     private static final class SuccessfulUserService extends UserService {
         private SuccessfulUserService() {
             super(null, null, null, null, null, null, new TestTransactionManager());
+        }
+
+        @Override
+        public java.util.Optional<String> resolvePlayerId(String accountId) {
+            return java.util.Optional.of("123456789012").filter(id -> "alice".equals(accountId));
+        }
+
+        @Override
+        public java.util.Optional<String> resolveAccountId(String playerId) {
+            return java.util.Optional.of("alice").filter(account -> "123456789012".equals(playerId));
         }
 
         @Override

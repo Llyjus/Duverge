@@ -7,6 +7,8 @@ option java_multiple_files = true;
 option java_package = "com.example.userdata.grpc";
 
 service UserDataService {
+  // Internal identity lookup. Never return account_id in public profile JSON.
+  rpc ResolvePlayerId(PlayerIdRequest) returns (PlayerIdResponse) {}
   rpc UserRegistration(UserRegistrationRequest) returns (UserRegistrationResponse) {}
   rpc UserLogin(UserLoginRequest) returns (UserLoginResponse) {}
 }
@@ -32,4 +34,16 @@ message UserLoginResponse {
   string message_id = 1;
   bool result = 2;
   string session_id = 3;
+}
+
+message PlayerIdRequest {
+  oneof lookup {
+    string account_id = 1;
+    string player_id = 2;
+  }
+}
+
+message PlayerIdResponse {
+  string account_id = 1;
+  string player_id = 2;
 }

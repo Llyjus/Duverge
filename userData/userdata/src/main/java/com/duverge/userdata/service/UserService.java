@@ -1,11 +1,14 @@
 package com.duverge.userdata.service;
 
+import java.security.SecureRandom;
+import java.util.Optional;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -27,6 +30,8 @@ import io.micrometer.core.instrument.Timer;
 
 @Service
 public class UserService {
+
+    private static final SecureRandom PLAYER_IDS = new SecureRandom();
 
     private static final long LEASE_RENEW_INTERVAL_MILLIS =
             RedisService.MESSAGE_ID_LEASE_DURATION.toMillis() / 3;
@@ -83,7 +88,7 @@ public class UserService {
         // a JDBC connection while it runs.
         String encodedPassword = passwordEncoder.encode(password);
         try {
-            Boolean created = admittedTransaction(transactionStatus -> {
+            return retryPlayerIdCollision(() -> admittedTransaction(transactionStatus -> {
                 User concurrentlyCreated = timedDatabase(
                         "find_by_account_id", () -> userRepository.findByAccountId(accountId));
                 if (concurrentlyCreated != null) {
@@ -91,14 +96,13 @@ public class UserService {
                     return false;
                 }
 
-                User user = new User();
+                User user = new User(newPlayerId());
                 user.setAccountId(accountId);
                 user.setPassword(encodedPassword);
                 timedDatabase("save", () -> userRepository.save(user));
                 messageService.createMessage(messageId, "register", true);
                 return true;
-            });
-            return created;
+            }));
         } catch (DataIntegrityViolationException e) {
             // Only the account constraint indicates a concurrent registration.
             // Other integrity errors (including Message ID conflicts) must not
@@ -114,6 +118,48 @@ public class UserService {
             persistMessage(messageId, "register", false);
             return false;
         }
+    }
+
+    private static String newPlayerId() {
+        return Long.toString(PLAYER_IDS.nextLong(100_000_000_000L, 1_000_000_000_000L));
+    }
+
+    // Retry outside the failed transaction, keeping password hashing and the message claim intact.
+    private static <T> T retryPlayerIdCollision(Supplier<T> operation) {
+        for (int attempt = 1; ; attempt++) {
+            try {
+                return operation.get();
+            } catch (DataIntegrityViolationException failure) {
+                if (attempt >= 3 || !DatabaseConstraintClassifier.violates(failure, "uk_users_player_id")) {
+                    throw failure;
+                }
+            }
+        }
+    }
+
+    public Optional<String> resolvePlayerId(String accountId) {
+        if (accountId == null || accountId.isBlank()) {
+            return Optional.empty();
+        }
+        var identity = timedDatabase("find_identity", () -> userRepository.findIdentityByAccountId(accountId));
+        return identity.flatMap(row -> {
+            if (row.getPlayerId() != null) {
+                return Optional.of(row.getPlayerId());
+            }
+            // Concurrent readers and the migration may race to populate an old account.
+            // Only fill NULL, then fetch the committed winner in a fresh read.
+            retryPlayerIdCollision(() -> admittedTransaction(status ->
+                    userRepository.assignPlayerIdIfAbsent(row.getId(), newPlayerId())));
+            return timedDatabase("find_identity", () -> userRepository.findIdentityByAccountId(accountId))
+                    .map(UserRepository.Identity::getPlayerId);
+        });
+    }
+
+    public Optional<String> resolveAccountId(String playerId) {
+        if (playerId == null || !playerId.matches("[1-9][0-9]{11}")) {
+            return Optional.empty();
+        }
+        return timedDatabase("find_account_id", () -> userRepository.findAccountIdByPlayerId(playerId));
     }
 
     public boolean setUser(String accountId) {

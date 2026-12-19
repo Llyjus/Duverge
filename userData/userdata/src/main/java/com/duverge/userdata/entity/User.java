@@ -9,8 +9,10 @@ import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
 
 @Entity
-@Table(name = "users", uniqueConstraints = @UniqueConstraint(
-        name = "uk_users_account_id", columnNames = "account_id"))
+@Table(name = "users", uniqueConstraints = {
+        @UniqueConstraint(name = "uk_users_account_id", columnNames = "account_id"),
+        @UniqueConstraint(name = "uk_users_player_id", columnNames = "player_id")
+})
 public class User {
 
     @Id
@@ -22,6 +24,20 @@ public class User {
 
     @Column(name = "password", nullable = false)
     private String password;
+
+    // Nullable only for accounts created before public player IDs were introduced.
+    @Column(name = "player_id", length = 12, updatable = false)
+    private String playerId;
+
+    public User() { }
+
+    public User(String playerId) {
+        this.playerId = playerId;
+    }
+
+    public String getPlayerId() {
+        return playerId;
+    }
 
     public Long getId() {
         return id;

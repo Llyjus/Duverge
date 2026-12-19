@@ -19,6 +19,7 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
+	UserDataService_ResolvePlayerId_FullMethodName  = "/user_info.UserDataService/ResolvePlayerId"
 	UserDataService_UserRegistration_FullMethodName = "/user_info.UserDataService/UserRegistration"
 	UserDataService_UserLogin_FullMethodName        = "/user_info.UserDataService/UserLogin"
 )
@@ -27,6 +28,8 @@ const (
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 type UserDataServiceClient interface {
+	// Internal identity lookup. Never return account_id in public profile JSON.
+	ResolvePlayerId(ctx context.Context, in *PlayerIdRequest, opts ...grpc.CallOption) (*PlayerIdResponse, error)
 	UserRegistration(ctx context.Context, in *UserRegistrationRequest, opts ...grpc.CallOption) (*UserRegistrationResponse, error)
 	UserLogin(ctx context.Context, in *UserLoginRequest, opts ...grpc.CallOption) (*UserLoginResponse, error)
 }
@@ -37,6 +40,16 @@ type userDataServiceClient struct {
 
 func NewUserDataServiceClient(cc grpc.ClientConnInterface) UserDataServiceClient {
 	return &userDataServiceClient{cc}
+}
+
+func (c *userDataServiceClient) ResolvePlayerId(ctx context.Context, in *PlayerIdRequest, opts ...grpc.CallOption) (*PlayerIdResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PlayerIdResponse)
+	err := c.cc.Invoke(ctx, UserDataService_ResolvePlayerId_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (c *userDataServiceClient) UserRegistration(ctx context.Context, in *UserRegistrationRequest, opts ...grpc.CallOption) (*UserRegistrationResponse, error) {
@@ -63,6 +76,8 @@ func (c *userDataServiceClient) UserLogin(ctx context.Context, in *UserLoginRequ
 // All implementations must embed UnimplementedUserDataServiceServer
 // for forward compatibility.
 type UserDataServiceServer interface {
+	// Internal identity lookup. Never return account_id in public profile JSON.
+	ResolvePlayerId(context.Context, *PlayerIdRequest) (*PlayerIdResponse, error)
 	UserRegistration(context.Context, *UserRegistrationRequest) (*UserRegistrationResponse, error)
 	UserLogin(context.Context, *UserLoginRequest) (*UserLoginResponse, error)
 	mustEmbedUnimplementedUserDataServiceServer()
@@ -75,6 +90,9 @@ type UserDataServiceServer interface {
 // pointer dereference when methods are called.
 type UnimplementedUserDataServiceServer struct{}
 
+func (UnimplementedUserDataServiceServer) ResolvePlayerId(context.Context, *PlayerIdRequest) (*PlayerIdResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ResolvePlayerId not implemented")
+}
 func (UnimplementedUserDataServiceServer) UserRegistration(context.Context, *UserRegistrationRequest) (*UserRegistrationResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method UserRegistration not implemented")
 }
@@ -100,6 +118,24 @@ func RegisterUserDataServiceServer(s grpc.ServiceRegistrar, srv UserDataServiceS
 		t.testEmbeddedByValue()
 	}
 	s.RegisterService(&UserDataService_ServiceDesc, srv)
+}
+
+func _UserDataService_ResolvePlayerId_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PlayerIdRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(UserDataServiceServer).ResolvePlayerId(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: UserDataService_ResolvePlayerId_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(UserDataServiceServer).ResolvePlayerId(ctx, req.(*PlayerIdRequest))
+	}
+	return interceptor(ctx, in, info, handler)
 }
 
 func _UserDataService_UserRegistration_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
@@ -145,6 +181,10 @@ var UserDataService_ServiceDesc = grpc.ServiceDesc{
 	ServiceName: "user_info.UserDataService",
 	HandlerType: (*UserDataServiceServer)(nil),
 	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "ResolvePlayerId",
+			Handler:    _UserDataService_ResolvePlayerId_Handler,
+		},
 		{
 			MethodName: "UserRegistration",
 			Handler:    _UserDataService_UserRegistration_Handler,
